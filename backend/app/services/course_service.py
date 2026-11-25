@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+import math
+from collections import Counter
+
+from sqlalchemy import and_, exists, func, or_, select, true
+from sqlalchemy.orm import Session
+
+from app.core.errors import NotFound
+from app.db import models as M
+from app.db import vector_store
+from app.services.ai_runtime import runtime
+from app.services.common import card, courses_by_index, log_event, user_course_state
+from recsys.engine import split_list
+
+SORTS = {
+    "popular": M.Course.learners_in_data.desc(),
+    "rating": M.Course.rating.desc(),
+    "enrollment": M.Course.enrollment_count.desc(),
+    "duration_asc": M.Course.duration_hours.asc(),
+    "title": M.Course.title.asc(),
+}
+
+
+def list_courses(db: Session, user_id: int | None, q: str | None, domain: str | None, subdomain: str | None,
+                 level: str | None, series: str | None, skill: str | None, sort: str, page: int, page_size: int,
+                 include_inactive: bool = False) -> dict:
+    cond = [] if include_inactive else [M.Course.is_active == true()]
+    if q:
+        like = f"%{q.strip()}%"
+        cond.append(or_(M.Course.title.ilike(like), M.Course.description.ilike(like), M.Course.skills_text.ilike(like),
+                        M.Course.partner.ilike(like)))
+    for kind, val in (("domain", domain), ("subdomain", subdomain)):
+        if val:
+            cond.append(exists().where(and_(M.CourseCategory.course_id == M.Course.id, M.CourseCategory.kind == kind,
+                                            M.CourseCategory.name == val)))
+    if skill:
+        cond.append(exists().where(and_(M.CourseSkill.course_id == M.Course.id, M.CourseSkill.kind == "gained",
+                                        M.CourseSkill.skill_id == select(M.Skill.id).where(M.Skill.name == skill).scalar_subquery())))
+    if level:
+        cond.append(M.Course.level == level)
+    if series:
+        cond.append(M.Course.series == series)
+    total = db.scalar(select(func.count()).select_from(M.Course).where(*cond)) or 0
+    stmt = (select(M.Course).where(*cond).order_by(SORTS.get(sort, SORTS["popular"]), M.Course.id)
+            .offset((page - 1) * page_size).limit(page_size))
+    saved, status = user_course_state(db, user_id)
+    items = [card(c, saved, status) for c in db.scalars(stmt)]
+    return {"items": items, "total": total, "page": page, "page_size": page_size,
+            "pages": max(1, math.ceil(total / page_size))}
+
+
+def facets(db: Session) -> dict:
+    cats = db.execute(select(M.CourseCategory.kind, M.CourseCategory.name, func.count())
+                      .group_by(M.CourseCategory.kind, M.CourseCategory.name)).all()
+    levels = db.execute(select(M.Course.level, func.count()).group_by(M.Course.level)).all()
+    series = db.execute(select(M.Course.series, func.count()).where(M.Course.series.is_not(None))
+                        .group_by(M.Course.series)).all()
+    skills = db.execute(select(M.Skill.name, func.count()).join(M.CourseSkill, M.CourseSkill.skill_id == M.Skill.id)
+                        .where(M.CourseSkill.kind == "gained").group_by(M.Skill.name)
+                        .order_by(func.count().desc()).limit(60)).all()
+    f = lambda rows: sorted([{"value": v, "count": n} for v, n in rows if v], key=lambda x: (-x["count"], x["value"]))
+    return {"domains": f([(n, c) for k, n, c in cats if k == "domain"]),
+            "subdomains": f([(n, c) for k, n, c in cats if k == "subdomain"]),
+            "levels": f(levels), "series": f(series), "skills": f(skills)}
+
+
+def detail(db: Session, course_id: int, user: M.User | None) -> dict:
+    c = db.get(M.Course, course_id)
+    if c is None or (not c.is_active and not (user and user.role == "admin")):
+        raise NotFound("khóa học")
+    saved, status = user_course_state(db, user.id if user else None)
+    d = card(c, saved, status)
+    rating_user = None
+    if user:
+        rating_user = db.scalar(select(M.Interaction.rating).where(M.Interaction.user_id == user.id,
+                                                                   M.Interaction.course_id == c.id))
+    series_courses, pred = [], None
+    if c.series:
+        sc = db.scalars(select(M.Course).where(M.Course.series == c.series).order_by(M.Course.series_order)).all()
+        series_courses = [card(x, saved, status) for x in sc]
+        if c.prerequisite_source == "spec_prev" and c.series_order and c.series_order > 1:
+            p = next((x for x in sc if x.series_order == c.series_order - 1), None)
+            pred = card(p, saved, status) if p else None
+    eng = runtime.engine(db)
+    by_idx = courses_by_index(db)
+    cv = vector_store.course_vector(db, c.id)
+    similar = [] if cv is None else [
+        {"cosine": s, "course": card(x, saved, status)}
+        for x, s in vector_store.nearest_courses(db, cv, 6, exclude_course_ids=[c.id])]
+    trans = eng.art.P_trans[c.vector_index]
+    next_courses = [{"probability": float(trans[i]), "course": card(by_idx[int(i)], saved, status)}
+                    for i in trans.argsort()[::-1][:5] if trans[i] > 0]
+    d.update({
+        "content": c.content, "n_modules": c.n_modules, "n_lessons": c.n_lessons,
+        "learning_objectives": c.learning_objectives, "skills": split_list(c.skills_text),
+        "required_skills": split_list(c.required_skills_text), "recommended_background": c.recommended_background,
+        "prerequisite_raw": c.prerequisite_raw, "prerequisite_source": c.prerequisite_source,
+        "instructors": c.instructors, "language": c.language, "review_count": c.review_count,
+        "in_specialization": c.in_specialization, "rating_user": rating_user, "predecessor": pred,
+        "series_courses": series_courses, "similar": similar, "next_courses": next_courses,
+        "modules": _modules(c.content),
+    })
+    if user:
+        log_event(db, user.id, "view_course", c.id)
+    return d
+
+
+def _modules(content: str | None) -> list[dict]:
+    """Tách trường noi_dung ('Tên module. Mô tả.. Lessons: a; b | Module tiếp...') thành danh sách module."""
+    if not content:
+        return []
+    out = []
+    for part in content.split(" | "):
+        head, _, lessons = part.partition("Lessons:")
+        head = head.strip().rstrip(".")
+        title, _, desc = head.partition(". ")
+        out.append({"title": title.strip(), "description": desc.strip().rstrip(".") or None,
+                    "lessons": [x.strip() for x in lessons.split(";") if x.strip()]})
+    return out
+
+
+def options(db: Session) -> dict:
+    """Danh sách gợi ý cho form hồ sơ – lấy từ dữ liệu thực tế."""
+    cats = db.execute(select(M.CourseCategory.name).where(M.CourseCategory.kind == "subdomain").distinct()).scalars().all()
+    doms = db.execute(select(M.CourseCategory.name).where(M.CourseCategory.kind == "domain").distinct()).scalars().all()
+    rows = db.execute(select(M.LearnerProfile.field_of_study, M.LearnerProfile.career_goal, M.LearnerProfile.interests)
+                      .join(M.User, M.User.id == M.LearnerProfile.user_id).where(M.User.is_dataset_user)).all()
+    fos, cg, it = Counter(), Counter(), Counter()
+    for f, c, i in rows:
+        if f:
+            fos[f] += 1
+        if c:
+            cg[c] += 1
+        for x in split_list(i):
+            it[x] += 1
+    return {
+        "interests": sorted(set(cats) | set(doms) | {x for x, _ in it.most_common(60)}),
+        "fields_of_study": [x for x, _ in fos.most_common(80)],
+        "career_goals": [x for x, _ in cg.most_common(80)],
+        "levels": ["BEGINNER", "INTERMEDIATE", "ADVANCED", "MIXED"],
+    }

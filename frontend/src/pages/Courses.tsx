@@ -1,0 +1,109 @@
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { Compass, Search, SlidersHorizontal, X } from 'lucide-react'
+import { domainTheme } from '@/components/visual'
+import { api } from '@/api/endpoints'
+import { CourseCard } from '@/components/CourseCard'
+import { Button, CardSkeletonGrid, EmptyState, ErrorState, LEVEL_LABEL, PageHeader, Pagination, clsx, inputCls, selectCls } from '@/components/ui'
+
+const SORTS = [['popular', 'Most popular'], ['rating', 'Top rated'], ['enrollment', 'Most enrolled'], ['duration_asc', 'Shortest'], ['title', 'Title A→Z']]
+
+export default function Courses() {
+  const [sp, setSp] = useSearchParams()
+  const p = Object.fromEntries(sp.entries())
+  const page = Number(p.page ?? 1)
+  const [q, setQ] = useState(p.q ?? '')
+  const [showFilters, setShowFilters] = useState(false)
+  useEffect(() => setQ(p.q ?? ''), [p.q])
+  const upd = (patch: Record<string, string | undefined>) => {
+    const n: Record<string, string | undefined> = { ...p, ...patch, page: patch.page ?? '1' }
+    Object.keys(n).forEach((k) => (n[k] === undefined || n[k] === '') && delete n[k])
+    setSp(n as Record<string, string>)
+  }
+  const facets = useQuery({ queryKey: ['facets'], queryFn: api.facets, staleTime: 600_000 })
+  const list = useQuery({ queryKey: ['courses', p], queryFn: () => api.courses({ ...p, page, page_size: 12 }), placeholderData: keepPreviousData })
+  const active = ['domain', 'subdomain', 'level', 'series', 'skill', 'q'].filter((k) => p[k])
+
+  return (
+    <div>
+      <PageHeader title="Explore courses" icon={<Compass />} description={list.data ? `${list.data.total} courses` : undefined}>
+        <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 scrollbar-none">
+          {facets.data?.domains.map((d) => (
+            <button key={d.value} onClick={() => upd({ domain: p.domain === d.value ? undefined : d.value })} aria-pressed={p.domain === d.value}
+              className={clsx("inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold transition-colors",
+                p.domain === d.value ? "bg-brand-600 text-white" : "bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-brand-50 hover:text-brand-700 hover:ring-brand-200")}>
+              <DomainIcon domain={d.value} />{d.value}<span className="tnum opacity-60">{d.count}</span>
+            </button>
+          ))}
+        </div>
+      </PageHeader>
+      <div className="grid gap-8 lg:grid-cols-[232px_1fr]">
+        <div className="lg:hidden">
+          <Button variant="outline" size="sm" onClick={() => setShowFilters(!showFilters)}><SlidersHorizontal className="h-3.5 w-3.5" />Filters{active.length > 0 && <span className="tnum text-slate-400">{active.length}</span>}</Button>
+        </div>
+        <aside className={clsx('space-y-5 lg:sticky lg:top-[132px] lg:block lg:self-start', !showFilters && 'hidden')}>
+          <form onSubmit={(e) => { e.preventDefault(); upd({ q }) }} className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input className={clsx(inputCls, 'pl-9')} placeholder="Title, skill, partner…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Filter by keyword" />
+          </form>
+          <div>
+            <p className="mb-2 text-xs font-medium text-slate-500">Level</p>
+            <div className="flex flex-wrap gap-1.5">
+              {facets.data?.levels.map((l) => (
+                <button key={l.value} onClick={() => upd({ level: p.level === l.value ? undefined : l.value })} aria-pressed={p.level === l.value}
+                  className={clsx('inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors',
+                    p.level === l.value ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 bg-white text-slate-600 hover:border-brand-300 hover:text-brand-700')}>
+                  {LEVEL_LABEL[l.value] ?? l.value}<span className="tnum opacity-50">{l.count}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <FacetSelect label="Subdomain" value={p.subdomain} items={facets.data?.subdomains} onChange={(v) => upd({ subdomain: v })} />
+          <FacetSelect label="Series" value={p.series} items={facets.data?.series} onChange={(v) => upd({ series: v })} />
+          <FacetSelect label="Skills Acquired" value={p.skill} items={facets.data?.skills} onChange={(v) => upd({ skill: v })} />
+        </aside>
+
+        <div className="min-w-0">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-h-8 flex-wrap items-center gap-1.5">
+              {active.map((k) => (
+                <button key={k} onClick={() => upd({ [k]: undefined })} className="inline-flex h-7 items-center gap-1 rounded-full bg-brand-50 pl-2.5 pr-1.5 text-xs font-semibold text-brand-700 transition-colors hover:bg-brand-100">
+                  {k === 'level' ? LEVEL_LABEL[p[k]] : p[k]}<X className="h-3 w-3 text-brand-400" />
+                </button>
+              ))}
+              {active.length > 1 && <button onClick={() => setSp({})} className="px-1.5 text-xs font-medium text-slate-500 hover:text-slate-900">Clear all</button>}
+            </div>
+            <select className={clsx(selectCls, '!h-8 !w-auto !py-0 text-[13px]')} value={p.sort ?? 'popular'} onChange={(e) => upd({ sort: e.target.value })} aria-label="Sort">
+              {SORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </div>
+          {list.isLoading ? <CardSkeletonGrid /> : list.isError ? <ErrorState error={list.error} onRetry={() => list.refetch()} /> :
+            list.data!.items.length === 0 ? <EmptyState title="No matching courses" description="Remove some filters or try Semantic Search." action={<Button variant="outline" size="sm" onClick={() => setSp({})}>Clear filters</Button>} /> : (
+              <div className={clsx('grid gap-5 transition-opacity sm:grid-cols-2 lg:grid-cols-3', list.isFetching && 'opacity-60')}>
+                {list.data!.items.map((c) => <CourseCard key={c.id} course={c} />)}
+              </div>
+            )}
+          {list.data && <Pagination page={page} pages={list.data.pages} onChange={(n) => { upd({ page: String(n) }); window.scrollTo({ top: 0 }) }} />}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function FacetSelect({ label, value, items, onChange }: { label: string; value?: string; items?: { value: string; count: number }[]; onChange: (v?: string) => void }) {
+  return (
+    <label className="block">
+      <span className="mb-2 block text-xs font-medium text-slate-500">{label}</span>
+      <select className={selectCls} value={value ?? ''} onChange={(e) => onChange(e.target.value || undefined)}>
+        <option value="">All</option>
+        {items?.map((i) => <option key={i.value} value={i.value}>{i.value} ({i.count})</option>)}
+      </select>
+    </label>
+  )
+}
+
+function DomainIcon({ domain }: { domain: string }) {
+  const I = domainTheme(domain).icon
+  return <I className="h-4 w-4" />
+}

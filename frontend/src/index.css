@@ -1,0 +1,22 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+  body { font-feature-settings: 'cv11', 'ss01', 'ss03'; text-rendering: optimizeLegibility; }
+  h1, h2, h3, h4 { letter-spacing: -0.011em; }
+  ::selection { background: rgb(35 71 235 / 0.14); }
+  :focus-visible { outline: 2px solid rgb(56 102 246 / 0.55); outline-offset: 2px; }
+  input:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: #d6dbe3; border-radius: 9999px; border: 3px solid transparent; background-clip: content-box; }
+  ::-webkit-scrollbar-thumb:hover { background: #b8c0cc; border: 3px solid transparent; background-clip: content-box; }
+  select { background-image: none; }
+}
+
+@layer utilities {
+  .tnum { font-variant-numeric: tabular-nums; }
+  .scrollbar-none { scrollbar-width: none; }
+  .scrollbar-none::-webkit-scrollbar { display: none; }
+}

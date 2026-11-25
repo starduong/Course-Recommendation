@@ -1,0 +1,14 @@
+backend/.venv/
+backend/.env
+backend/logs/
+backend/artifacts/*.npy
+backend/artifacts/*.pt
+frontend/node_modules/
+frontend/dist/
+**/__pycache__/
+backend/backups/
+
+.pytest_cache/
+frontend/.env
+*.log
+frontend_src_backup_before_redesign/
