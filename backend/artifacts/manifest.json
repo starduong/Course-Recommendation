@@ -1,12 +1,11 @@
 {
- "version": "final-v1",
- "created_at": "2026-11-15T11:38:06.601018+00:00",
+ "version": "emb-v3",
+ "created_at": "2026-12-07T15:34:51.101956+00:00",
+ "purpose": "embedding bge-m3 của khóa (Similar courses); gợi ý dùng mô hình lai (rec_model_versions)",
  "source": {
   "dir": "D:\\DATN\\data_Final",
   "khoa_hoc_sha256": "fc2060bc98bb98c3e8ca7985db531a1aad087f3e3221955d634a17ae5a808f6a",
-  "n_courses": 178,
-  "n_interactions": 76381,
-  "n_users": 14237
+  "n_courses": 178
  },
  "embedding": {
   "model": "BAAI/bge-m3",
@@ -16,46 +15,8 @@
   "mode": "firstp",
   "from_file": null
  },
- "bm25": {
-  "k1": 0.9,
-  "b": 1.0,
-  "stop_words": "english",
-  "min_df": 3,
-  "max_df": 0.5,
-  "ngram_range": [
-   1,
-   2
-  ],
-  "max_features": 300000
- },
- "ncf": {
-  "factors": 64,
-  "weight_decay": 0.0,
-  "epochs": 24,
-  "n_users": 14237,
-  "n_pairs": 76381,
-  "train_seconds": 167.4
- },
- "ensemble": {
-  "name": "lai tat ca",
-  "weights": {
-   "tfidf": 0.0,
-   "bm25": 0.25,
-   "sbert": 0.0,
-   "bge": 0.25,
-   "ho_so": 0.25,
-   "ncf": 1.0,
-   "chuyen": 1.0,
-   "pho_bien": 0.25
-  }
- },
  "sha256": {
   "course_ids": "8ea86f7aa9e8335c3f7f45f3ab86b6b4452cdac1b99b6411c43926f52eba8f82",
-  "emb": "7d317a9c0a1239a930df36050e774bacdad77dbf071b689c878b292a2e1447cd",
-  "bm25": "8b0e6f3f4ba70fb91ae1e6a499fcc851fc2b2784d04e7eed6bede258a2e9b4ff",
-  "transition": "b263a744f8e5ce04827352785b997e2b90aa9f17243907f728f4f57539010f86",
-  "popularity": "b258760d7338e652ec16ae12b603068c442c72602cc249873dec368f031954ed",
-  "ncf": "11838a1b269928d722998f8c32b9421c68f14a7c3bdaa0464e0b02fa194b4b85",
-  "ncf_users": "1c0dfe780ceadb7ae005e61bda8c55d3077bf80b2e9d4989fdfe7cc2e3ee5e8b"
+  "emb": "7d317a9c0a1239a930df36050e774bacdad77dbf071b689c878b292a2e1447cd"
  }
 }

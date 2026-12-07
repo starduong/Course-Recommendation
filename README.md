@@ -1,63 +1,39 @@
 # CourseRec AI – Hệ thống gợi ý khóa học cá nhân hóa dựa trên biểu diễn ngữ nghĩa
 
 Ứng dụng web hoàn chỉnh cho đồ án tốt nghiệp *"Nghiên cứu và xây dựng hệ thống gợi ý khóa học cá nhân hóa dựa trên biểu diễn ngữ nghĩa"*.
-Hệ thống tái sử dụng **nguyên vẹn** pipeline và cấu hình đã được chọn trong `Baseline_Final.ipynb`.
-Tài liệu giới thiệu toàn bộ hệ thống: [INTRO.md](INTRO.md).
+Gợi ý dùng **Lai CombSUM · CF + từ vựng + ngữ nghĩa** (theo `DaiDien_MoHinh.ipynb`, **đã bỏ Markov** theo yêu cầu 07/12/2026).
+Tài liệu giới thiệu toàn bộ hệ thống: [INTRO.md](INTRO.md) · phương pháp: [docs/HYBRID_RECOMMENDER.md](docs/HYBRID_RECOMMENDER.md).
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontSize": "14px", "primaryColor": "#EEF2FF", "primaryTextColor": "#0F172A", "primaryBorderColor": "#64748B", "lineColor": "#64748B", "textColor": "#0F172A", "clusterBkg": "#F8FAFC", "clusterBorder": "#94A3B8", "edgeLabelBackground": "#FFFFFF"}}}%%
 flowchart LR
-  UP["User Profile<br/>Field of Study · Interests · Career Goal"] --> CBF
-  LH["Learning History<br/>Completed / In Progress"] --> CBF
-  LH --> CF
-  subgraph CBF["Content-Based Filtering"]
-    BM["BM25"]
-    BG["BGE"]
-    PR["User Profile (BGE)"]
-  end
+  UP["User Profile<br/>4 chunk: ngành · mục tiêu nghề · sở thích · mô tả nghề O*NET"] --> LEX & SEM
+  LH["Learning History<br/>Completed / In Progress"] --> CF & LEX & SEM
   subgraph CF["Collaborative Filtering"]
-    MK["Markov Order-1"]
-    NC["NCF"]
+    IK["ItemKNN"]
+    BP["BPR-MF"]
+    NC["NCF (NeuMF)"]
   end
-  subgraph BL["Baseline"]
-    MP["MostPop"]
-  end
-  CBF --> EN
-  CF --> EN
-  BL --> EN
-  EN["Ensemble<br/>z-score · Σ w·z"] --> RR["Re-ranking<br/>loại đã học / thiếu khóa trước"] --> TOP["Top-K Recommended Courses<br/>+ explanation"]
-
-  classDef input fill:#DBEAFE,stroke:#2563EB,color:#0F172A
-  classDef cbf fill:#EDE9FE,stroke:#7C3AED,color:#0F172A
-  classDef cf fill:#FFEDD5,stroke:#EA580C,color:#0F172A
-  classDef base fill:#F1F5F9,stroke:#64748B,color:#0F172A
-  classDef out fill:#DCFCE7,stroke:#16A34A,color:#0F172A
-  class UP,LH input
-  class BM,BG,PR cbf
-  class MK,NC cf
-  class MP base
-  class EN,RR,TOP out
-  style CBF fill:#F8FAFC,stroke:#C4B5FD,color:#0F172A
-  style CF fill:#F8FAFC,stroke:#FDBA74,color:#0F172A
-  style BL fill:#F8FAFC,stroke:#CBD5E1,color:#0F172A
-  linkStyle default stroke:#64748B,stroke-width:1.6px
+  LEX["Từ vựng<br/>BM25 · 36 cặp chunk + hồ sơ"]
+  SEM["Ngữ nghĩa<br/>e5-base-v2 · 36 cặp chunk + hồ sơ"]
+  CF --> CS["CombSUM<br/>Σ z-score, trọng số bằng nhau"]
+  LEX --> CS
+  SEM --> CS
+  CS --> RR["Re-ranking<br/>loại đã học / thiếu khóa trước"] --> TOP["Top-K + bằng chứng"]
 ```
 
-| Method | Group | Model / cấu hình | Trọng số ensemble |
+| Thành phần | Họ | Cách tính | Trọng số |
 |---|---|---|---|
-| BM25 | CBF | k1 = 0.9, b = 1.0, từ đơn + đôi, theo lịch sử học | 0.25 |
-| BGE | CBF | `BAAI/bge-m3`, 1.024 chiều, 512 token đầu, theo lịch sử học | 0.25 |
-| User Profile (BGE) | CBF | Field of Study + Interests + Career Goal → BGE-M3 | 0.25 |
-| NCF | CF | NeuMF, f = 64, wd = 0, 24 epoch | 1.0 |
-| Markov Order-1 | CF | P(khóa b ngay sau khóa a) | 1.0 |
-| MostPop | Baseline | log(1 + số lượt học) | 0.25 |
+| ItemKNN | CF | cosine đồng xuất hiện giữa khóa, theo lịch sử (0,5^k) | 1 |
+| BPR-MF | CF | f = 64, chọn trên val; người mới: fold-in | 1 |
+| NCF (NeuMF) | CF | f = 64, chọn trên val; người mới: fold-in | 1 |
+| Từ vựng | CBF | BM25 trên 6 chunk khóa: 36 cặp + 24 cặp hồ sơ, ghép bằng hồi quy logistic | 1 |
+| Ngữ nghĩa | CBF | e5-base-v2 trên cùng các cặp chunk, hồi quy logistic | 1 |
 
-- CF = Collaborative Filtering, CBF = Content-Based Filtering, Baseline = phương pháp đối chứng.
-- TF-IDF, SBERT và Random có trong notebook nhưng không nằm trong hybrid (trọng số 0 hoặc chỉ để đối chứng). Kết quả test của cả 9 phương pháp hiển thị ở trang **Technical Demo**.
-- Mỗi model được chuẩn hóa z theo người học (chỉ trên khóa chưa học) rồi cộng có trọng số. Kết quả notebook: **nDCG@10 test = 0.6258, HR@10 = 0.7804, MRR = 0.5837**.
-- Script `verify_notebook_parity.py` chạy lại cùng giao thức đánh giá trên artifacts của backend:
-  - BM25 và Markov Order-1 khớp **tuyệt đối**.
-  - BGE và User Profile (BGE) lệch **0.0005 nDCG@10**, do mã hóa fp32 trên CPU thay vì fp16 trên GPU.
+- Kết quả trên dữ liệu ứng dụng (test, 14.237 người): **nDCG@10 = 0,5902, HR@10 = 0,7704, MRR = 0,5399**; hơn CF
+  (+0,012) và từng mô hình riêng (khoảng tin cậy 95%). Bỏ Markov làm nDCG@10 giảm 0,031 so với bản có Markov.
+- Vector lưu theo chunk trong PostgreSQL + pgvector: [docs/VECTOR_DB.md](docs/VECTOR_DB.md).
+- 4 chế độ trên giao diện: Hybrid · CF · Lexical · Semantic + so sánh 4 danh sách cạnh nhau.
+- Chức năng Semantic Search (trang `/search`) đã gỡ ngày 07/12/2026; thanh tìm kiếm trên header lọc danh mục khóa học.
 
 **User Profile:**
 
@@ -70,14 +46,14 @@ app/
 ├── run.bat / stop.bat  Chạy / dừng cả backend + frontend
 ├── backend/            FastAPI + SQLAlchemy + AI engine
 │   ├── app/            core (config, security, logging, errors) · db (models) · api/routes · services
-│   ├── recsys/         AI Recommendation Engine – module độc lập, không phụ thuộc web/DB
-│   ├── scripts/        build_artifacts · init_db · import_data · verify_notebook_parity · manual_rec_test
-│   ├── artifacts/      embedding, ma trận BM25, Markov, NCF, manifest (sha256)
+│   ├── recsys/         hybrid/ = mô hình lai (CF, BM25 chunk, e5 chunk, CombSUM); engine.py = chỉ mục tìm kiếm
+│   ├── scripts/        init_db · import_data · build_artifacts · build_hybrid · migrate_* · manual_rec_test
+│   ├── artifacts/      embedding bge-m3 (tìm kiếm) · hybrid/<phiên bản>/ BPR-MF + NCF · manifest (sha256)
 │   ├── backups/        backup của manual test (git-ignored)
 │   └── tests/          pytest: unit (engine) + integration (API ↔ PostgreSQL/pgvector ↔ engine)
 ├── frontend/           React 18 + TypeScript + Tailwind + React Query + Recharts
 ├── database/schema.sql DDL PostgreSQL + pgvector (sinh từ models)
-└── docs/               ARCHITECTURE · DATABASE · API · DEMO · RECOMMENDATION_MANUAL_TEST · openapi.json
+└── docs/               ARCHITECTURE · DATABASE · API · VECTOR_DB · HYBRID_RECOMMENDER · TAXONOMY · DEMO · RECOMMENDATION_MANUAL_TEST · openapi.json
 ```
 
 ## 1. Yêu cầu môi trường
@@ -124,9 +100,11 @@ npm install
 Các lệnh chạy trong `backend/`:
 
 ```powershell
-.venv\Scripts\python -m scripts.build_artifacts            # khoảng 8 phút mã hóa 178 khóa + 3 phút huấn luyện NCF trên CPU
-.venv\Scripts\python -m scripts.verify_notebook_parity --profile   # kiểm chứng so với notebook
+.venv\Scripts\python -m scripts.build_artifacts            # embedding bge-m3 cho tìm kiếm (~8 phút CPU lần đầu)
 .venv\Scripts\python -m scripts.import_data                # khoảng 10 giây; --force để import lại
+.venv\Scripts\python -m scripts.migrate_taxonomy apply     # danh mục ISCED / O*NET + gán mã hồ sơ (docs/TAXONOMY.md)
+.venv\Scripts\python -m scripts.migrate_hybrid apply       # bảng vector theo chunk (docs/VECTOR_DB.md)
+.venv\Scripts\python -m scripts.build_hybrid               # mô hình lai: huấn luyện + đánh giá + ghi vector (~20 phút CPU)
 ```
 
 Dữ liệu nguồn nằm ở `D:\DATN\data_Final`; thư mục này chỉ được đọc, không bị sửa.
@@ -181,7 +159,7 @@ Phân tích đầy đủ, gồm cả lưu ý về data leakage: [docs/RECOMMENDA
 ## 7. Kiểm thử
 
 ```powershell
-cd backend; .venv\Scripts\python -m pytest -q      # 42 test: engine, API, PostgreSQL + pgvector, User Profile, not_learned, tên model
+cd backend; .venv\Scripts\python -m pytest -q      # 83 test: engine lai, CF, BM25/e5 chunk, API, PostgreSQL + pgvector, User Profile, danh mục ISCED/O*NET, not_learned
 cd frontend; npm run typecheck; npm run build
 ```
 
@@ -193,5 +171,8 @@ cd frontend; npm run typecheck; npm run build
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Kiến trúc, pipeline, tên model, User Profile, trạng thái học |
 | [docs/DATABASE.md](docs/DATABASE.md) | Sơ đồ quan hệ, mô tả bảng, cột ngừng dùng, index |
 | [docs/API.md](docs/API.md) | Danh sách endpoint, định dạng lỗi. Swagger tương tác tại `/docs` |
+| [docs/HYBRID_RECOMMENDER.md](docs/HYBRID_RECOMMENDER.md) | Lai CombSUM · CF + từ vựng + ngữ nghĩa và 3 mô hình đi kèm: luồng, bằng chứng giải thích, kết quả đánh giá |
+| [docs/VECTOR_DB.md](docs/VECTOR_DB.md) | Lưu trữ vector theo chunk (dense e5 + sparsevec BM25), hệ số ghép, phiên bản mô hình |
+| [docs/TAXONOMY.md](docs/TAXONOMY.md) | Ngành → ISCED-F 2013, mục tiêu nghề → O*NET-SOC 2019 |
 | [docs/DEMO.md](docs/DEMO.md) | Kịch bản trình diễn trước hội đồng |
 | [docs/RECOMMENDATION_MANUAL_TEST.md](docs/RECOMMENDATION_MANUAL_TEST.md) | Manual test 3 tài khoản: kết quả, phân tích, hướng dẫn, rollback |

@@ -32,6 +32,9 @@ def export_ddl(path: Path) -> None:
         out.append(str(CreateTable(t).compile(dialect=d)).strip() + ";\n")
         for ix in sorted(t.indexes, key=lambda i: i.name):
             out.append(str(CreateIndex(ix).compile(dialect=d)).strip() + ";\n")
+    from app.db.ddl_extras import statements
+    out.append("-- Trigger kiểm tra số chiều vector (app/db/ddl_extras.py)")
+    out += [st.strip() + ";\n" for st in statements()]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(out), encoding="utf-8")
     log.info("Đã xuất DDL: %s", path)
@@ -67,6 +70,9 @@ def main() -> None:
         Base.metadata.drop_all(engine)
         log.warning("Đã xóa toàn bộ bảng ứng dụng")
     Base.metadata.create_all(engine)
+    from app.db.ddl_extras import install
+    with engine.begin() as c:
+        install(c)
     log.info("Đã tạo bảng: %s", ", ".join(t.name for t in Base.metadata.sorted_tables))
     export_ddl(ROOT.parent / "database" / "schema.sql")
 

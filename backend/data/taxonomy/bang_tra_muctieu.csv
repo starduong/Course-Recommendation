@@ -1,0 +1,136 @@
+﻿muc_tieu_goc,muc_tieu_moi,onet_code,soc_major,muc_do_cu_the,loai_y_dinh,phuong_phap,can_xem_lai,so_nguoi
+Software Developers,Software Developers,15-1252.00,15-0000,nghe_chi_tiet,specific_occupation,exact_title,False,222
+Web Developers,Web Developers,15-1254.00,15-0000,nghe_chi_tiet,specific_occupation,exact_title,False,215
+Computer and Information Research Scientists,Computer and Information Research Scientists,15-1221.00,15-0000,nghe_chi_tiet,specific_occupation,exact_title,False,174
+Data Scientists,Data Scientists,15-2051.00,15-0000,nghe_chi_tiet,specific_occupation,exact_title,False,79
+Statisticians,Statisticians,15-2041.00,15-0000,nghe_chi_tiet,specific_occupation,exact_title,False,75
+Chief Executives,Chief Executives,11-1011.00,11-0000,nghe_chi_tiet,specific_occupation,exact_title,False,71
+General and Operations Managers,General and Operations Managers,11-1021.00,11-0000,nghe_chi_tiet,specific_occupation,exact_title,False,69
+Financial and Investment Analysts,Financial and Investment Analysts,13-2051.00,13-0000,nghe_chi_tiet,specific_occupation,exact_title,False,68
+Operations Research Analysts,Operations Research Analysts,15-2031.00,15-0000,nghe_chi_tiet,specific_occupation,exact_title,False,67
+Interpreters and Translators,Interpreters and Translators,27-3091.00,27-0000,nghe_chi_tiet,specific_occupation,exact_title,False,62
+Accountants and Auditors,Accountants and Auditors,13-2011.00,13-0000,nghe_chi_tiet,specific_occupation,exact_title,False,61
+"Meeting, Convention, and Event Planners","Meeting, Convention, and Event Planners",13-1121.00,13-0000,nghe_chi_tiet,specific_occupation,exact_title,False,60
+Financial Managers,Financial Managers,11-3031.00,11-0000,nghe_chi_tiet,specific_occupation,exact_title,False,60
+Musicians and Singers,Musicians and Singers,27-2042.00,27-0000,nghe_chi_tiet,specific_occupation,exact_title,False,58
+Market Research Analysts and Marketing Specialists,Market Research Analysts and Marketing Specialists,13-1161.00,13-0000,nghe_chi_tiet,specific_occupation,exact_title,False,56
+Marketing Managers,Marketing Managers,11-2021.00,11-0000,nghe_chi_tiet,specific_occupation,exact_title,False,55
+Human Resources Specialists,Human Resources Specialists,13-1071.00,13-0000,nghe_chi_tiet,specific_occupation,exact_title,False,54
+Health Education Specialists,Health Education Specialists,21-1091.00,21-0000,nghe_chi_tiet,specific_occupation,exact_title,False,54
+Writers and Authors,Writers and Authors,27-3043.00,27-0000,nghe_chi_tiet,specific_occupation,exact_title,False,53
+Epidemiologists,Epidemiologists,19-1041.00,19-0000,nghe_chi_tiet,specific_occupation,exact_title,False,51
+Project Management Specialists,Project Management Specialists,13-1082.00,13-0000,nghe_chi_tiet,specific_occupation,exact_title,False,49
+Management Analysts,Management Analysts,13-1111.00,13-0000,nghe_chi_tiet,specific_occupation,exact_title,False,49
+Registered Nurses,Registered Nurses,29-1141.00,29-0000,nghe_chi_tiet,specific_occupation,exact_title,False,47
+Graphic Designers,Graphic Designers,27-1024.00,27-0000,nghe_chi_tiet,specific_occupation,exact_title,False,42
+"Environmental Scientists and Specialists, Including Health","Environmental Scientists and Specialists, Including Health",19-2041.00,19-0000,nghe_chi_tiet,specific_occupation,exact_title,False,38
+Medical and Health Services Managers,Medical and Health Services Managers,11-9111.00,11-0000,nghe_chi_tiet,specific_occupation,exact_title,False,33
+Electrical Engineers,Electrical Engineers,17-2071.00,17-0000,nghe_chi_tiet,specific_occupation,exact_title,False,32
+Computer User Support Specialists,Computer User Support Specialists,15-1232.00,15-0000,nghe_chi_tiet,specific_occupation,exact_title,False,18
+Mechanical Engineers,Mechanical Engineers,17-2141.00,17-0000,nghe_chi_tiet,specific_occupation,exact_title,False,18
+Economists,Economists,19-3011.00,19-0000,nghe_chi_tiet,specific_occupation,exact_title,False,16
+Network and Computer Systems Administrators,Network and Computer Systems Administrators,15-1244.00,15-0000,nghe_chi_tiet,specific_occupation,exact_title,False,16
+Instructional Coordinators,Instructional Coordinators,25-9031.00,25-0000,nghe_chi_tiet,specific_occupation,exact_title,False,14
+Information Security Analysts,Information Security Analysts,15-1212.00,15-0000,nghe_chi_tiet,specific_occupation,exact_title,False,13
+Clinical and Counseling Psychologists,Clinical and Counseling Psychologists,19-3033.00,19-0000,nghe_chi_tiet,specific_occupation,exact_title,False,9
+"Secondary School Teachers, Except Special and Career/Technical Education","Secondary School Teachers, Except Special and Career/Technical Education",25-2031.00,25-0000,nghe_chi_tiet,specific_occupation,exact_title,False,8
+Database Administrators,Database Administrators,15-1242.00,15-0000,nghe_chi_tiet,specific_occupation,exact_title,False,8
+As a starter on data science as a field of study and career,Data Scientists,15-2051.00,15-0000,nghe_chi_tiet,career_change,llm,False,1
+I began using in my job (genomics biotechnology company),"Life, Physical, and Social Science Occupations",,19-0000,chi_soc_major,upskilling,llm,False,1
+I am able to do my job more efficiently and professionally than before,Business and Financial Operations Occupations,,13-0000,chi_soc_major,upskilling,llm,False,1
+It would help a lot when I'll actually be working on a real life project,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+It would have been a great help 10 years ago as I started working in the wind energy industry.,Wind Turbine Service Technicians,49-9081.00,49-0000,nghe_chi_tiet,upskilling,llm,False,1
+Looking for job (Unluckily so far ) I quickly realize that Java programming is really big on the job market,Computer and Mathematical Occupations,,15-0000,chi_soc_major,job_seeking,llm,False,1
+I used tkinter at work for a project.,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+I wish I could use all these in my work,,,,khong_co_dich_nghe,other,llm,True,1
+I will be using calculus now in my job,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+IT professional development,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+I wished i had learnt this course before starting my career,,,,khong_co_dich_nghe,personal_interest,llm,True,1
+I have had zero job responses even from employers since taking this course.,,,,khong_co_dich_nghe,other,llm,True,1
+I am currently working on time series forecasting and predictions.,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+I am now working at a Steel making plant,Construction and Extraction Occupations,,47-0000,chi_soc_major,upskilling,llm,False,1
+I actually need to use bash at work,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+Probability of getting the desired job has exponentially increased,Computer and Mathematical Occupations,,15-0000,chi_soc_major,other,llm,True,1
+achieve a new and important step in my future career and goals,,,,khong_co_dich_nghe,other,llm,True,1
+add into my life and into my professional career,,,,khong_co_dich_nghe,other,llm,True,1
+applicable to my daily work,,,,khong_co_dich_nghe,job_seeking,llm,True,1
+apply for a job/internship and still learning in the university in order to gaining more knowledge and make yourself get ready to build communication with everyone from different cultures,Educational Instruction and Library Occupations,,25-0000,chi_soc_major,job_seeking,llm,False,1
+apply learning in work situation,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+apply the concepts in my own line of work as an entrepreneur,Business and Financial Operations Occupations,,13-0000,chi_soc_major,upskilling,llm,False,1
+apply this skills to do my job,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+apply to your work,Computer and Mathematical Occupations,,15-0000,chi_soc_major,other,llm,True,1
+applying learned concepts to my work and life activities,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+broaden their territory of their career,,,,khong_co_dich_nghe,career_change,llm,True,1
+career advancement,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+career change from linguist to IT,Computer and Mathematical Occupations,,15-0000,chi_soc_major,career_change,llm,False,1
+career development as a strategist,Business and Financial Operations Occupations,,13-0000,chi_soc_major,career_change,llm,False,1
+career in data analyst,Data Scientists,15-2051.00,15-0000,nghe_chi_tiet,career_change,llm,False,1
+career in teaching English,Educational Instruction and Library Occupations,,25-0000,chi_soc_major,career_change,llm,False,1
+career towards python programming,Computer and Mathematical Occupations,,15-0000,chi_soc_major,career_change,llm,False,1
+changing my career to Tech,Computer and Mathematical Occupations,,15-0000,chi_soc_major,career_change,llm,False,1
+creative writing career,"Poets, Lyricists and Creative Writers",27-3043.05,27-0000,nghe_chi_tiet,career_change,llm,False,1
+dealing with their clients through email communication,Office and Administrative Support Occupations,,43-0000,chi_soc_major,job_seeking,llm,False,1
+deploying my internship models using Tensorflow.js,Data Scientists,15-2051.00,15-0000,nghe_chi_tiet,upskilling,llm,False,1
+engage with product managers at my company more effectively,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+enhancing my employability,Business and Financial Operations Occupations,,13-0000,chi_soc_major,job_seeking,llm,False,1
+expand my knowledge and apply them finding results,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+exposure that I cannot get at work,Computer and Mathematical Occupations,,15-0000,chi_soc_major,personal_interest,llm,False,1
+for my career life,,,,khong_co_dich_nghe,job_seeking,llm,True,1
+for my data analytical career,Computer and Mathematical Occupations,,15-0000,chi_soc_major,career_change,llm,False,1
+get a job,Computer and Mathematical Occupations,,15-0000,chi_soc_major,job_seeking,llm,False,1
+get an IT support job,Computer Network Support Specialists,15-1231.00,15-0000,nghe_chi_tiet,job_seeking,llm,False,1
+go for a career in Data Science,Data Scientists,15-2051.00,15-0000,nghe_chi_tiet,career_change,llm,False,1
+grow in my career as a web developer,Web Developers,15-1254.00,15-0000,nghe_chi_tiet,upskilling,llm,False,1
+help me in my daily debugging effort at work,Computer Network Support Specialists,15-1231.00,15-0000,nghe_chi_tiet,upskilling,llm,False,1
+help me in my data analytics career,Data Scientists,15-2051.00,15-0000,nghe_chi_tiet,upskilling,llm,False,1
+"help me in the near future, when I feel comfortable changing career",Computer and Mathematical Occupations,,15-0000,chi_soc_major,career_change,llm,False,1
+improve my academics and career path,,,,khong_co_dich_nghe,personal_interest,llm,True,1
+improve professional teaching skills,Educational Instruction and Library Occupations,,25-0000,chi_soc_major,upskilling,llm,False,1
+improve your chances in landing computer science and related jobs,Computer and Mathematical Occupations,,15-0000,chi_soc_major,job_seeking,llm,False,1
+increase my UI/UX Design skills so that I can deliver more to my company,"Arts, Design, Entertainment, Sports, and Media Occupations",,27-0000,chi_soc_major,upskilling,llm,False,1
+introduce me to the career structure and employment as a cyber security analyst,Information Security Analysts,15-1212.00,15-0000,nghe_chi_tiet,career_change,llm,False,1
+it is very useful in my further career,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+learn Excel professionally and methodically,Business and Financial Operations Occupations,,13-0000,chi_soc_major,upskilling,llm,False,1
+make AI as a part in my career,Computer and Mathematical Occupations,,15-0000,chi_soc_major,career_change,llm,False,1
+make me work and go back to software debugging and acquired back the various tricks for debugging code lines,Computer Programmers,15-1251.00,15-0000,nghe_chi_tiet,upskilling,llm,False,1
+making a career shift from another field,Computer and Mathematical Occupations,,15-0000,chi_soc_major,career_change,llm,False,1
+move to data science careers,Data Scientists,15-2051.00,15-0000,nghe_chi_tiet,career_change,llm,False,1
+move up my career ladder in my field,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+my work is mostly to find and fix bugs,Computer and Mathematical Occupations,,15-0000,chi_soc_major,career_change,llm,False,1
+new Data Scientist career,Data Scientists,15-2051.00,15-0000,nghe_chi_tiet,career_change,llm,False,1
+next career into Cybersecurity job in my future,Information Security Analysts,15-1212.00,15-0000,nghe_chi_tiet,career_change,llm,False,1
+"prepare to interview on behavioral questions, and defining past experience and how to proceed toward a junior data analyst's role",Business Intelligence Analysts,15-2051.01,15-0000,nghe_chi_tiet,career_change,llm,False,1
+progressing my career into IT field,Computer and Mathematical Occupations,,15-0000,chi_soc_major,career_change,llm,False,1
+promoting it broadly,Computer and Mathematical Occupations,,15-0000,chi_soc_major,career_change,llm,False,1
+pursue a career in computer networking,Computer Network Architects,15-1241.00,15-0000,nghe_chi_tiet,career_change,llm,False,1
+pursue a career in finance,Business and Financial Operations Occupations,,13-0000,chi_soc_major,career_change,llm,False,1
+pursuing a career in Forensic Accounting and Fraud Examination,Accountants and Auditors,13-2011.00,13-0000,nghe_chi_tiet,career_change,llm,False,1
+rebooting my career in IT,Computer and Mathematical Occupations,,15-0000,chi_soc_major,career_change,llm,False,1
+review the basics before landing a new job or internship,Business and Financial Operations Occupations,,13-0000,chi_soc_major,job_seeking,llm,False,1
+self improvement on my career development,Business and Financial Operations Occupations,,13-0000,chi_soc_major,upskilling,llm,True,1
+show off to potential employers,,,,khong_co_dich_nghe,job_seeking,llm,True,1
+start a career as data analyst,Business Intelligence Analysts,15-2051.01,15-0000,nghe_chi_tiet,career_change,llm,False,1
+start a career in Data Science,Data Scientists,15-2051.00,15-0000,nghe_chi_tiet,career_change,llm,False,1
+start a career with Web Development,Web Developers,15-1254.00,15-0000,nghe_chi_tiet,career_change,llm,False,1
+start and kickoff a promising career,Business and Financial Operations Occupations,,13-0000,chi_soc_major,job_seeking,llm,False,1
+start his career in data analysis and visualization,Computer and Mathematical Occupations,,15-0000,chi_soc_major,career_change,llm,False,1
+start of a new career,Computer and Mathematical Occupations,,15-0000,chi_soc_major,career_change,llm,False,1
+start their career in data analytics field or in related area,Computer and Mathematical Occupations,,15-0000,chi_soc_major,career_change,llm,False,1
+strengthen my career,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+take one more closer step to get a software engineering job,Computer Programmers,15-1251.00,15-0000,nghe_chi_tiet,job_seeking,llm,False,1
+that are very much important in my professional job,,,,khong_co_dich_nghe,upskilling,llm,True,1
+the knowledge I gained from this course will help me a lot in my future career,,,,khong_co_dich_nghe,job_seeking,llm,True,1
+they were helpful for my work,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+this course represents the first step in my career in the field of digital marketing,Business and Financial Operations Occupations,,13-0000,chi_soc_major,career_change,llm,False,1
+to be a successful IT support specialist,Computer User Support Specialists,15-1232.00,15-0000,nghe_chi_tiet,specific_occupation,llm,False,1
+to be better skilled and equipped as a good data analyst in my future new jobs and career path,Business Intelligence Analysts,15-2051.01,15-0000,nghe_chi_tiet,upskilling,llm,False,1
+to become a writer and creative for content marketing,Writers and Authors,27-3043.00,27-0000,nghe_chi_tiet,specific_occupation,llm,False,1
+to do my job and really care for my students and staff,Educational Instruction and Library Occupations,,25-0000,chi_soc_major,upskilling,llm,False,1
+to engage in a new and passionate career,"Arts, Design, Entertainment, Sports, and Media Occupations",,27-0000,chi_soc_major,career_change,llm,True,1
+to find a new job,,,,khong_co_dich_nghe,job_seeking,llm,True,1
+to share the information with them on how to review a research article,,,,khong_co_dich_nghe,personal_interest,llm,True,1
+tools I've learned will come in handy in my job,"Installation, Maintenance, and Repair Occupations",,49-0000,chi_soc_major,upskilling,llm,False,1
+use some ggplot2 for work,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+use this new knowledge at work,Computer and Mathematical Occupations,,15-0000,chi_soc_major,upskilling,llm,False,1
+useful knowledge for my future career,Computer and Mathematical Occupations,,15-0000,chi_soc_major,personal_interest,llm,True,1
+wanted to apply the course earlier in their research career,"Life, Physical, and Social Science Occupations",,19-0000,chi_soc_major,academic,llm,False,1

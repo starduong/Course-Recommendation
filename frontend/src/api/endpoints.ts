@@ -1,7 +1,7 @@
 import { http } from './client'
 import type {
-  ActivityItem, Benchmark, CourseCard, CourseDetail, CourseStatus, Dashboard, DemoAccount, ExplanationsResponse, ExplanationsStatus, Facets, InteractionStatus, ManualTestReport, MyCourse, Paged, Preset, Profile,
-  ProfileInput, ProfileOptions, RecResponse, Representation, SavedItem, SearchLogItem, SearchResponse, TokenResponse, User,
+  ActivityItem, CompareResponse, RecMode, IscedField, IscedSearch, OnetSearch, SocMajor, Benchmark, CourseCard, CourseDetail, CourseStatus, Dashboard, DemoAccount, Facets, InteractionStatus, ManualTestReport, MyCourse, Paged, Preset, Profile,
+  ProfileInput, ProfileOptions, RecResponse, Representation, SavedItem, TokenResponse, User,
 } from '@/types'
 
 const get = <T,>(url: string, params?: object) => http.get<T>(url, { params }).then((r) => r.data)
@@ -24,21 +24,21 @@ export const api = {
   saveProfile: (p: ProfileInput) => http.put<Profile>('/api/me/profile', p).then((r) => r.data),
   representation: () => get<Representation>('/api/me/profile/representation'),
   profileOptions: () => get<ProfileOptions>('/api/meta/profile-options'),
+  iscedAll: () => get<IscedField[]>('/api/meta/taxonomy/isced'),
+  iscedSearch: (q: string) => get<IscedSearch>('/api/meta/taxonomy/isced/search', { q }),
+  socMajors: () => get<SocMajor[]>('/api/meta/taxonomy/soc-majors'),
+  onetSearch: (q: string) => get<OnetSearch>('/api/meta/taxonomy/onet/search', { q }),
 
   // courses
   courses: (params: Record<string, string | number | undefined>) => get<Paged<CourseCard>>('/api/courses', params),
   facets: () => get<Facets>('/api/courses/facets'),
   course: (id: number) => get<CourseDetail>(`/api/courses/${id}`),
 
-  // search & recommendation
-  search: (body: { query: string; k: number; mode: 'semantic' | 'keyword' | 'compare'; level?: string; domain?: string; exclude_learned?: boolean }) =>
-    http.post<SearchResponse>('/api/search', body).then((r) => r.data),
-  recommendations: (k = 10, preset?: string) => get<RecResponse>('/api/recommendations', { k, preset }),
-  insights: (k = 10, preset?: string) => get<RecResponse>('/api/recommendations/insights', { k, preset }),
+  // recommendation
+  recommendations: (k = 10, mode?: RecMode) => get<RecResponse>('/api/recommendations', { k, mode }),
+  insights: (k = 10, mode?: RecMode) => get<RecResponse>('/api/recommendations/insights', { k, mode }),
+  compareModes: (k = 10) => get<CompareResponse>('/api/recommendations/compare', { k }),
   presets: () => get<Preset[]>('/api/recommendations/presets'),
-  explanations: (runId: number, ranks: string) =>
-    get<ExplanationsResponse>(`/api/recommendations/${runId}/explanations`, { ranks }),
-  explanationsStatus: () => get<ExplanationsStatus>('/api/recommendations/explanations/status'),
   benchmark: () => get<Benchmark>('/api/recommendations/benchmark'),
 
   // learner data
@@ -52,7 +52,6 @@ export const api = {
   save: (id: number) => http.put(`/api/me/saved/${id}`),
   unsave: (id: number) => http.delete(`/api/me/saved/${id}`),
   activity: (page = 1, event?: string) => get<Paged<ActivityItem>>('/api/me/activity', { page, page_size: 20, event }),
-  searches: () => get<SearchLogItem[]>('/api/me/searches'),
   dashboard: () => get<Dashboard>('/api/me/dashboard'),
 
   // admin
@@ -61,7 +60,7 @@ export const api = {
   adminUpdateUser: (id: number, body: { role?: string; is_active?: boolean }) => http.patch(`/api/admin/users/${id}`, body),
   adminCourses: (params: object) => get<Paged<CourseCard & { vector_index: number; n_recommended: number; n_interactions: number }>>('/api/admin/courses', params),
   adminUpdateCourse: (id: number, is_active: boolean) => http.patch(`/api/admin/courses/${id}`, { is_active }),
-  adminActivity: (kind: 'searches' | 'recommendations', page: number) => get<Paged<Record<string, unknown>>>('/api/admin/activity', { kind, page }),
+  adminActivity: (kind: 'recommendations', page: number) => get<Paged<Record<string, unknown>>>('/api/admin/activity', { kind, page }),
   adminSystem: () => get<AdminSystem>('/api/admin/system'),
   adminReload: () => http.post<AdminSystem>('/api/admin/system/reload-engine').then((r) => r.data),
   adminManualTest: () => get<ManualTestReport>('/api/admin/manual-test'),
@@ -77,15 +76,14 @@ export interface AdminStats {
   users: { total: number; web: number; dataset: number; admins: number; with_profile_vector: number }
   courses: { total: number; active: number; by_level: { level: string; count: number }[] }
   interactions: { total: number; web: number; completed: number; not_learned: number }
-  searches: { total: number; avg_latency_ms: number; by_day: { date: string; count: number }[]; top_queries: { query: string; count: number }[] }
   recommendations: { runs: number; avg_latency_ms: number; by_day: { date: string; count: number }[]; top_courses: { id: number; title: string; count: number }[] }
   events: { event_type: string; count: number }[]
 }
 
 export interface AdminSystem {
+  hybrid: { active_version: string | null; method: string | null; created_at: string | null; bm25: { k1: number; b: number } | null; vocab_size: number | null; loaded: boolean; error: string | null; encoder: { model: string; ready: boolean; error: string | null; load_seconds: number | null }; rows: Record<string, number> } | null
   database: { ok: boolean; info: string; name: string; server: string; vector_check_max_abs_diff: number | null }
   engine: { ok: boolean; error: string | null; loaded_at: number | null; manifest: Record<string, any> | null }
   encoder: { ready: boolean; model: string; error: string | null; load_seconds: number | null }
-  parity: { method: string; split: string; 'nDCG@10': number; 'nDCG@10_notebook': number; 'HR@10': number; 'HR@10_notebook': number; MRR: number; MRR_notebook: number; 'abs_diff_nDCG@10': number }[] | null
   model_registry: { name: string; version: string; file_name: string; sha256: string; created_at: string }[]
 }

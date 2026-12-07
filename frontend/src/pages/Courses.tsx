@@ -79,7 +79,7 @@ export default function Courses() {
             </select>
           </div>
           {list.isLoading ? <CardSkeletonGrid /> : list.isError ? <ErrorState error={list.error} onRetry={() => list.refetch()} /> :
-            list.data!.items.length === 0 ? <EmptyState title="No matching courses" description="Remove some filters or try Semantic Search." action={<Button variant="outline" size="sm" onClick={() => setSp({})}>Clear filters</Button>} /> : (
+            list.data!.items.length === 0 ? <EmptyState title="No matching courses" description="Remove some filters or try another keyword." action={<Button variant="outline" size="sm" onClick={() => setSp({})}>Clear filters</Button>} /> : (
               <div className={clsx('grid gap-5 transition-opacity sm:grid-cols-2 lg:grid-cols-3', list.isFetching && 'opacity-60')}>
                 {list.data!.items.map((c) => <CourseCard key={c.id} course={c} />)}
               </div>

@@ -10,7 +10,7 @@ from app.api.deps import current_user
 from app.db import models as M
 from app.db.session import get_db
 from app.schemas import EnrollIn, EnrollUpdateIn, ProfileIn
-from app.services import dashboard_service, interaction_service, profile_service, search_service
+from app.services import dashboard_service, interaction_service, profile_service
 
 router = APIRouter(prefix="/api/me", tags=["Learner"])
 
@@ -70,11 +70,6 @@ def unsave(course_id: int, user: M.User = Depends(current_user), db: Session = D
 def activity(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), event: str | None = None,
              user: M.User = Depends(current_user), db: Session = Depends(get_db)):
     return interaction_service.activity(db, user.id, page, page_size, event)
-
-
-@router.get("/searches", summary="Lịch sử tìm kiếm gần đây")
-def searches(limit: int = Query(20, ge=1, le=100), user: M.User = Depends(current_user), db: Session = Depends(get_db)):
-    return search_service.recent(db, user.id, limit)
 
 
 @router.get("/dashboard", summary="Dữ liệu Learning Dashboard")

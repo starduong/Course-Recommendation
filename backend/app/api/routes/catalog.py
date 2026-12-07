@@ -9,10 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import current_user, optional_user
 from app.db import models as M
 from app.db.session import get_db
-from app.schemas import SearchIn
-from app.services import course_service, recommendation_service, search_service
-from app.services.llm_explainer import explainer, parse_ranks
-from recsys.presets import BENCHMARK, BENCHMARK_HYBRID, BENCHMARK_SOURCE, DEFAULT_PRESET
+from app.services import course_service, recommendation_service, taxonomy_service
 
 router = APIRouter(prefix="/api", tags=["Courses & AI"])
 
@@ -42,38 +39,52 @@ def profile_options(db: Session = Depends(get_db)):
     return course_service.options(db)
 
 
-@router.post("/search", summary="Tìm kiếm ngữ nghĩa (BGE-M3) / từ khóa (BM25) / so sánh")
-def search(data: SearchIn, user: M.User | None = Depends(optional_user), db: Session = Depends(get_db)):
-    return search_service.search(db, user, data)
+@router.get("/meta/taxonomy/isced", summary="Danh mục ISCED-F 2013 chọn được (109 mã detailed, bỏ 9999)")
+def isced_all(db: Session = Depends(get_db)):
+    return taxonomy_service.list_isced(db)
 
 
-@router.get("/recommendations", summary="Gợi ý khóa học cá nhân hóa (Top-K + giải thích)")
-def recommendations(k: int = Query(10, ge=1, le=50), preset: str = DEFAULT_PRESET,
+@router.get("/meta/taxonomy/isced/search", summary="Ứng viên ISCED cho chữ người học gõ (quy ước → trùng tên → bảng tra → chữ → bge-m3)")
+def isced_search(q: str = Query(..., min_length=1, max_length=200), k: int = Query(10, ge=1, le=30),
+                 semantic: bool = True, db: Session = Depends(get_db)):
+    return taxonomy_service.search_fields(db, q, k, semantic)
+
+
+@router.get("/meta/taxonomy/soc-majors", summary="23 nhóm nghề lớn SOC 2018")
+def soc_majors(db: Session = Depends(get_db)):
+    return taxonomy_service.list_majors(db)
+
+
+@router.get("/meta/taxonomy/onet/search", summary="Ứng viên nghề O*NET-SOC 2019 (trùng tên → chức danh thay thế → bảng tra → chữ → bge-m3)")
+def onet_search(q: str = Query(..., min_length=1, max_length=200), k: int = Query(12, ge=1, le=30),
+                semantic: bool = True, db: Session = Depends(get_db)):
+    return taxonomy_service.search_careers(db, q, k, semantic)
+
+
+Mode = Literal["hybrid", "cf", "lexical", "semantic"]
+
+
+@router.get("/recommendations", summary="Gợi ý khóa học: Lai CombSUM · CF + từ vựng + ngữ nghĩa (mode=hybrid) hoặc 1 trong 3 mô hình")
+def recommendations(k: int = Query(10, ge=1, le=50), mode: Mode | None = None,
+                    preset: str | None = Query(None, description="tên cũ của mode (lai_tat_ca = hybrid)"),
                     user: M.User = Depends(current_user), db: Session = Depends(get_db)):
-    return recommendation_service.recommend(db, user, k=k, preset=preset)
+    return recommendation_service.recommend(db, user, k=k, mode=mode or preset)
 
 
 @router.get("/recommendations/insights", summary="Toàn bộ pipeline gợi ý cho trang Technical Demo")
-def insights(k: int = Query(10, ge=1, le=50), preset: str = DEFAULT_PRESET,
+def insights(k: int = Query(10, ge=1, le=50), mode: Mode | None = None, preset: str | None = None,
              user: M.User = Depends(current_user), db: Session = Depends(get_db)):
-    return recommendation_service.recommend(db, user, k=k, preset=preset, insights=True)
+    return recommendation_service.recommend(db, user, k=k, mode=mode or preset, insights=True)
 
 
-@router.get("/recommendations/explanations/status", summary="Trạng thái tầng giải thích LLM (model, cache, độ trễ)")
-def explanations_status(user: M.User = Depends(current_user)):
-    return explainer.status()
+@router.get("/recommendations/compare", summary="4 danh sách cạnh nhau: lai, CF, từ vựng, ngữ nghĩa (không lưu)")
+def compare(k: int = Query(10, ge=1, le=20), user: M.User = Depends(current_user), db: Session = Depends(get_db)):
+    return recommendation_service.compare(db, user, k)
 
 
-@router.get("/recommendations/{run_id}/explanations",
-            summary="Giải thích bằng LLM cho một lần gợi ý (bất đồng bộ, có cache, tự fallback về câu mẫu)")
-def explanations(run_id: int, ranks: str = Query("1-5", max_length=40, description="vd. 1-5 hoặc 6-10 hoặc 1,2,3"),
-                 user: M.User = Depends(current_user), db: Session = Depends(get_db)):
-    return explainer.explain_run(db, user, run_id, parse_ranks(ranks))
-
-
-@router.get("/recommendations/presets", summary="Các cấu hình lai đã thực nghiệm trong notebook")
-def presets():
-    return recommendation_service.presets()
+@router.get("/recommendations/presets", summary="4 chế độ gợi ý + kết quả đánh giá val/test")
+def presets(db: Session = Depends(get_db)):
+    return recommendation_service.modes(db)
 
 
 @router.get("/recommendations/runs", summary="Các lần gợi ý gần đây của tôi")
@@ -81,8 +92,6 @@ def runs(user: M.User = Depends(current_user), db: Session = Depends(get_db)):
     return recommendation_service.history_runs(db, user.id)
 
 
-@router.get("/recommendations/benchmark", summary="Kết quả test của từng phương pháp trong notebook (tên chuẩn tiếng Anh)")
-def benchmark():
-    return {"source": BENCHMARK_SOURCE, "groups": {"CF": "Collaborative Filtering", "CBF": "Content-Based Filtering",
-                                                   "Baseline": "Baseline (phương pháp đối chứng)"},
-            "methods": BENCHMARK, "hybrid": BENCHMARK_HYBRID}
+@router.get("/recommendations/benchmark", summary="Kết quả đánh giá từng phương pháp (dữ liệu ứng dụng + tham chiếu notebook)")
+def benchmark(db: Session = Depends(get_db)):
+    return recommendation_service.benchmark(db)

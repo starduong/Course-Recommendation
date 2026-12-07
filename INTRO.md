@@ -1,5 +1,12 @@
 # CourseRec AI – Giới thiệu toàn bộ hệ thống
 
+> **Cập nhật 07/12/2026.** Phần mô tả / số liệu về engine Baseline (*ensemble 'lai tat ca'*: BM25, BGE, User Profile,
+> NCF, **Markov Order-1**, MostPop) và chức năng **Semantic Search** (trang `/search`) trong tài liệu này là **lịch sử**
+> (Semantic Search đã gỡ khỏi ứng dụng). Ứng dụng hiện phục vụ
+> **Lai CombSUM · CF (ItemKNN, BPR-MF, NCF) + từ vựng + ngữ nghĩa** – thuật toán Markov đã **gỡ khỏi ứng dụng**.
+> Xem [HYBRID_RECOMMENDER.md](docs/HYBRID_RECOMMENDER.md) và [VECTOR_DB.md](docs/VECTOR_DB.md).
+
+
 > Hệ thống gợi ý khóa học cá nhân hóa dựa trên biểu diễn ngữ nghĩa. Đây là sản phẩm ứng dụng của đồ án tốt nghiệp *"Nghiên cứu và xây dựng hệ thống gợi ý khóa học cá nhân hóa dựa trên biểu diễn ngữ nghĩa"*.
 
 Tài liệu này giải thích **toàn bộ mã nguồn trong `D:\DATN\app`**: hệ thống làm được gì, được tổ chức ra sao, dữ liệu lưu ở đâu và mỗi yêu cầu đi qua những bước nào. Đọc từ trên xuống là đủ để hiểu hệ thống. Khi cần chi tiết hơn, xem các tài liệu chuyên sâu trong [docs/](docs/).
@@ -229,7 +236,7 @@ app/
 | Đăng nhập `/login`, Đăng ký `/register` | [Auth.tsx](frontend/src/pages/Auth.tsx) | Đăng nhập / đăng ký. Khi `ENV=development` có danh sách **tài khoản demo** để đăng nhập nhanh bằng một người học thật | `/api/auth/*` |
 | Dashboard `/dashboard` | [Dashboard.tsx](frontend/src/pages/Dashboard.tsx) | Thống kê cá nhân (Completed, In Progress, Saved, Searches), lĩnh vực trong lịch sử, **Skills Acquired** (cùng nguồn với Knowledge & Skills), Top Recommended Courses, hoạt động gần đây | `/api/me/dashboard` |
 | User Profile `/profile` | [Profile.tsx](frontend/src/pages/Profile.tsx) | 5 bước: **Basic Info**; **Field & Career**; **Interests** (chỉ hiển thị nhãn dạng chip, vẫn nhập / xóa được); **Knowledge & Skills** (chỉ đọc, tổng hợp từ `ky_nang_dat_duoc` của khóa đã học, xem mục 5.2); **Completed Courses** (khóa Not Learned có nhãn vàng và nút khôi phục). Thanh **Profile Completeness**. Panel **Semantic Representation**: văn bản đầu vào, vector 1.024 chiều, chuẩn, các khóa gần nhất | `/api/me/profile`, `/profile/representation`, `/api/meta/profile-options` |
-| Recommended Courses `/recommendations` | [Recommendations.tsx](frontend/src/pages/Recommendations.tsx) | Top-K khóa học kèm Match (percentile), lý do gợi ý, Skills Acquired (new), Prerequisite skills, Career Goal match. Banner **cold start** khi chưa có dữ liệu | `/api/recommendations` |
+| Recommended Courses `/recommendations` | [Recommendations.tsx](frontend/src/pages/Recommendations.tsx) | Top-K khóa học kèm Match (percentile), **bằng chứng của engine lai** (% chuyển tiếp, người học chung, cặp chunk + thuật ngữ chung / cosine), 4 chế độ Hybrid / CF / Lexical / Semantic + so sánh, Skills Acquired (new), Prerequisite skills, Career Goal match. Banner **cold start** khi chưa có dữ liệu | `/api/recommendations` |
 | Semantic Search `/search` | [Search.tsx](frontend/src/pages/Search.tsx) | Ba chế độ: **Semantic** (BGE-M3), **Keyword** (BM25), **Compare** (hai cột cạnh nhau, đánh dấu kết quả chỉ một bên có). Lọc theo cấp độ, lĩnh vực, Hide Completed Courses. Hiển thị thời gian mã hóa và truy hồi | `POST /api/search` |
 | Course Explorer `/courses` | [Courses.tsx](frontend/src/pages/Courses.tsx) | Danh mục có lọc (lĩnh vực, lĩnh vực con, cấp độ, chuỗi, kỹ năng), sắp xếp, phân trang | `/api/courses`, `/api/courses/facets` |
 | Chi tiết `/courses/:id` | [CourseDetail.tsx](frontend/src/pages/CourseDetail.tsx) | Thông tin đầy đủ, module bài học, kỹ năng đạt / yêu cầu, các khóa cùng chuỗi, **Similar Courses (BGE)** (cosine BGE-M3), **Next Courses (Markov Order-1)** (xác suất chuyển tiếp). Nút: bắt đầu học, hoàn thành + đánh giá, lưu | `/api/courses/{id}`, `/api/me/courses`, `/api/me/saved` |
@@ -426,6 +433,10 @@ Trang này còn hỗ trợ **ablation**: chọn một cấu hình khác trong [p
   - Test `test_pgvector_vectors_and_search_match_numpy` kiểm tra hai điều: ma trận `E` của engine trùng cột `course_embeddings.vector` (max |Δ| = 0), và Top-K của pgvector trùng numpy.
   - Admin → System cũng hiển thị dòng *Vector check*.
 - Tất cả các bước đều được đo thời gian (`scoring_ms`, `ensemble_ms`, `rerank_ms`, `explain_ms`, `total_ms`) và trả về cho giao diện.
+
+### 5.9 Giải thích
+
+Tầng giải thích rule-based + AI (RAG, Gemini) đã gỡ ngày 07/12/2026. Lời giải thích hiện là bằng chứng do engine lai tính trực tiếp – xem [docs/HYBRID_RECOMMENDER.md](docs/HYBRID_RECOMMENDER.md).
 
 ---
 

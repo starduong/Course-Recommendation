@@ -9,9 +9,8 @@ from sqlalchemy.orm import Session
 from app.core.errors import NotFound
 from app.db import models as M
 from app.db import vector_store
-from app.services.ai_runtime import runtime
-from app.services.common import card, courses_by_index, log_event, user_course_state
-from recsys.engine import split_list
+from app.services.common import card, log_event, user_course_state
+from recsys.text import split_list
 
 SORTS = {
     "popular": M.Course.learners_in_data.desc(),
@@ -82,15 +81,10 @@ def detail(db: Session, course_id: int, user: M.User | None) -> dict:
         if c.prerequisite_source == "spec_prev" and c.series_order and c.series_order > 1:
             p = next((x for x in sc if x.series_order == c.series_order - 1), None)
             pred = card(p, saved, status) if p else None
-    eng = runtime.engine(db)
-    by_idx = courses_by_index(db)
     cv = vector_store.course_vector(db, c.id)
     similar = [] if cv is None else [
         {"cosine": s, "course": card(x, saved, status)}
         for x, s in vector_store.nearest_courses(db, cv, 6, exclude_course_ids=[c.id])]
-    trans = eng.art.P_trans[c.vector_index]
-    next_courses = [{"probability": float(trans[i]), "course": card(by_idx[int(i)], saved, status)}
-                    for i in trans.argsort()[::-1][:5] if trans[i] > 0]
     d.update({
         "content": c.content, "n_modules": c.n_modules, "n_lessons": c.n_lessons,
         "learning_objectives": c.learning_objectives, "skills": split_list(c.skills_text),
@@ -98,7 +92,7 @@ def detail(db: Session, course_id: int, user: M.User | None) -> dict:
         "prerequisite_raw": c.prerequisite_raw, "prerequisite_source": c.prerequisite_source,
         "instructors": c.instructors, "language": c.language, "review_count": c.review_count,
         "in_specialization": c.in_specialization, "rating_user": rating_user, "predecessor": pred,
-        "series_courses": series_courses, "similar": similar, "next_courses": next_courses,
+        "series_courses": series_courses, "similar": similar,
         "modules": _modules(c.content),
     })
     if user:
@@ -121,22 +115,24 @@ def _modules(content: str | None) -> list[dict]:
 
 
 def options(db: Session) -> dict:
-    """Danh sách gợi ý cho form hồ sơ – lấy từ dữ liệu thực tế."""
+    """Danh sách gợi ý cho form hồ sơ – lấy từ dữ liệu thực tế (ngành / mục tiêu theo mã chuẩn, xem docs/TAXONOMY.md)."""
     cats = db.execute(select(M.CourseCategory.name).where(M.CourseCategory.kind == "subdomain").distinct()).scalars().all()
     doms = db.execute(select(M.CourseCategory.name).where(M.CourseCategory.kind == "domain").distinct()).scalars().all()
-    rows = db.execute(select(M.LearnerProfile.field_of_study, M.LearnerProfile.career_goal, M.LearnerProfile.interests)
-                      .join(M.User, M.User.id == M.LearnerProfile.user_id).where(M.User.is_dataset_user)).all()
-    fos, cg, it = Counter(), Counter(), Counter()
-    for f, c, i in rows:
-        if f:
-            fos[f] += 1
-        if c:
-            cg[c] += 1
-        for x in split_list(i):
-            it[x] += 1
+    rows = db.execute(select(M.LearnerProfile.interests)
+                      .join(M.User, M.User.id == M.LearnerProfile.user_id).where(M.User.is_dataset_user)).scalars().all()
+    it = Counter(x for i in rows for x in split_list(i))
+    fos = db.execute(select(M.IscedField.code, M.IscedField.name, func.count())
+                     .join(M.LearnerProfile, M.LearnerProfile.field_isced_code == M.IscedField.code)
+                     .group_by(M.IscedField.code, M.IscedField.name).order_by(func.count().desc()).limit(40)).all()
+    cg = db.execute(select(M.OnetOccupation.code, M.OnetOccupation.title, M.OnetOccupation.soc_major, func.count())
+                    .join(M.LearnerProfile, M.LearnerProfile.career_onet_code == M.OnetOccupation.code)
+                    .group_by(M.OnetOccupation.code, M.OnetOccupation.title, M.OnetOccupation.soc_major)
+                    .order_by(func.count().desc()).limit(40)).all()
     return {
         "interests": sorted(set(cats) | set(doms) | {x for x, _ in it.most_common(60)}),
-        "fields_of_study": [x for x, _ in fos.most_common(80)],
-        "career_goals": [x for x, _ in cg.most_common(80)],
+        "fields_of_study": [n for _, n, _ in fos],
+        "career_goals": [t for _, t, _, _ in cg],
+        "popular_fields": [{"code": c, "name": n, "count": k} for c, n, k in fos],
+        "popular_careers": [{"code": c, "title": t, "soc_major": mj, "count": k} for c, t, mj, k in cg],
         "levels": ["BEGINNER", "INTERMEDIATE", "ADVANCED", "MIXED"],
     }

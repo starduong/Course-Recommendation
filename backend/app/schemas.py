@@ -70,9 +70,22 @@ class PasswordChangeIn(BaseModel):
 
 # ---------------------------------------------------------------- profile
 class ProfileIn(BaseModel):
+    """Ngành / mục tiêu nghề bị ràng buộc theo danh mục (docs/TAXONOMY.md):
+    - gửi mã đã chọn: field_isced_code (ISCED-F 2013, 4 số, ≠ 9999), career_onet_code (O*NET-SOC 2019) hoặc chỉ
+      career_soc_major (nhóm nghề lớn); field_of_study / career_goal được máy chủ đặt bằng TÊN CHUẨN của mã;
+    - chỉ gửi chữ (field_of_study / career_goal): chấp nhận khi khớp tất định (quy ước, trùng tên, bảng tra),
+      ngược lại trả 422 `taxonomy_unresolved` kèm danh sách ứng viên.
+    """
     field_of_study: str | None = Field(default=None, max_length=255)
+    field_isced_code: str | None = Field(default=None, pattern=r"^\d{4}$")
+    field_input: str | None = Field(default=None, max_length=255)        # chữ người học gõ trước khi chọn
+    field_match: str | None = Field(default=None, max_length=20)         # lexical | semantic | browse (gợi ý của client)
     interests: list[str] = Field(default_factory=list, max_length=30)
     career_goal: str | None = Field(default=None, max_length=255)
+    career_onet_code: str | None = Field(default=None, pattern=r"^\d{2}-\d{4}\.\d{2}$")
+    career_soc_major: str | None = Field(default=None, pattern=r"^\d{2}-0000$")
+    career_input: str | None = Field(default=None, max_length=255)
+    career_match: str | None = Field(default=None, max_length=20)
     learning_history_note: str | None = Field(default=None, max_length=4000)
     onboarding_completed: bool | None = None
 
@@ -90,6 +103,7 @@ class ProfileIn(BaseModel):
 
 class ProfileOut(BaseModel):
     field_of_study: str | None
+    taxonomy: dict
     interests: list[str]
     career_goal: str | None
     learning_history_note: str | None
@@ -155,24 +169,6 @@ class Page(BaseModel):
     page: int
     page_size: int
     pages: int
-
-
-# ---------------------------------------------------------------- search
-class SearchIn(BaseModel):
-    query: str = Field(min_length=2, max_length=1000)
-    k: int = Field(default=10, ge=1, le=50)
-    mode: Literal["semantic", "keyword", "compare"] = "semantic"
-    level: str | None = None
-    domain: str | None = None
-    exclude_learned: bool = False
-
-    @field_validator("query")
-    @classmethod
-    def strip_q(cls, v: str) -> str:
-        v = " ".join(v.split())
-        if len(v) < 2:
-            raise ValueError("Truy vấn quá ngắn")
-        return v
 
 
 # ---------------------------------------------------------------- interactions

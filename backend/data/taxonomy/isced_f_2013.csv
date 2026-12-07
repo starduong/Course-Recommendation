@@ -1,0 +1,111 @@
+﻿isced_detailed,isced_detailed_ten,isced_narrow,isced_narrow_ten,isced_broad,isced_broad_ten,mo_ta_pham_vi_du_an
+0011,Basic programmes and qualifications,001,Basic programmes and qualifications,00,Generic programmes and qualifications,general basic education programmes
+0021,Literacy and numeracy,002,Literacy and numeracy,00,Generic programmes and qualifications,"adult literacy, basic reading, writing and arithmetic"
+0031,Personal skills and development,003,Personal skills and development,00,Generic programmes and qualifications,"soft skills, communication skills, self-development, time management, leadership skills"
+0111,Education science,011,Education,01,Education,"pedagogy, didactics, curriculum design, educational assessment, instructional design, educational technology"
+0112,Training for pre-school teachers,011,Education,01,Education,"early childhood education, kindergarten teacher training"
+0113,Teacher training without subject specialisation,011,Education,01,Education,primary or elementary school teacher training
+0114,Teacher training with subject specialisation,011,Education,01,Education,"training to teach a subject: English teaching (TESOL, TEFL), math teacher, science teacher"
+0119,Education not elsewhere classified,011,Education,01,Education,other education programmes
+0188,Inter-disciplinary programmes and qualifications involving education,018,Inter-disciplinary programmes and qualifications involving Education,01,Education,education combined with another field
+0211,Audio-visual techniques and media production,021,Arts,02,Arts and humanities,"film, video, photography, sound production, animation, multimedia production"
+0212,"Fashion, interior and industrial design",021,Arts,02,Arts and humanities,"graphic design, visual communication, UX/UI design, product/industrial design, interior design, fashion design"
+0213,Fine arts,021,Arts,02,Arts and humanities,"drawing, painting, sculpture, art history in studio programmes"
+0214,Handicrafts,021,Arts,02,Arts and humanities,"crafts, jewellery making, pottery"
+0215,Music and performing arts,021,Arts,02,Arts and humanities,"music, dance, theatre, acting, singing"
+0219,Arts not elsewhere classified,021,Arts,02,Arts and humanities,other arts
+0221,Religion and theology,022,Humanities (except languages),02,Arts and humanities,"religious studies, theology, divinity"
+0222,History and archaeology,022,Humanities (except languages),02,Arts and humanities,"history, archaeology"
+0223,Philosophy and ethics,022,Humanities (except languages),02,Arts and humanities,"philosophy, ethics, logic"
+0229,Humanities (except languages) not elsewhere classified,022,Humanities (except languages),02,Arts and humanities,"liberal arts, other humanities"
+0231,Language acquisition,023,Languages,02,Arts and humanities,"learning foreign languages, English as a second language, modern languages, translation and interpreting"
+0232,Literature and linguistics,023,Languages,02,Arts and humanities,"linguistics, applied linguistics, literature, English literature"
+0239,Languages not elsewhere classified,023,Languages,02,Arts and humanities,other language programmes
+0288,Inter-disciplinary programmes and qualifications involving arts and humanities,028,Inter-disciplinary programmes and qualifications involving Arts and humanities,02,Arts and humanities,arts and humanities combined with another field
+0311,Economics,031,Social and behavioural sciences,03,"Social sciences, journalism and information","economics, econometrics, development economics"
+0312,Political sciences and civics,031,Social and behavioural sciences,03,"Social sciences, journalism and information","political science, international relations, public policy, civics"
+0313,Psychology,031,Social and behavioural sciences,03,"Social sciences, journalism and information","psychology, cognitive science, behavioural science"
+0314,Sociology and cultural studies,031,Social and behavioural sciences,03,"Social sciences, journalism and information","sociology, anthropology, cultural studies, social geography, gender studies"
+0319,Social and behavioural sciences not elsewhere classified,031,Social and behavioural sciences,03,"Social sciences, journalism and information",other social sciences
+0321,Journalism and reporting,032,Journalism and information,03,"Social sciences, journalism and information","journalism, reporting, mass communication, media studies"
+0322,"Library, information and archival studies",032,Journalism and information,03,"Social sciences, journalism and information","library science, information science, archival studies, museum studies"
+0329,Journalism and information not elsewhere classified,032,Journalism and information,03,"Social sciences, journalism and information",other journalism and information programmes
+0388,"Inter-disciplinary programmes and qualifications involving social sciences, journalism and information",038,"Inter-disciplinary programmes and qualifications involving Social sciences, journalism and information",03,"Social sciences, journalism and information",social sciences combined with another field
+0411,Accounting and taxation,041,Business and administration,04,"Business, administration and law","accounting, auditing, taxation, bookkeeping"
+0412,"Finance, banking and insurance",041,Business and administration,04,"Business, administration and law","finance, banking, investment, insurance, financial management"
+0413,Management and administration,041,Business and administration,04,"Business, administration and law","business administration, MBA, management, human resources, project management, operations management, entrepreneurship, public administration"
+0414,Marketing and advertising,041,Business and administration,04,"Business, administration and law","marketing, advertising, public relations, digital marketing, branding"
+0415,Secretarial and office work,041,Business and administration,04,"Business, administration and law","secretarial studies, office administration"
+0416,Wholesale and retail sales,041,Business and administration,04,"Business, administration and law","sales, retail, merchandising, e-commerce sales"
+0417,Work skills,041,Business and administration,04,"Business, administration and law","workplace skills, job readiness"
+0419,Business and administration not elsewhere classified,041,Business and administration,04,"Business, administration and law","commerce, international business, other business programmes"
+0421,Law,042,Law,04,"Business, administration and law","law, legal studies, jurisprudence"
+0488,"Inter-disciplinary programmes and qualifications involving business, administration and law",048,"Inter-disciplinary programmes and qualifications involving Business, administration and law",04,"Business, administration and law",business combined with another field
+0511,Biology,051,Biological and related sciences,05,"Natural sciences, mathematics and statistics","biology, microbiology, genetics, molecular biology, botany, zoology, neuroscience"
+0512,Biochemistry,051,Biological and related sciences,05,"Natural sciences, mathematics and statistics","biochemistry, biotechnology, molecular biochemistry"
+0519,Biological and related sciences not elsewhere classified,051,Biological and related sciences,05,"Natural sciences, mathematics and statistics",other life sciences
+0521,Environmental sciences,052,Environment,05,"Natural sciences, mathematics and statistics","environmental science, ecology, climate science"
+0522,Natural environments and wildlife,052,Environment,05,"Natural sciences, mathematics and statistics","conservation, wildlife management, natural parks"
+0529,Environment not elsewhere classified,052,Environment,05,"Natural sciences, mathematics and statistics",other environment programmes
+0531,Chemistry,053,Physical sciences,05,"Natural sciences, mathematics and statistics","chemistry, analytical chemistry, organic chemistry"
+0532,Earth sciences,053,Physical sciences,05,"Natural sciences, mathematics and statistics","geology, geophysics, meteorology, oceanography, geography (physical)"
+0533,Physics,053,Physical sciences,05,"Natural sciences, mathematics and statistics","physics, astronomy, astrophysics"
+0539,Physical sciences not elsewhere classified,053,Physical sciences,05,"Natural sciences, mathematics and statistics",other physical sciences
+0541,Mathematics,054,Mathematics and statistics,05,"Natural sciences, mathematics and statistics","mathematics, applied mathematics, calculus, algebra, linear algebra, geometry"
+0542,Statistics,054,Mathematics and statistics,05,"Natural sciences, mathematics and statistics","statistics, probability, actuarial science, biostatistics"
+0588,"Inter-disciplinary programmes and qualifications involving natural sciences, mathematics and statistics",058,"Inter-disciplinary programmes and qualifications involving Natural sciences, mathematics and statistics",05,"Natural sciences, mathematics and statistics",natural sciences combined with another field
+0611,Computer use,061,Information and Communication Technologies (ICTs),06,Information and Communication Technologies (ICTs),"computer literacy, office software use, basic computer skills"
+0612,Database and network design and administration,061,Information and Communication Technologies (ICTs),06,Information and Communication Technologies (ICTs),"computer networking, network administration, cybersecurity, information security, database administration, system administration, cloud infrastructure"
+0613,Software and applications development and analysis,061,Information and Communication Technologies (ICTs),06,Information and Communication Technologies (ICTs),"computer science, software engineering, programming, web and mobile development, systems analysis, artificial intelligence"
+0619,Information and Communication Technologies (ICTs) not elsewhere classified,061,Information and Communication Technologies (ICTs),06,Information and Communication Technologies (ICTs),"information technology (general), ICT"
+0688,Inter-disciplinary programmes and qualifications involving Information and Communication Technologies (ICTs),068,Inter-disciplinary programmes and qualifications involving Information and Communication Technologies,06,Information and Communication Technologies (ICTs),"data science, data analytics, information systems, MIS, business informatics, bioinformatics"
+0711,Chemical engineering and processes,071,Engineering and engineering trades,07,"Engineering, manufacturing and construction","chemical engineering, process engineering"
+0712,Environmental protection technology,071,Engineering and engineering trades,07,"Engineering, manufacturing and construction","environmental engineering, pollution control, waste management technology"
+0713,Electricity and energy,071,Engineering and engineering trades,07,"Engineering, manufacturing and construction","electrical engineering, power systems, energy engineering, renewable energy"
+0714,Electronics and automation,071,Engineering and engineering trades,07,"Engineering, manufacturing and construction","electronics, telecommunications engineering, computer engineering (hardware), control and automation, robotics, mechatronics"
+0715,Mechanics and metal trades,071,Engineering and engineering trades,07,"Engineering, manufacturing and construction","mechanical engineering, machine design, metal working"
+0716,"Motor vehicles, ships and aircraft",071,Engineering and engineering trades,07,"Engineering, manufacturing and construction","automotive engineering, aerospace engineering, aeronautical engineering, marine engineering"
+0719,Engineering and engineering trades not elsewhere classified,071,Engineering and engineering trades,07,"Engineering, manufacturing and construction","general engineering, industrial engineering, engineering management"
+0721,Food processing,072,Manufacturing and processing,07,"Engineering, manufacturing and construction","food technology, food science and processing"
+0722,"Materials (glass, paper, plastic and wood)",072,Manufacturing and processing,07,"Engineering, manufacturing and construction","materials science, materials engineering, polymers"
+0723,"Textiles (clothes, footwear and leather)",072,Manufacturing and processing,07,"Engineering, manufacturing and construction","textile technology, garment production"
+0724,Mining and extraction,072,Manufacturing and processing,07,"Engineering, manufacturing and construction","mining engineering, petroleum engineering, oil and gas"
+0729,Manufacturing and processing not elsewhere classified,072,Manufacturing and processing,07,"Engineering, manufacturing and construction",other manufacturing
+0731,Architecture and town planning,073,Architecture and construction,07,"Engineering, manufacturing and construction","architecture, urban planning, landscape architecture"
+0732,Building and civil engineering,073,Architecture and construction,07,"Engineering, manufacturing and construction","civil engineering, structural engineering, construction engineering, construction management"
+0788,"Inter-disciplinary programmes and qualifications involving engineering, manufacturing and construction",078,"Inter-disciplinary programmes and qualifications involving Engineering, manufacturing and construction",07,"Engineering, manufacturing and construction",engineering combined with another field
+0811,Crop and livestock production,081,Agriculture,08,"Agriculture, forestry, fisheries and veterinary","agriculture, agronomy, animal husbandry"
+0812,Horticulture,081,Agriculture,08,"Agriculture, forestry, fisheries and veterinary","horticulture, gardening"
+0819,Agriculture not elsewhere classified,081,Agriculture,08,"Agriculture, forestry, fisheries and veterinary",other agriculture
+0821,Forestry,082,Forestry,08,"Agriculture, forestry, fisheries and veterinary",forestry
+0831,Fisheries,083,Fisheries,08,"Agriculture, forestry, fisheries and veterinary","fisheries, aquaculture"
+0841,Veterinary,084,Veterinary,08,"Agriculture, forestry, fisheries and veterinary",veterinary medicine
+0888,"Inter-disciplinary programmes and qualifications involving agriculture, forestry, fisheries and veterinary",088,"Inter-disciplinary programmes and qualifications involving Agriculture, forestry, fisheries and veterinary",08,"Agriculture, forestry, fisheries and veterinary",agriculture combined with another field
+0911,Dental studies,091,Health,09,Health and welfare,"dentistry, dental hygiene"
+0912,Medicine,091,Health,09,Health and welfare,"medicine, medical doctor, MBBS, surgery"
+0913,Nursing and midwifery,091,Health,09,Health and welfare,"nursing, midwifery"
+0914,Medical diagnostic and treatment technology,091,Health,09,Health and welfare,"medical laboratory technology, radiography, biomedical technology"
+0915,Therapy and rehabilitation,091,Health,09,Health and welfare,"physiotherapy, occupational therapy, nutrition and dietetics, speech therapy"
+0916,Pharmacy,091,Health,09,Health and welfare,"pharmacy, pharmaceutical sciences"
+0917,Traditional and complementary medicine and therapy,091,Health,09,Health and welfare,"traditional medicine, acupuncture"
+0919,Health not elsewhere classified,091,Health,09,Health and welfare,"public health, health administration, epidemiology"
+0921,Care of the elderly and of disabled adults,092,Welfare,09,Health and welfare,"elderly care, disability care"
+0922,Child care and youth services,092,Welfare,09,Health and welfare,"child care, youth work"
+0923,Social work and counselling,092,Welfare,09,Health and welfare,"social work, counselling"
+0929,Welfare not elsewhere classified,092,Welfare,09,Health and welfare,other welfare programmes
+0988,Inter-disciplinary programmes and qualifications involving health and welfare,098,Inter-disciplinary programmes and qualifications involving Health and welfare,09,Health and welfare,health combined with another field
+1011,Domestic services,101,Personal services,10,Services,domestic services
+1012,Hair and beauty services,101,Personal services,10,Services,"hairdressing, beauty therapy, cosmetology"
+1013,"Hotel, restaurants and catering",101,Personal services,10,Services,"hospitality management, hotel management, culinary arts, catering"
+1014,Sports,101,Personal services,10,Services,"sports science, physical education, coaching"
+1015,"Travel, tourism and leisure",101,Personal services,10,Services,"tourism, travel, leisure management"
+1019,Personal services not elsewhere classified,101,Personal services,10,Services,other personal services
+1021,Community sanitation,102,Hygiene and occupational health services,10,Services,sanitation services
+1022,Occupational health and safety,102,Hygiene and occupational health services,10,Services,occupational health and safety
+1029,Hygiene and occupational health services not elsewhere classified,102,Hygiene and occupational health services,10,Services,other hygiene services
+1031,Military and defence,103,Security services,10,Services,"military science, defence studies"
+1032,Protection of persons and property,103,Security services,10,Services,"police, security services, fire protection"
+1039,Security services not elsewhere classified,103,Security services,10,Services,other security services
+1041,Transport services,104,Transport services,10,Services,"transport operations, aviation, logistics and supply chain operations"
+1088,Inter-disciplinary programmes and qualifications involving services,108,Inter-disciplinary programmes and qualifications involving Services,10,Services,services combined with another field
+9999,Field unknown,999,Field unknown,99,Field unknown,field cannot be determined

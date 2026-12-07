@@ -11,7 +11,6 @@ const Dashboard = lazy(() => import('@/pages/Dashboard'))
 const Profile = lazy(() => import('@/pages/Profile'))
 const Courses = lazy(() => import('@/pages/Courses'))
 const CourseDetail = lazy(() => import('@/pages/CourseDetail'))
-const SearchPage = lazy(() => import('@/pages/Search'))
 const Recommendations = lazy(() => import('@/pages/Recommendations'))
 const Saved = lazy(() => import('@/pages/Saved'))
 const History = lazy(() => import('@/pages/History'))
@@ -46,7 +45,6 @@ export default function App() {
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/profile" element={<Profile />} />
           <Route path="/recommendations" element={<Recommendations />} />
-          <Route path="/search" element={<SearchPage />} />
           <Route path="/saved" element={<Saved />} />
           <Route path="/history" element={<History />} />
           <Route path="/insights" element={<Insights />} />

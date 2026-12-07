@@ -16,7 +16,6 @@ erDiagram
   users ||--o{ interactions : ""
   users ||--o{ saved_courses : ""
   users ||--o{ activity_logs : ""
-  users ||--o{ search_logs : ""
   users ||--o{ recommendation_runs : ""
   recommendation_runs ||--|{ recommendation_items : ""
   courses ||--o{ interactions : ""
@@ -26,7 +25,6 @@ erDiagram
   courses ||--o{ course_categories : ""
   courses ||--o{ course_embeddings : ""
   courses ||--o{ recommendation_items : ""
-  courses ||--o{ llm_explanations : ""
 
   users {
     int id PK
@@ -104,13 +102,6 @@ erDiagram
     varchar event_type
     int course_id FK
   }
-  search_logs {
-    bigint id PK
-    int user_id FK
-    varchar query
-    varchar mode
-    float latency_ms
-  }
   recommendation_runs {
     bigint id PK
     int user_id FK
@@ -124,15 +115,6 @@ erDiagram
     int course_id FK
     float score
     varchar components
-    text facts
-  }
-  llm_explanations {
-    bigint id PK
-    varchar cache_key UK
-    int course_id FK
-    varchar model
-    text summary
-    text bullets
   }
   model_registry {
     int id PK
@@ -155,9 +137,8 @@ erDiagram
 | `course_embeddings` | Embedding khóa học | `vector` là **`vector(1024)`** (pgvector), dùng cho truy hồi `<=>`. `artifact_sha256` liên kết với `manifest.json`; nội dung trùng tuyệt đối ma trận `E` của engine |
 | `interactions` | **Lịch sử học**, đầu vào của gợi ý | 76.381 lượt từ bộ dữ liệu (`source = dataset`, giữ `dataset_split`) cộng các lượt tạo trên web. Unique (user, course). Ý nghĩa `status` xem bên dưới |
 | `saved_courses` | Khóa đã lưu | Không ảnh hưởng điểm gợi ý (giống notebook) |
-| `activity_logs`, `search_logs` | Nhật ký tương tác, tìm kiếm | Có sự kiện `mark_not_learned` khi một lượt học bị chuyển sang Not Learned |
-| `recommendation_runs/items` | Mỗi lần gợi ý | Lưu trọng số và **đóng góp từng model** của mỗi khóa. `recommendation_items.facts` (TEXT, NULL ở các run cũ) là dữ kiện ẩn danh gửi cho LLM |
-| `llm_explanations` | Cache giải thích LLM | Chỉ lưu câu **đã qua** bộ kiểm tra độ trung thực. `cache_key` = sha256(dữ kiện + model + prompt_version), không có user_id; `hits`, `last_used_at` để thống kê và dọn (`scripts/llm_explanations.py purge`) |
+| `activity_logs` | Nhật ký tương tác | Có sự kiện `mark_not_learned` khi một lượt học bị chuyển sang Not Learned |
+| `recommendation_runs/items` | Mỗi lần gợi ý | Lưu trọng số và **đóng góp từng model** của mỗi khóa. Giải thích Top-K là câu mẫu theo quy tắc, tính lại khi đọc nên không lưu |
 | `model_registry` | Phiên bản artifacts | sha256 của từng file |
 
 ### `interactions.status`
@@ -194,6 +175,13 @@ Vì tính khi đọc, khi danh sách khóa đã học thay đổi, kết quả p
 
 API không còn đọc hay ghi các cột này. Cột được giữ để không phải chạy migration phá hủy trên database đang dùng.
 
+### Ngành / mục tiêu nghề theo danh mục chuẩn (07/12/2026)
+
+`learner_profiles.field_isced_code` → `isced_fields` (ISCED-F 2013, không cho `9999`); `career_onet_code` → `onet_occupations`
+(O*NET-SOC 2019); `career_soc_major` → `soc_major_groups`; kèm `field_input` / `career_input` (chữ người học gõ) và
+`field_match` / `career_match` (cách ra mã). Bảng danh mục: `isced_fields`, `soc_major_groups`, `onet_occupations`,
+`onet_alt_titles`, `taxonomy_aliases`. Chi tiết, migration và rollback: [TAXONOMY.md](TAXONOMY.md).
+
 ## Index
 
 | Index | Phục vụ truy vấn |
@@ -203,7 +191,6 @@ API không còn đọc hay ghi các cột này. Cột được giữ để khôn
 | `ix_courses_level`, `ix_courses_series` | Lọc khóa học, tra cứu khóa liền trước trong chuỗi |
 | `ix_course_skills_skill`, `ix_course_categories_name` | Lọc theo kỹ năng / lĩnh vực |
 | `ix_activity_user_time`, `ix_activity_type_time`, `ix_search_user_time`, `ix_recruns_user_time` | Nhật ký theo thời gian |
-| `llm_explanations.cache_key` (unique), `ix_llmexpl_course`, `ix_llmexpl_last_used` | Tra cache giải thích, dọn cache cũ |
 
 ## Import
 
@@ -212,13 +199,24 @@ API không còn đọc hay ghi các cột này. Cột được giữ để khôn
 - Lượt học của bộ dữ liệu được import với `status = completed` nếu `hoan_thanh = 1`, ngược lại `in_progress`.
 - Tài khoản dataset dùng chung một hash bcrypt của `DEMO_PASSWORD`.
 
-## Migration tầng giải thích LLM (24/11/2026)
+## Migration tầng giải thích (02/12/2026)
 
-[`scripts/migrate_llm_explanations.py`](../backend/scripts/migrate_llm_explanations.py) chỉ **thêm**: cột `recommendation_items.facts` và bảng `llm_explanations`.
+Tầng giải thích rule-based + AI (RAG, Gemini) **đã gỡ ngày 07/12/2026**:
+[`scripts/migrate_remove_ai_explanations.py`](../backend/scripts/migrate_remove_ai_explanations.py) (`status | apply | rollback`)
+backup 43 dòng cache vào `backend/backups/ai_explanations_20261207_*.json` rồi `DROP TABLE ai_explanations`; `rollback` tạo lại
+bảng và nạp lại dữ liệu. Mã nguồn đã gỡ được nén ở `backend/backups/removed_explanations_*.zip`.
 
-- `apply` ghi trạng thái trước khi chạy (có/không cột, bảng, số dòng) ra `backend/backups/llm_migration_<timestamp>.json`, rồi kiểm tra số dòng `recommendation_items` không đổi.
-- `rollback` chỉ gỡ đúng cột và bảng trên. Dữ liệu gợi ý gốc không bị ảnh hưởng.
-- Lần chạy ngày 24/11/2026: 78 runs và 715 items giữ nguyên.
+Chức năng **Semantic Search** đã gỡ ngày 07/12/2026:
+[`scripts/migrate_remove_search.py`](../backend/scripts/migrate_remove_search.py) (`status | apply | rollback`) backup
+143 dòng vào `backend/backups/search_logs_20261207_*.json` rồi `DROP TABLE search_logs`. Sự kiện `search` cũ trong
+`activity_logs` được giữ. Mã nguồn đã gỡ: `backend/backups/removed_semantic_search_*.zip`.
+
+### Kiểm tra DB 07/12/2026 ([`scripts/migrate_db_audit.py`](../backend/scripts/migrate_db_audit.py))
+
+- Thêm chỉ mục cho 10 cột khóa ngoại chưa có chỉ mục (`models.FK_INDEXES`); chỉ mục / trigger trước đây chỉ tạo trong
+  script migration nay khai báo trong model / `app/db/ddl_extras.py` → `init_db` dựng đủ, `schema.sql` đủ.
+- `learner_profiles.profile_vector`, `career_vector`, `vector_*`: vector bge-m3 nguyên khối của hồ sơ – **ngừng dùng** (mô hình
+  lai dùng `learner_profile_chunks` + vector e5); dữ liệu 61 hồ sơ đã backup (`backups/profile_bge_vectors_*.json`) rồi đặt NULL.
 
 ## Thay đổi dữ liệu phục vụ manual test
 
@@ -232,7 +230,7 @@ API không còn đọc hay ghi các cột này. Cột được giữ để khôn
 
 | Cột | Kiểu | Dùng cho |
 |---|---|---|
-| `course_embeddings.vector` | `vector(1024)` | Semantic Search, Similar Courses, nearest courses của User Profile (`app/db/vector_store.py`) |
+| `course_embeddings.vector` | `vector(1024)` | Similar Courses, nearest courses của User Profile (`app/db/vector_store.py`) |
 | `learner_profiles.profile_vector` | `vector(1024)` | Thành phần User Profile (BGE) trong gợi ý; nearest courses |
 | `learner_profiles.career_vector` | `vector(1024)` | Career Goal match trong phần giải thích |
 

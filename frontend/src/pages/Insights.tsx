@@ -1,20 +1,18 @@
-import { BrainCircuit, Sparkles } from 'lucide-react'
+import { BrainCircuit } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Bar, BarChart, CartesianGrid, Legend, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api } from '@/api/endpoints'
-import { COMP_COLOR, COMP_SHORT, CompDot } from '@/components/Recommendation'
+import { COMP_COLOR, COMP_SHORT, CompDot, EvidenceList, GROUP_LABEL, MODE_LABEL } from '@/components/Recommendation'
 import { Badge, Card, CardHeader, EmptyState, ErrorState, InfoTip, KV, MeterBar, PageHeader, Skeleton, StatusDot, clsx, fmt, selectCls } from '@/components/ui'
-import { VectorStrip } from './Profile'
-import { useLlmExplanations } from '@/hooks/useLlmExplanations'
-import type { ComponentKey, CourseRef, Insights, RecResponse } from '@/types'
+import type { ComponentKey, CourseRef, Insights, RecMode, RecResponse } from '@/types'
 
-const TIMING_LABEL: Record<string, string> = { scoring_ms: 'Scoring', ensemble_ms: 'z-score + ensemble', rerank_ms: 'Re-ranking', explain_ms: 'Explanation', total_ms: 'Total' }
+const TIMING_LABEL: Record<string, string> = { scoring_ms: 'Scoring (5 models)', fusion_ms: 'CombSUM + sort', explain_ms: 'Evidence', total_ms: 'Total' }
 const th = 'px-3 py-2.5 text-xs font-medium text-slate-400'
 
 export default function Insights() {
-  const [preset, setPreset] = useState('lai_tat_ca')
+  const [preset, setPreset] = useState<RecMode>('hybrid')
   const [k, setK] = useState(10)
   const presets = useQuery({ queryKey: ['presets'], queryFn: api.presets, staleTime: Infinity })
   const q = useQuery({ queryKey: ['insights', preset, k], queryFn: () => api.insights(k, preset), placeholderData: keepPreviousData })
@@ -25,14 +23,14 @@ export default function Insights() {
       <PageHeader icon={<BrainCircuit />} title={<span className="inline-flex items-center gap-2">Pipeline Insights
         <InfoTip>Mọi con số được engine tính trực tiếp cho tài khoản đang đăng nhập: User Profile embedding, semantic retrieval, điểm từng model, z-score, ensemble, re-ranking và Top-K.</InfoTip></span>}
         action={<>
-          <select className={clsx(selectCls, '!h-8 !w-auto !py-0 text-[13px]')} value={preset} onChange={(e) => setPreset(e.target.value)} aria-label="Preset">
-            {presets.data?.map((p) => <option key={p.key} value={p.key}>{p.label}{p.val_ndcg10 != null ? ` · val ${p.val_ndcg10}` : p.test_ndcg10 ? ` · test ${p.test_ndcg10}` : ''}</option>)}
+          <select className={clsx(selectCls, '!h-8 !w-auto !py-0 text-[13px]')} value={preset} onChange={(e) => setPreset(e.target.value as RecMode)} aria-label="Mode">
+            {presets.data?.map((p) => <option key={p.key} value={p.key}>{MODE_LABEL[p.key]} · {p.label}{p.test_ndcg10 != null ? ` · test ${p.test_ndcg10.toFixed(4)}` : ''}</option>)}
           </select>
           <select className={clsx(selectCls, '!h-8 !w-auto !py-0 text-[13px]')} value={k} onChange={(e) => setK(Number(e.target.value))} aria-label="Top-K">{[5, 10, 20].map((n) => <option key={n} value={n}>Top-{n}</option>)}</select>
         </>} />
       {cur && (
         <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
-          <span className="flex items-center gap-1.5 text-slate-500">Weights<InfoTip>Các cấu hình hybrid lấy từ notebook (chọn trên val) – dùng để so sánh / ablation.</InfoTip></span>
+          <span className="flex items-center gap-1.5 text-slate-500">CombSUM · weight 1 each<InfoTip>Lai CombSUM (DaiDien_MoHinh.ipynb, tập coursera): cộng z-score của các thành phần với trọng số bằng nhau rồi chuẩn hóa z lại. Hybrid = 6 thành phần; CF = 4 mô hình CF; Lexical / Semantic = 1 thành phần (36 cặp chunk + hồ sơ, ghép bằng hồi quy logistic).</InfoTip></span>
           {Object.entries(cur.weights).map(([c, w]) => (
             <span key={c} className="inline-flex items-center gap-1.5 text-slate-700"><CompDot c={c as ComponentKey} />{COMP_SHORT[c as ComponentKey]}<b className="font-mono font-medium tnum">{w}</b></span>
           ))}
@@ -59,8 +57,9 @@ function Pipeline({ d, fetching }: { d: RecResponse; fetching: boolean }) {
   const ins = d.insights!
   const lr = ins.learner_representation
   const comps = Object.keys(d.weights) as ComponentKey[]
+  const all: ComponentKey[] = ['itemknn', 'bpr', 'ncf', 'lexical', 'semantic']
   const chart = d.items.map((it) => ({ name: it.course.title.length > 28 ? it.course.title.slice(0, 27) + '…' : it.course.title,
-    ...Object.fromEntries(comps.map((c) => [c, +it.components[c].contribution.toFixed(3)])) }))
+    ...Object.fromEntries(comps.map((c) => [c, +(it.components[c]?.contribution ?? 0).toFixed(3)])) }))
 
   return (
     <div className={clsx('space-y-10 transition-opacity', fetching && 'opacity-60')}>
@@ -70,17 +69,19 @@ function Pipeline({ d, fetching }: { d: RecResponse; fetching: boolean }) {
         ))}
       </Card>
 
-      <Step n={1} title="Learner Representation" info="User Profile text (Field of Study + Interests + Career Goal) → vector BGE-M3; lịch sử học → recency weight w = 0.5^(số khóa lùi về trước).">
+      <Step n={1} title="Learner Representation" info="Hồ sơ = 4 chunk riêng (ngành, mục tiêu nghề, sở thích, mô tả nghề O*NET), mỗi chunk một vector e5-base-v2. Lịch sử học → trọng số gần đây w = 0,5^k (k = số khóa học sau khóa đó).">
         <div className="grid gap-4 lg:grid-cols-2">
           <Card className="p-5">
-            {lr.vector_dim ? (<div className="space-y-5">
-              <div><p className="mb-1.5 text-xs text-slate-400">User Profile text</p><p className="rounded-lg bg-slate-50 px-3 py-2.5 font-mono text-xs leading-relaxed text-slate-600">{lr.profile_text}</p></div>
-              <div className="grid grid-cols-3 gap-3"><KV k="Model" v={lr.model} mono /><KV k="Dimensions" v={lr.vector_dim} mono /><KV k="‖v‖₂" v={lr.vector_norm.toFixed(4)} mono /></div>
-              <VectorStrip values={lr.vector_preview} />
-            </div>) : <EmptyState title="No User Profile vector" action={<Link to="/profile" className="text-[13px] font-medium text-slate-700 underline">Update User Profile</Link>} />}
+            {lr.profile_chunks.some((c) => c.text) ? (<div className="space-y-3">
+              {lr.profile_chunks.filter((c) => c.text).map((c) => (
+                <div key={c.key}><p className="mb-1 flex items-center gap-2 text-xs text-slate-400">{c.label}{c.has_vector && <span className="font-mono text-[10px] text-emerald-600">vector {lr.vector_dim}d</span>}</p>
+                  <p className="line-clamp-3 rounded-lg bg-slate-50 px-3 py-2 font-mono text-xs leading-relaxed text-slate-600">{c.text}</p></div>
+              ))}
+              <div className="grid grid-cols-3 gap-3 pt-1"><KV k="Model" v={lr.model.split('/')[1]} mono /><KV k="Dimensions" v={lr.vector_dim} mono /><KV k="BPR / NCF" v={lr.cf_mode} mono /></div>
+            </div>) : <EmptyState title="No profile chunks" action={<Link to="/profile" className="text-[13px] font-medium text-slate-700 underline">Update User Profile</Link>} />}
           </Card>
           <Card>
-            <CardHeader title="Learning History" meta={lr.history.length} info="Sắp theo thời gian; recency weight dùng cho BM25, BGE và Markov Order-1." />
+            <CardHeader title="Learning History" meta={lr.history.length} info="Sắp theo thời gian; trọng số gần đây dùng cho ItemKNN và 36 cặp chunk (từ vựng, ngữ nghĩa)." />
             <div className="max-h-80 overflow-y-auto">
               {lr.history.length === 0 ? <EmptyState title="Cold start" description="No learning history yet." /> : (
                 <table className="w-full text-[13px]"><tbody className="divide-y divide-slate-100">
@@ -100,12 +101,12 @@ function Pipeline({ d, fetching }: { d: RecResponse; fetching: boolean }) {
 
       <Step n={2} title="Semantic Retrieval" info={ins.retrieval.note}>
         <div className="grid gap-4 lg:grid-cols-2">
-          <RefList title="User Profile (BGE)" info="cosine(profile, course)" rows={ins.retrieval.by_profile} empty="No User Profile vector" />
-          <RefList title="BGE · learning history" info="Σ wⱼ · cosine(learned course j, course)" rows={ins.retrieval.by_history_semantic} empty="No learning history" />
+          <RefList title="Semantic · profile chunks" info="Σ hệ số · z của các cặp chunk hồ sơ × chunk khóa (e5-base-v2)" rows={ins.retrieval.by_profile} empty="No profile chunks" />
+          <RefList title="Semantic · learned-course chunks" info="Σ hệ số · z của 36 cặp chunk khóa đã học × chunk khóa (e5-base-v2)" rows={ins.retrieval.by_history_semantic} empty="No learning history" />
         </div>
       </Step>
 
-      <Step n={3} title="Component Scoring" info="Raw score của từng model trên các khóa chưa học. CBF = Content-Based Filtering, CF = Collaborative Filtering, Baseline = phương pháp đối chứng. Model không có tín hiệu (hằng số) cho z = 0.">
+      <Step n={3} title="Component Scoring" info="Điểm thô của từng mô hình trên các khóa chưa học (từ vựng / ngữ nghĩa: z sau hồi quy logistic). Mô hình không có tín hiệu (hằng số) cho z = 0.">
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {(Object.entries(ins.components) as [ComponentKey, Insights['components'][ComponentKey]][]).map(([c, s]) => (
             <Card key={c} className={clsx('flex flex-col p-5', !s.active && 'opacity-60')}>
@@ -114,7 +115,7 @@ function Pipeline({ d, fetching }: { d: RecResponse; fetching: boolean }) {
                 <GroupBadge group={s.group} />
               </div>
               <div className="mt-4 grid grid-cols-4 gap-2">
-                {([['w', s.weight, 2], ['μ', s.mean, 3], ['σ', s.std, 3], ['max', s.max, 3]] as [string, number, number][]).map(([l, v, dd]) => <KV key={l} k={l} v={v.toFixed(dd)} mono />)}
+                {([['w', s.weight, 0], ['μ', s.mean, 3], ['σ', s.std, 3], ['max', s.max, 3]] as [string, number, number][]).map(([l, v, dd]) => <KV key={l} k={l} v={v.toFixed(dd)} mono />)}
               </div>
               {!s.active ? <p className="mt-4 text-xs text-slate-500">No signal for this learner (z = 0).</p> : (
                 <ol className="mt-4 space-y-1.5 border-t border-slate-100 pt-3 text-xs">{s.top.map((t, i) => (
@@ -126,20 +127,26 @@ function Pipeline({ d, fetching }: { d: RecResponse; fetching: boolean }) {
         </div>
       </Step>
 
-      <Step n={4} title="Ensemble · z-score & weighted sum" info="zᵢ = (sᵢ − μ) / σ tính theo từng người trên khóa chưa học; hybrid score = Σ wᵢ · zᵢ. Bảng là 20 khóa có hybrid score cao nhất trước re-ranking.">
+      <Step n={4} title="Chunk-pair fusion · logistic regression" info="Từ vựng và ngữ nghĩa: mỗi cặp (chunk truy vấn × chunk khóa ứng viên) cho một điểm, chuẩn hóa z theo người; hệ số hồi quy logistic (học trên val) ghép 36 ô lịch sử + các ô hồ sơ thành 1 điểm. Hệ số âm = ô đó kéo điểm xuống. Bảng: 12 ô có |hệ số| lớn nhất.">
+        <div className="grid gap-4 lg:grid-cols-2">
+          {(['lexical', 'semantic'] as const).map((fam) => <FusionTable key={fam} fam={fam} rows={ins.fusion[fam]} />)}
+        </div>
+      </Step>
+
+      <Step n={5} title="CombSUM · z-score sum" info="zᵢ = (sᵢ − μ) / σ tính theo từng người trên khóa chưa học; điểm = z(Σ zᵢ) với trọng số bằng nhau. Bảng là 20 khóa có điểm cao nhất trước re-ranking (z của cả 6 thành phần).">
         <Card className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-[13px]">
             <thead className="border-b border-slate-100">
               <tr><th className={clsx(th, 'pl-5 text-left')}>#</th><th className={clsx(th, 'text-left')}>Course</th>
-                {comps.map((c) => <th key={c} className={clsx(th, 'text-right')} title={`z (${COMP_SHORT[c]})`}><span className="inline-flex items-center gap-1.5"><CompDot c={c} />{COMP_SHORT[c]}</span></th>)}
-                <th className={clsx(th, 'text-right')}>Hybrid</th><th className={clsx(th, 'pr-5 text-left')}>Result</th></tr>
+                {all.map((c) => <th key={c} className={clsx(th, 'text-right', !comps.includes(c) && 'opacity-40')} title={`z (${COMP_SHORT[c]})`}><span className="inline-flex items-center gap-1.5"><CompDot c={c} />{COMP_SHORT[c]}</span></th>)}
+                <th className={clsx(th, 'text-right')}>{MODE_LABEL[d.mode]}</th><th className={clsx(th, 'pr-5 text-left')}>Result</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {ins.ranking.map((r, i) => (
                 <tr key={r.id} className={clsx(r.status === 'filtered' && 'text-slate-400')}>
                   <td className="py-2 pl-5 pr-3 font-mono text-xs tnum text-slate-400">{i + 1}</td>
                   <td className="max-w-[260px] truncate px-3 py-2"><Link to={`/courses/${r.id}`} className={clsx('hover:text-brand-700', r.status === 'filtered' ? 'text-slate-400 line-through decoration-slate-300' : 'text-slate-700')}>{r.title}</Link></td>
-                  {comps.map((c) => <td key={c} className="px-3 py-2 text-right"><ZCell z={r.z[c]} /></td>)}
+                  {all.map((c) => <td key={c} className={clsx('px-3 py-2 text-right', !comps.includes(c) && 'opacity-40')}><ZCell z={r.z[c]} /></td>)}
                   <td className="px-3 py-2 text-right font-mono font-medium tnum text-slate-900">{r.score.toFixed(3)}</td>
                   <td className="py-2 pl-3 pr-5">{r.status === 'selected' ? <StatusDot tone="green">Top-K</StatusDot> : r.status === 'filtered' ? <span title={r.filter_reason ?? ''}><StatusDot tone="rose">Filtered</StatusDot></span> : <StatusDot tone="slate">Below Top-K</StatusDot>}</td>
                 </tr>
@@ -149,7 +156,7 @@ function Pipeline({ d, fetching }: { d: RecResponse; fetching: boolean }) {
         </Card>
       </Step>
 
-      <Step n={5} title="Re-ranking" info={`Loại ${d.n_history} khóa đã học, khóa chưa học khóa liền trước trong chuỗi (spec_prev), khóa trùng lặp và khóa bị ẩn.`}>
+      <Step n={6} title="Re-ranking" info={`Loại ${d.n_history} khóa đã học, khóa chưa học khóa liền trước trong chuỗi (spec_prev), khóa trùng lặp và khóa bị ẩn.`}>
         <Card>
           {ins.filtered.length === 0 ? <EmptyState title="Nothing filtered at this step" /> : (
             <ul className="divide-y divide-slate-100">
@@ -167,7 +174,7 @@ function Pipeline({ d, fetching }: { d: RecResponse; fetching: boolean }) {
         </Card>
       </Step>
 
-      <Step n={6} title={`Top-${d.items.length} · contribution per model`} info="Mỗi cột là wᵢ · zᵢ – phần đóng góp thật của từng mô hình vào điểm cuối. Đây cũng là cơ sở của phần giải thích cho người dùng.">
+      <Step n={7} title={`Top-${d.items.length} · contribution per model`} info="Mỗi cột là zᵢ (trọng số 1) – phần đóng góp thật của từng mô hình vào điểm CombSUM. Đây cũng là cơ sở của phần giải thích cho người dùng.">
         <Card className="p-5">
           {d.items.length === 0 ? <EmptyState title="No courses" /> : (
             <div style={{ height: Math.max(280, d.items.length * 34 + 40) }}>
@@ -188,15 +195,22 @@ function Pipeline({ d, fetching }: { d: RecResponse; fetching: boolean }) {
         </Card>
       </Step>
 
-      <Step n={7} title="Explanation layer · template vs LLM" info="Câu mẫu: engine chèn số liệu vào mẫu cố định. LLM: Gemini chỉ diễn đạt lại cùng dữ kiện đó (facts ẩn danh); output bị loại và thay bằng câu mẫu nếu có số / tên khóa không có trong dữ kiện, thuật ngữ kỹ thuật hoặc câu cụt. Không ảnh hưởng điểm số hay thứ hạng.">
-        <ExplanationCompare d={d} />
+      <Step n={8} title="Evidence per course" info="Bằng chứng do engine tính cho từng khóa trong Top-K – cùng số liệu đã dùng để xếp hạng: khóa đã học dẫn tới (% chuyển tiếp, số người học chung), cặp chunk đóng góp lớn nhất (thuật ngữ chung BM25 / cosine e5) và mức CF nhân tố ẩn.">
+        <Card className="divide-y divide-slate-100">
+          {d.items.map((it) => (
+            <div key={it.rank} className="px-5 py-4">
+              <p className="mb-2.5 text-[13px] font-semibold text-slate-900"><span className="mr-1.5 font-mono text-slate-400">#{it.rank}</span>{it.course.title}</p>
+              <EvidenceList item={it} />
+            </div>
+          ))}
+        </Card>
       </Step>
 
       <section className="pl-11">
         <Card>
-          <CardHeader title="Experimental results · default hybrid" info="Baseline_Final.ipynb. Đo trên 14.237 người học (test), khóa cuối của mỗi người là đáp án, xếp hạng cả 178 khóa, bỏ khóa đã học." />
+          <CardHeader title={`Experimental results · ${d.experiment.name}`} meta={d.experiment.model_version ?? ''} info="scripts/build_hybrid.py tái lập quy trình DaiDien_MoHinh.ipynb trên dữ liệu của ứng dụng (14.237 người học, 178 khóa): khóa cuối của mỗi người là đáp án test, xếp hạng mọi khóa chưa học; cấu hình và hệ số chọn trên val. Dòng dưới: kết quả của notebook trên tập coursera để đối chiếu." />
           <div className="grid grid-cols-2 gap-px bg-slate-100 sm:grid-cols-4">
-            {([['nDCG@10 · val', d.experiment.val_ndcg10], ['nDCG@10 · test', d.experiment.test_ndcg10], ['HR@10 · test', d.experiment.test_hr10], ['MRR · test', d.experiment.test_mrr]] as [string, number][]).map(([l, v]) => (
+            {([['nDCG@10 · val', d.experiment.val_ndcg10], ['nDCG@10 · test', d.experiment.test_ndcg10], ['HR@10 · test', d.experiment.test_hr10], ['MRR · test', d.experiment.test_mrr]] as [string, number | null][]).map(([l, v]) => (
               <div key={l} className="bg-white px-5 py-4"><p className="text-xs text-slate-400">{l}</p><p className="mt-1 font-mono text-xl font-semibold tnum text-slate-900">{fmt.dec(v, 4)}</p></div>
             ))}
           </div>
@@ -204,62 +218,6 @@ function Pipeline({ d, fetching }: { d: RecResponse; fetching: boolean }) {
       </section>
 
       <BenchmarkTable />
-    </div>
-  )
-}
-
-const SOURCE_TONE = { llm: 'green', cache: 'brand', template: 'slate', pending: 'amber' } as const
-
-function ExplanationCompare({ d }: { d: RecResponse }) {
-  const llm = useLlmExplanations(d)
-  const st = useQuery({ queryKey: ['llm-status', d.run_id], queryFn: api.explanationsStatus, enabled: !!d.llm_explanations, staleTime: 5_000,
-    refetchInterval: Object.values(llm).some((x) => x.state === 'loading') ? 3_000 : false })
-  const s = st.data
-  if (!d.llm_explanations?.enabled) {
-    return <Card><EmptyState title="LLM explanations are off" description="Đặt GEMINI_API_KEY và LLM_EXPLAIN_ENABLED=true trong backend/.env để bật." /></Card>
-  }
-  return (
-    <div className="space-y-4">
-      {s && (
-        <Card className="grid grid-cols-2 gap-x-6 gap-y-4 px-5 py-4 sm:grid-cols-6">
-          <KV k="Model" v={<span className="text-[13px]">{s.model}</span>} />
-          <KV k="Fallback" v={<span className="text-[13px]">{s.fallback_model ?? '—'}</span>} />
-          <KV k="Faithfulness" v={s.faithfulness_rate == null ? '—' : `${(s.faithfulness_rate * 100).toFixed(1)}%`} mono />
-          <KV k="LLM latency p50 / p95" v={s.latency_ms.p50 == null ? '—' : `${(s.latency_ms.p50 / 1000).toFixed(1)} / ${((s.latency_ms.p95 ?? 0) / 1000).toFixed(1)} s`} mono />
-          <KV k="Cache hits" v={s.stats.cache_hit ?? 0} mono />
-          <KV k="Batch · RPM limit" v={`${s.batch_size} · ${s.rpm_limit_per_model}`} mono />
-        </Card>
-      )}
-      <Card className="divide-y divide-slate-100">
-        {d.items.map((it) => {
-          const x = llm[it.rank]
-          const data = x && x.state !== 'loading' ? x.data : undefined
-          return (
-            <div key={it.rank} className="grid gap-4 px-5 py-4 lg:grid-cols-2">
-              <div>
-                <p className="mb-1.5 text-[13px] font-semibold text-slate-900"><span className="mr-1.5 font-mono text-slate-400">#{it.rank}</span>{it.course.title}</p>
-                <p className="mb-1 text-xs font-medium text-slate-400">Template</p>
-                <ul className="space-y-1 text-[13px] text-slate-600">
-                  {it.reasons.map((r, i) => <li key={i} className="flex items-start gap-2.5"><CompDot c={r.component} className="mt-[7px]" />{r.text}</li>)}
-                </ul>
-              </div>
-              <div>
-                <p className="mb-1 flex items-center gap-2 text-xs font-medium text-slate-400">
-                  <Sparkles className="h-3.5 w-3.5 text-brand-500" />LLM
-                  {x?.state === 'loading' ? <StatusDot tone="amber">generating…</StatusDot>
-                    : data ? <span title={data.reason ?? ''}><StatusDot tone={SOURCE_TONE[data.source]}>{data.source}{data.reason ? ` · ${data.reason}` : ''}</StatusDot></span> : null}
-                </p>
-                {x?.state === 'ready' ? (
-                  <>
-                    <p className="text-[13px] font-medium text-slate-800">{x.data.summary}</p>
-                    <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[13px] text-slate-600">{x.data.bullets.map((b, i) => <li key={i}>{b}</li>)}</ul>
-                  </>
-                ) : x?.state === 'loading' ? <Skeleton className="h-16" /> : <p className="text-[13px] text-slate-400">Dùng câu mẫu (fallback).</p>}
-              </div>
-            </div>
-          )
-        })}
-      </Card>
     </div>
   )
 }
@@ -289,49 +247,82 @@ function RefList({ title, info, rows, empty }: { title: string; info: string; ro
   )
 }
 
-const GROUP_COLOR: Record<string, 'amber' | 'brand' | 'slate' | 'green'> = { CF: 'amber', CBF: 'brand', Baseline: 'slate', Hybrid: 'green' }
-const GROUP_TITLE: Record<string, string> = { CF: 'Collaborative Filtering', CBF: 'Content-Based Filtering', Baseline: 'Baseline (phương pháp đối chứng)', Hybrid: 'Hybrid ensemble' }
+const GROUP_COLOR: Record<string, 'amber' | 'brand' | 'slate' | 'green'> = { CF: 'amber', cf: 'amber', Lexical: 'brand', lexical: 'brand', Semantic: 'brand', semantic: 'brand', Baseline: 'slate', Hybrid: 'green' }
 
 export function GroupBadge({ group }: { group: string }) {
-  return <span title={GROUP_TITLE[group] ?? group}><Badge color={GROUP_COLOR[group] ?? 'slate'}>{group}</Badge></span>
+  const label = GROUP_LABEL[group as keyof typeof GROUP_LABEL] ?? group
+  return <Badge color={GROUP_COLOR[group] ?? 'slate'}>{label}</Badge>
 }
 
-const METRICS = ['HR@5', 'HR@10', 'HR@20', 'nDCG@10', 'MRR'] as const
+function FusionTable({ fam, rows }: { fam: 'lexical' | 'semantic'; rows: Insights['fusion']['lexical'] }) {
+  const top = rows.slice(0, 12)
+  const max = Math.max(1e-6, ...top.map((r) => Math.abs(r.coef)))
+  return (
+    <Card>
+      <CardHeader title={fam === 'lexical' ? 'Lexical · BM25 chunk pairs' : 'Semantic · e5-base-v2 chunk pairs'} meta={`${rows.length} cells`} />
+      <ul className="space-y-1.5 p-5">
+        {top.map((r) => (
+          <li key={`${r.side}${r.query}${r.doc}`} className={clsx('grid grid-cols-[1fr_96px_52px] items-center gap-3 text-xs', !r.active && 'opacity-45')} title={r.active ? '' : 'Ô này không có tín hiệu cho người học hiện tại'}>
+            <span className="truncate text-slate-600"><span className={clsx('mr-1.5 rounded px-1 py-px text-[10px] font-medium', r.side === 'profile' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500')}>{r.side === 'profile' ? 'profile' : r.agg === 'tong' ? 'Σ hist' : 'max hist'}</span>{r.query_label} → {r.doc_label}</span>
+            <div className="relative h-1.5 rounded-full bg-slate-100"><div className="absolute -inset-y-0.5 left-1/2 w-px bg-slate-300" />
+              <div className="absolute inset-y-0 rounded-full" style={{ background: r.coef >= 0 ? COMP_COLOR[fam] : '#94a3b8', left: r.coef >= 0 ? '50%' : `${50 - (Math.abs(r.coef) / max) * 50}%`, width: `${(Math.abs(r.coef) / max) * 50}%` }} /></div>
+            <span className="text-right font-mono tnum text-slate-600">{r.coef >= 0 ? '+' : ''}{r.coef.toFixed(3)}</span>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  )
+}
 
-/** Bảng benchmark: kết quả test của từng phương pháp trong notebook (ô 17) – tên chuẩn tiếng Anh. */
+const METRICS = ['val_nDCG@10', 'nDCG@10', 'HR@10', 'HR@5', 'MRR'] as const
+const METRIC_LABEL: Record<string, string> = { 'val_nDCG@10': 'val nDCG@10' }
+
+/** Bảng benchmark: đánh giá trên dữ liệu ứng dụng (build_hybrid.py) + đối chiếu notebook tập coursera. */
 function BenchmarkTable() {
-  const q = useQuery({ queryKey: ['benchmark'], queryFn: api.benchmark, staleTime: Infinity })
+  const q = useQuery({ queryKey: ['benchmark'], queryFn: api.benchmark, staleTime: 60_000 })
   if (q.isLoading) return <section className="pl-11"><Skeleton className="h-72" /></section>
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />
   const b = q.data!
-  const rows = [b.hybrid, ...b.methods]
   const best = Math.max(...b.methods.map((m) => m['nDCG@10']))
   return (
-    <section className="pl-11">
+    <section className="space-y-4 pl-11">
       <Card className="overflow-hidden">
-        <CardHeader title="Benchmark · single methods vs. hybrid" meta="test set" info={`${b.source}. CF = Collaborative Filtering · CBF = Content-Based Filtering · Baseline = phương pháp đối chứng.`} />
+        <CardHeader title="Benchmark · hybrid vs. its 3 model families" meta="test set" info={`${b.source}. ${b.protocol}. Cột cuối: ${b.notebook_source}.`} />
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-[13px]">
+          <table className="w-full min-w-[760px] text-[13px]">
             <thead className="border-b border-slate-100">
-              <tr><th className={clsx(th, 'pl-5 text-left')}>Method</th><th className={clsx(th, 'text-left')}>Group</th>
-                {METRICS.map((m) => <th key={m} className={clsx(th, 'text-right')}>{m}</th>)}
-                <th className={clsx(th, 'pr-5 text-left')}>In hybrid</th></tr>
+              <tr><th className={clsx(th, 'pl-5 text-left')}>Method</th><th className={clsx(th, 'text-left')}>Family</th>
+                {METRICS.map((m) => <th key={m} className={clsx(th, 'text-right')}>{METRIC_LABEL[m] ?? m}</th>)}
+                <th className={clsx(th, 'pr-5 text-right')}>Notebook coursera · test nDCG@10</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {rows.map((r) => (
-                <tr key={r.name} className={clsx(r.group === 'Hybrid' && 'bg-slate-50/80 font-medium')}>
-                  <td className="py-2.5 pl-5 pr-3 text-slate-800"><span className="inline-flex items-center gap-2">{r.component ? <CompDot c={r.component} /> : <span className="w-2" />}{r.name}</span></td>
+              {b.methods.map((r) => (
+                <tr key={r.key} className={clsx(r.key === 'hybrid' && 'bg-slate-50/80 font-medium')}>
+                  <td className="py-2.5 pl-5 pr-3 text-slate-800"><span className="inline-flex items-center gap-2">{r.key in COMP_COLOR ? <CompDot c={r.key as ComponentKey} /> : <span className="w-2" />}{r.name}</span></td>
                   <td className="px-3 py-2.5"><GroupBadge group={r.group} /></td>
                   {METRICS.map((m) => (
-                    <td key={m} className={clsx('px-3 py-2.5 text-right font-mono tnum', m === 'nDCG@10' && r[m] === best ? 'font-semibold text-brand-700' : 'text-slate-600')}>{r[m].toFixed(4)}</td>
+                    <td key={m} className={clsx('px-3 py-2.5 text-right font-mono tnum', m === 'nDCG@10' && r[m] === best ? 'font-semibold text-brand-700' : 'text-slate-600')}>{r[m] == null ? '—' : r[m].toFixed(4)}</td>
                   ))}
-                  <td className="py-2.5 pl-3 pr-5 text-xs text-slate-500">{r.group === 'Hybrid' ? 'Default config' : r.component ? 'Yes' : r.group === 'Baseline' ? 'Reference only' : 'Weight 0 (not served)'}</td>
+                  <td className="py-2.5 pl-3 pr-5 text-right font-mono text-xs tnum text-slate-400">{r.notebook_coursera ? r.notebook_coursera.test_ndcg10.toFixed(4) : '—'}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </Card>
+      {b.paired.length > 0 && (
+        <Card>
+          <CardHeader title="Paired comparison · 95% bootstrap CI" info="Chênh lệch nDCG@10 test trên CÙNG người học (1.000 lần bootstrap). * = khoảng tin cậy không chứa 0." />
+          <ul className="divide-y divide-slate-100 text-[13px]">
+            {b.paired.map((x) => (
+              <li key={x.a + x.b} className="flex items-center justify-between gap-3 px-5 py-2">
+                <span className="text-slate-600">{x.a} − {x.b}</span>
+                <span className={clsx('font-mono tnum', x.diff > 0 ? 'text-emerald-700' : 'text-rose-600')}>{x.diff > 0 ? '+' : ''}{x.diff.toFixed(4)} <span className="text-slate-400">[{x.ci95[0].toFixed(4)}, {x.ci95[1].toFixed(4)}]</span>{x.significant ? ' *' : ''}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
     </section>
   )
 }

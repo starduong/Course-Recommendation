@@ -35,23 +35,43 @@
 | | `PATCH /api/me/courses/{id}` | `{status?: in_progress\|completed\|not_learned, rating?}`. `not_learned` giữ bản ghi nhưng loại khỏi lịch sử gợi ý (ghi log `mark_not_learned`) |
 | | `DELETE /api/me/courses/{id}` | Chỉ xóa được lượt học tạo trên web; lịch sử gốc trả `409 dataset_history` |
 | | `GET /api/me/saved`, `PUT/DELETE /api/me/saved/{id}` | Khóa đã lưu |
-| | `GET /api/me/activity?page=&event=`, `GET /api/me/searches` | Nhật ký |
+| | `GET /api/me/activity?page=&event=` | Nhật ký hoạt động |
 | | `GET /api/me/dashboard` | Learning Dashboard (`skills_acquired`, `n_skills_acquired` cùng nguồn với Knowledge & Skills; không còn `desired_skill_coverage`) |
 | Khóa học | `GET /api/courses?q=&domain=&subdomain=&level=&series=&skill=&sort=&page=&page_size=` | Danh sách có lọc, sắp xếp, phân trang |
-| | `GET /api/courses/facets`, `GET /api/courses/{id}` | Giá trị lọc; chi tiết + Similar Courses (BGE) + Next Courses (Markov Order-1) |
-| | `GET /api/meta/profile-options` | Gợi ý cho form hồ sơ: `interests`, `fields_of_study`, `career_goals`, `levels` (không còn `education_levels`, `skills`) |
-| AI | `POST /api/search` | `{query, k, mode: semantic\|keyword\|compare, level?, domain?, exclude_learned?}` |
-| | `GET /api/recommendations?k=&preset=` | Top-K + giải thích (câu mẫu, `reasons[].evidence`) + timings + `run_id` + `llm_explanations.{enabled, batch_size, model}` |
-| | `GET /api/recommendations/insights?k=&preset=` | Kết quả như trên cộng toàn bộ pipeline |
-| | `GET /api/recommendations/presets` | Cấu hình hybrid từ notebook, kèm `components.{label, group}` (tên chuẩn tiếng Anh) |
-| | `GET /api/recommendations/benchmark` | Kết quả test của 9 phương pháp trong notebook (Markov Order-1, NCF, BM25, TF-IDF, BGE, SBERT, MostPop, User Profile (BGE), Random) + hybrid |
+| | `GET /api/courses/facets`, `GET /api/courses/{id}` | Giá trị lọc; chi tiết + Similar Courses (BGE). Mục *Next Courses* (Markov) đã gỡ 07/12/2026 |
+| | `GET /api/meta/profile-options` | Gợi ý cho form hồ sơ: `interests`, `fields_of_study`, `career_goals`, `popular_fields`, `popular_careers` (theo mã), `levels` (không còn `education_levels`, `skills`) |
+| | `GET /api/meta/taxonomy/isced` · `…/isced/search?q=` | Danh mục ISCED-F 2013 (109 mã chọn được) / ứng viên cho chữ người học gõ – xem [TAXONOMY.md](TAXONOMY.md) |
+| | `GET /api/meta/taxonomy/onet/search?q=` · `…/soc-majors` | Ứng viên nghề O*NET-SOC 2019 (+ nhóm SOC major để lùi) / 23 nhóm nghề lớn |
+| AI | `GET /api/recommendations?k=&mode=hybrid\|cf\|lexical\|semantic` | Top-K + bằng chứng engine (`reasons[].text/evidence`: % chuyển tiếp, người học chung, cặp chunk + thuật ngữ chung / cosine) + `components` (z từng mô hình) + `groups` (CF / từ vựng / ngữ nghĩa) + timings + `run_id`. `preset=lai_tat_ca` cũ = `mode=hybrid`. Xem [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) |
+| | `GET /api/recommendations/insights?k=&mode=` | Kết quả như trên cộng toàn bộ pipeline (+ `fusion`: hệ số các cặp chunk) |
+| | `GET /api/recommendations/compare?k=` | 4 danh sách cạnh nhau (hybrid, cf, lexical, semantic), không lưu |
+| | `GET /api/recommendations/presets` | 4 chế độ + kết quả val/test của phiên bản đang chạy + số tham chiếu notebook (coursera) |
+| | `GET /api/recommendations/benchmark` | Kết quả mọi phương pháp của phiên bản đang chạy (val/test, theo nhóm người học) + so cặp đôi kèm KTC 95% |
 | | `GET /api/recommendations/runs` | Lịch sử gợi ý của tôi |
-| | `GET /api/recommendations/{run_id}/explanations?ranks=1-5` | Giải thích bằng LLM (Gemini) cho một lần gợi ý của chính mình, tối đa 20 rank mỗi request. Mỗi mục có `source ∈ {cache, llm, template, pending}`: `template` nghĩa là frontend giữ câu mẫu (tắt, lỗi, hoặc không qua bộ kiểm tra; lý do ở `reason`); `pending` nghĩa là lời gọi đang chạy nền (`pending: true`), gọi lại sau ~2 s. Xem [LLM_EXPLANATION_PLAN.md](LLM_EXPLANATION_PLAN.md) |
-| | `GET /api/recommendations/explanations/status` | Cấu hình tầng LLM, thống kê (cache hit, faithfulness, lý do loại), độ trễ p50/p95, model đang bị ngắt |
 | Admin | `GET /api/admin/stats`, `/users`, `/courses`, `/activity`, `/system` | Thống kê (`interactions.not_learned`), quản lý, trạng thái, kiểm chứng parity |
 | | `GET /api/admin/manual-test` | Chạy gợi ý cho 3 test case trong `.env` (chỉ đọc, không ghi log). Xem [RECOMMENDATION_MANUAL_TEST.md](RECOMMENDATION_MANUAL_TEST.md) |
 | | `PATCH /api/admin/users/{id}`, `PATCH /api/admin/courses/{id}`, `POST /api/admin/system/reload-engine` | Đổi quyền / khóa tài khoản, ẩn / hiện khóa học, nạp lại engine |
 | Hệ thống | `GET /api/health` | DB, engine, encoder |
+
+## Bằng chứng của một khóa trong `GET /api/recommendations`
+
+```jsonc
+{
+  "rank": 1, "course": {/* thẻ khóa học */}, "score": 2.41,
+  "components": {"itemknn": {"z": 3.1, "contribution": 3.1, "label": "ItemKNN", "group": "cf"}, /* … 5 mô hình */},
+  "groups": {"cf": 6.8, "lexical": 2.1, "semantic": 1.7},
+  "reasons": [
+    {"component": "itemknn", "text": "379 người học cả “Foundations: Data, Data, Everywhere” và khóa này (độ tương đồng cosine 0.49)",
+     "evidence": {"from_course_key": "…", "co_learners": 379, "cosine": 0.49}},
+    {"component": "lexical", "text": "Từ khóa chung giữa mô tả của “…” và mô tả của khóa này: tableau, data visualization",
+     "evidence": {"family": "lexical", "side": "course", "query_chunk": "description", "doc_chunk": "description",
+                  "coef": 0.21, "z": 2.4, "terms": ["tableau", "data visualization"], "bm25": 18.7}}
+  ]
+}
+```
+
+Tầng giải thích rule-based và AI (Gemini, endpoint `…/ai-explanations`) đã **gỡ ngày 07/12/2026**.
+Chức năng Semantic Search (`POST /api/search`, `GET /api/me/searches`) cũng đã **gỡ ngày 07/12/2026**.
 
 ## `GET /api/me/profile`
 
@@ -74,27 +94,13 @@
 ```
 
 - `knowledge` chỉ đọc. Nó được tổng hợp từ `ky_nang_dat_duoc` của các khóa có `status ∈ {in_progress, completed}`.
-- `PUT /api/me/profile` nhận `{field_of_study, interests[], career_goal, learning_history_note, onboarding_completed?}`.
+- `PUT /api/me/profile` nhận `{field_isced_code?, field_input?, field_match?, career_onet_code?, career_soc_major?, career_input?, career_match?, field_of_study?, interests[], career_goal?, learning_history_note, onboarding_completed?}`.
+  - Ngành và mục tiêu **bị ràng buộc theo danh mục**. Khi gửi mã, máy chủ tự đặt `field_of_study` / `career_goal` bằng tên chuẩn.
+  - Nếu chỉ gửi chữ, chữ đó phải khớp tất định. Nếu không, trả **422 `taxonomy_unresolved`** kèm `details.candidates`.
+  - Mã ngoài danh mục, hoặc mã `9999`, cũng trả 422. Xem [TAXONOMY.md](TAXONOMY.md).
+- Response có thêm khối `taxonomy`: `field_isced` {code, name, narrow_*, broad_*}, `career_onet`, `career_soc_major`, `*_input`, `*_match(_label)`, `field_state` / `career_state` (`ok` | `legacy_text` | `empty`).
 - Các trường cũ (`education_level`, `learning_goals`, `current_knowledge`, `current_skills`, `desired_skills`) bị bỏ qua nếu client vẫn gửi.
 - Độ hoàn thiện tính trên 4 mục: Field of Study, Interests, Career Goal, Completed Courses.
 
-## Ví dụ: một mục gợi ý
-
-```json
-{
-  "rank": 1, "score": 16.87, "match_percentile": 100.0, "position_before_rerank": 1,
-  "components": {
-    "chuyen": {"label": "Markov Order-1", "group": "CF", "weight": 1.0, "raw": 0.445, "z": 11.71, "contribution": 11.71},
-    "bm25":   {"label": "BM25", "group": "CBF", "weight": 0.25, "raw": 365.9, "z": 7.80, "contribution": 1.95},
-    "pho_bien": {"label": "MostPop", "group": "Baseline", "weight": 0.25, "raw": 6.1, "z": 0.6, "contribution": 0.15}
-  },
-  "reasons": [{"component": "chuyen", "text": "38.3% người học “Teach English Now! Technology Enriched Teaching” học tiếp ngay khóa này"}],
-  "skills_to_gain": ["..."], "interests_matched": ["Education"],
-  "missing_prerequisite_skills": ["Computer Literacy"],
-  "career_alignment": {"cosine": 0.464, "percentile": 90.4, "level": "Cao"},
-  "course": {"id": 12, "title": "Teach English Now! Capstone Project 2", "status": null, "...": "..."}
-}
-```
-
-- Khóa của `components` là định danh nội bộ, giữ nguyên như notebook. Tên hiển thị nằm ở `label`.
+- Khóa của `components`: `itemknn`, `bpr`, `ncf`, `lexical`, `semantic` (Markov đã bỏ 07/12/2026). Tên hiển thị nằm ở `label`.
 - `career_alignment.level` trả về `Cao` / `Trung bình` / `Thấp`; giao diện hiển thị thành High / Medium / Low.

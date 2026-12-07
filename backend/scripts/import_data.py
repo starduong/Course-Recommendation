@@ -31,7 +31,7 @@ from app.db.session import SessionLocal, engine  # noqa: E402
 from recsys import artifacts as A  # noqa: E402
 from recsys import config as RC  # noqa: E402
 from recsys.components import profile_text  # noqa: E402
-from recsys.engine import split_list  # noqa: E402
+from recsys.text import split_list  # noqa: E402
 
 log = logging.getLogger("import_data")
 
@@ -64,7 +64,7 @@ def main() -> None:
             if not a.force:
                 log.error("DB đã có dữ liệu. Dùng --force để import lại.")
                 sys.exit(1)
-            for tbl in (M.RecommendationItem, M.RecommendationRun, M.SearchLog, M.ActivityLog, M.SavedCourse,
+            for tbl in (M.RecommendationItem, M.RecommendationRun, M.ActivityLog, M.SavedCourse,
                         M.Interaction, M.ProfileSkill, M.LearnerProfile, M.User, M.CourseEmbedding,
                         M.CourseCategory, M.CourseSkill, M.Skill, M.Course, M.ModelRegistry):
                 db.execute(delete(tbl))
@@ -152,8 +152,7 @@ def main() -> None:
 
         # ---------------------------------------------------------------- model registry
         mf = art.manifest
-        for key, info in (("emb", mf.get("embedding")), ("bm25", mf.get("bm25")), ("transition", None),
-                          ("popularity", None), ("ncf", mf.get("ncf"))):
+        for key, info in (("emb", mf.get("embedding")),):
             if key in mf["sha256"]:
                 db.add(M.ModelRegistry(name=key, version=mf["version"], file_name=A.FILES[key], sha256=mf["sha256"][key],
                                        info=json.dumps(info, ensure_ascii=False) if info else None))

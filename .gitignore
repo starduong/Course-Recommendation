@@ -12,3 +12,7 @@ backend/backups/
 frontend/.env
 *.log
 frontend_src_backup_before_redesign/
+
+# trọng số BPR/NCF của mô hình lai – dựng lại bằng: python -m scripts.build_hybrid
+backend/artifacts/hybrid/
+backend/artifacts/taxonomy_*.npy

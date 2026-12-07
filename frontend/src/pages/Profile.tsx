@@ -9,7 +9,8 @@ import { useToast } from '@/hooks/useToast'
 import { useCourseActions } from '@/hooks/useCourseActions'
 import { Button, Card, CardHeader, EmptyState, ErrorState, Field, InfoTip, KV, LevelBadge, ListSkeleton, PageHeader, ProgressBar, Skeleton, StatusDot, clsx, fmt, inputCls } from '@/components/ui'
 import { TagInput } from '@/components/TagInput'
-import type { InteractionStatus, Knowledge, ProfileInput } from '@/types'
+import { CareerGoalPicker, FieldOfStudyPicker, type CareerValue, type FieldValue } from '@/components/TaxonomyPicker'
+import type { InteractionStatus, Knowledge, Profile as ProfileT, ProfileInput } from '@/types'
 
 const STEPS = [
   { key: 'basic', title: 'Basic Info' },
@@ -37,23 +38,41 @@ export default function Profile() {
   const [step, setStep] = useState(0)
   const [f, setF] = useState<ProfileInput>(empty)
   const [name, setName] = useState(user?.full_name ?? '')
+  // Ngành / mục tiêu đã chọn trong danh mục; *Touched = người học đã chọn lại trong phiên này
+  const [fieldSel, setFieldSel] = useState<FieldValue | null>(null)
+  const [careerSel, setCareerSel] = useState<CareerValue | null>(null)
+  const [fieldTouched, setFieldTouched] = useState(false)
+  const [careerTouched, setCareerTouched] = useState(false)
 
   useEffect(() => {
     if (prof.data) {
       const { field_of_study, interests, career_goal, learning_history_note } = prof.data
       setF({ field_of_study: field_of_study ?? '', interests, career_goal: career_goal ?? '', learning_history_note: learning_history_note ?? '' })
+      const [fs, cs] = selectionsOf(prof.data)
+      setFieldSel(fs); setCareerSel(cs); setFieldTouched(false); setCareerTouched(false)
     }
   }, [prof.data])
 
   const save = useMutation({
     mutationFn: async (finish: boolean) => {
       if (name.trim() && name.trim() !== user?.full_name) setUser(await api.updateMe(name.trim()))
-      return api.saveProfile({ ...f, onboarding_completed: finish || prof.data?.onboarding_completed })
+      return api.saveProfile({
+        ...f,
+        // có mã → máy chủ tự đặt tên chuẩn; chưa chọn lại → giữ nguyên văn bản cũ (tài khoản dataset giữ chữ gốc)
+        field_isced_code: fieldSel?.field.code ?? null,
+        field_input: fieldTouched ? fieldSel?.input ?? null : null,
+        field_match: fieldTouched ? fieldSel?.match ?? null : null,
+        career_onet_code: careerSel?.onet?.code ?? null,
+        career_soc_major: careerSel?.major.code ?? null,
+        career_input: careerTouched ? careerSel?.input ?? null : null,
+        career_match: careerTouched ? careerSel?.match ?? null : null,
+        onboarding_completed: finish || prof.data?.onboarding_completed,
+      })
     },
     onSuccess: (p, finish) => {
       qc.setQueryData(['profile'], p)
       for (const k of ['representation', 'dashboard', 'recs', 'insights']) qc.invalidateQueries({ queryKey: [k] })
-      toast.success(p.has_vector ? 'Đã lưu User Profile và cập nhật vector BGE-M3' : 'Đã lưu User Profile')
+      toast.success(p.has_vector ? 'Đã lưu User Profile và cập nhật vector e5-base-v2 của từng chunk' : 'Đã lưu User Profile')
       if (finish) nav('/recommendations')
     },
     onError: (e) => toast.error(toApiError(e).message),
@@ -68,7 +87,7 @@ export default function Profile() {
   return (
     <div>
       <PageHeader icon={<UserRound />} title={<span className="inline-flex items-center gap-2">{onboarding ? 'Build your User Profile' : 'User Profile'}
-        <InfoTip>Field of Study, Interests và Career Goal được mã hóa thành vector BGE-M3 (User Profile embedding). Knowledge & Skills được tổng hợp tự động từ các khóa đã học.</InfoTip></span>} />
+        <InfoTip>Mỗi trường hồ sơ là một chunk riêng (ngành, mục tiêu nghề, sở thích, mô tả nghề O*NET của mục tiêu) và được mã hóa riêng bằng e5-base-v2 + BM25 cho mô hình lai. Knowledge & Skills được tổng hợp tự động từ các khóa đã học.</InfoTip></span>} />
       <div className="grid gap-6 xl:grid-cols-[1fr_340px] [&>*]:min-w-0">
         <Card className="flex flex-col">
           <div className="flex gap-6 overflow-x-auto border-b border-slate-100 px-6 scrollbar-none" role="tablist">
@@ -92,14 +111,16 @@ export default function Profile() {
             )}
             {step === 1 && (
               <div className="grid max-w-xl gap-5">
-                <Field label="Field of Study" info="Chọn từ gợi ý hoặc tự nhập – BGE-M3 là mô hình đa ngôn ngữ.">
-                  <input className={inputCls} list="fos" value={f.field_of_study ?? ''} onChange={(e) => set('field_of_study', e.target.value)} placeholder="e.g. Computer Science" />
-                  <datalist id="fos">{o?.fields_of_study.map((x) => <option key={x} value={x} />)}</datalist>
-                </Field>
-                <Field label="Career Goal" info="Vị trí công việc bạn hướng tới.">
-                  <input className={inputCls} list="cg" value={f.career_goal ?? ''} onChange={(e) => set('career_goal', e.target.value)} placeholder="e.g. Data Scientists" />
-                  <datalist id="cg">{o?.career_goals.map((x) => <option key={x} value={x} />)}</datalist>
-                </Field>
+                <TaxonomyField label="Field of Study" info="Ngành học được chuẩn hóa về 1 mã ISCED-F 2013 (UNESCO). Gõ tên ngành theo cách bạn quen gọi, hệ thống gợi ý theo quy ước dự án, trùng tên, chữ và độ gần nghĩa BGE-M3 – bạn chọn 1 mã trong danh sách.">
+                  <FieldOfStudyPicker value={fieldSel} popular={o?.popular_fields}
+                    legacyText={!fieldSel && prof.data!.taxonomy.field_state === 'legacy_text' ? f.field_of_study : null}
+                    onChange={(v) => { setFieldSel(v); setFieldTouched(true); set('field_of_study', v?.field.name ?? '') }} />
+                </TaxonomyField>
+                <TaxonomyField label="Career Goal" info="Mục tiêu nghề được chuẩn hóa về 1 nghề O*NET-SOC 2019. Có thể gõ chức danh (vd. Software Engineer) – hệ thống tra 1.016 nghề và hơn 60 nghìn chức danh thay thế. Nếu chưa có nghề cụ thể, chỉ chọn nhóm nghề lớn (SOC major).">
+                  <CareerGoalPicker value={careerSel} popular={o?.popular_careers}
+                    legacyText={!careerSel && prof.data!.taxonomy.career_state === 'legacy_text' ? f.career_goal : null}
+                    onChange={(v) => { setCareerSel(v); setCareerTouched(true); set('career_goal', v ? (v.onet?.title ?? v.major.name) : '') }} />
+                </TaxonomyField>
               </div>
             )}
             {step === 2 && (
@@ -138,12 +159,14 @@ export default function Profile() {
             {prof.data!.missing_fields.length > 0 && <p className="mt-3 text-xs text-slate-400">Missing: {prof.data!.missing_fields.join(', ')}</p>}
           </Card>
           <Card>
-            <CardHeader title="Semantic Representation" info="User Profile embedding (BGE-M3)." />
+            <CardHeader title="Semantic Representation" info="Chunk hồ sơ × chunk khóa (e5-base-v2), ghép bằng hệ số hồi quy logistic của mô hình lai. Khóa gần nhất = phần ngữ nghĩa-hồ sơ của điểm gợi ý (z-score)." />
             <div className="space-y-5 p-5 text-sm">
               {rep.isLoading ? <ListSkeleton rows={3} className="!p-0" /> : rep.isError ? <ErrorState error={rep.error} onRetry={() => rep.refetch()} /> : !rep.data?.has_vector ? (
-                <EmptyState className="!py-6" title="No vector yet" description="Add Field of Study, Interests or Career Goal." />
+                <EmptyState className="!py-6" title="No profile chunks yet" description="Add Field of Study, Interests or Career Goal." />
               ) : (<>
-                <div><p className="mb-1.5 text-xs text-slate-400">Input text</p><p className="rounded-lg bg-slate-50 px-3 py-2.5 font-mono text-xs leading-relaxed text-slate-600">{rep.data.profile_text}</p></div>
+                <div className="space-y-2">{(rep.data.chunks ?? []).map((c) => (
+                  <div key={c.key}><p className="mb-1 text-xs text-slate-400">{c.label}</p><p className="line-clamp-3 rounded-lg bg-slate-50 px-3 py-2 font-mono text-xs leading-relaxed text-slate-600">{c.text}</p></div>
+                ))}</div>
                 <div className="grid grid-cols-3 gap-3">
                   <KV k="Model" v={rep.data.model.split('/')[1]} mono /><KV k="Dimensions" v={rep.data.dim} mono /><KV k="‖v‖₂" v={rep.data.norm.toFixed(3)} mono />
                 </div>
@@ -160,6 +183,24 @@ export default function Profile() {
           </Card>
         </div>
       </div>
+    </div>
+  )
+}
+
+/** Lựa chọn danh mục hiện có của hồ sơ (từ API profile.taxonomy). */
+function selectionsOf(p: ProfileT): [FieldValue | null, CareerValue | null] {
+  const t = p.taxonomy
+  const fs = t?.field_isced ? { field: t.field_isced, input: t.field_input ?? null, match: t.field_match ?? null } : null
+  const cs = t?.career_soc_major ? { onet: t.career_onet ?? null, major: t.career_soc_major, input: t.career_input ?? null, match: t.career_match ?? null } : null
+  return [fs, cs]
+}
+
+/** Nhãn + thông tin cho ô chọn danh mục (không bọc <label> để click trong danh sách không bị chuyển focus). */
+function TaxonomyField({ label, info, children }: { label: string; info: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <span className="mb-1.5 flex items-center gap-1.5 text-[13px] font-medium text-slate-700">{label}<InfoTip>{info}</InfoTip></span>
+      {children}
     </div>
   )
 }
@@ -231,7 +272,7 @@ function CompletedCourses() {
     <div className="grid gap-6 lg:grid-cols-2">
       <div className="min-w-0">
         <p className="mb-2 flex items-center gap-1.5 text-[13px] font-medium text-slate-700">Add courses
-          <InfoTip>Lịch sử học được dùng bởi BM25, BGE, Markov Order-1, để tổng hợp Knowledge & Skills và loại khóa đã học khỏi Recommended Courses.</InfoTip></p>
+          <InfoTip>Lịch sử học được dùng bởi CF (ItemKNN, BPR-MF, NCF), 36 cặp chunk từ vựng / ngữ nghĩa, để tổng hợp Knowledge & Skills và loại khóa đã học khỏi Recommended Courses.</InfoTip></p>
         <div className="relative mb-3"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input className={clsx(inputCls, 'pl-9')} placeholder="Search by title or skill…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
           {list.isLoading && <li><ListSkeleton rows={4} /></li>}

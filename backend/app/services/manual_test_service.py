@@ -2,7 +2,7 @@
 
 Dùng chung cho `scripts/manual_rec_test.py` và endpoint `GET /api/admin/manual-test`.
 Không ghi recommendation_runs / activity_logs (chỉ đọc), không thay đổi thuật toán: gọi đúng
-`RecommenderEngine.recommend` với cấu hình mặc định như trang "Recommended Courses".
+`HybridEngine.recommend` (Lai CombSUM) với cấu hình mặc định như trang "Recommended Courses".
 """
 from __future__ import annotations
 
@@ -11,10 +11,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db import models as M
-from app.services import profile_service
-from app.services.ai_runtime import runtime
-from recsys import config as RC
-from recsys.presets import DEFAULT_PRESET, PRESETS
+from app.services import hybrid_service, profile_service
+from recsys.hybrid import config as RC
 
 
 def evaluate_case(db: Session, user_id: int, course_id: int, top_n: int = 10) -> dict:
@@ -22,19 +20,19 @@ def evaluate_case(db: Session, user_id: int, course_id: int, top_n: int = 10) ->
     if user is None or course is None:
         return {"user_id": user_id, "course_id": course_id, "error": "Không tìm thấy user hoặc course trong database"}
     it = db.scalar(select(M.Interaction).where(M.Interaction.user_id == user_id, M.Interaction.course_id == course_id))
-    eng = runtime.engine(db)
-    ctx = profile_service.build_context(db, user)
+    eng = hybrid_service.hybrid_runtime.engine(db)
+    ctx = hybrid_service.build_context(db, user)
     by_idx = {c.vector_index: c for c in db.scalars(select(M.Course))}
     hidden = {i for i, c in by_idx.items() if not c.is_active}
     # k = toàn bộ catalog để biết thứ hạng đầy đủ sau tái xếp hạng (Top-N chỉ là n phần tử đầu)
-    res = eng.recommend(ctx, k=eng.n, weights=PRESETS[DEFAULT_PRESET]["weights"], hidden=hidden)
+    res = eng.recommend(ctx, k=eng.n, mode=RC.DEFAULT_MODE, hidden=hidden)
     target = course.vector_index
     item = next((x for x in res["items"] if x["idx"] == target), None)
     in_history = any(k == course.course_key for k, _ in ctx.history)
     # vị trí trước tái xếp hạng + lý do bị loại (nếu có) – chạy thêm 1 lần với insights để lấy danh sách bị loại
     filt = None
     if item is None and not in_history:
-        ins = eng.recommend(ctx, k=top_n, weights=PRESETS[DEFAULT_PRESET]["weights"], hidden=hidden, insights=True)
+        ins = eng.recommend(ctx, k=top_n, mode=RC.DEFAULT_MODE, hidden=hidden, insights=True)
         filt = next((f for f in ins["insights"]["filtered"] if f["idx"] == target), None)
     top = [{"rank": x["rank"], "course_id": by_idx[x["idx"]].id, "title": by_idx[x["idx"]].title,
             "score": round(x["score"], 4)} for x in res["items"][:top_n]]
@@ -71,7 +69,7 @@ def report(db: Session) -> dict:
     cases = s.manual_test_cases
     return {
         "enabled": s.recommendation_test_enabled, "top_n": s.recommendation_test_top_n,
-        "preset": DEFAULT_PRESET,
+        "preset": RC.DEFAULT_MODE,
         "cases": [{"case": n, **evaluate_case(db, u, c, s.recommendation_test_top_n)} for n, u, c in cases]
         if s.recommendation_test_enabled else [],
     }

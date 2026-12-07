@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import models as M
-from recsys.engine import split_list
+from recsys.text import split_list
 
 log = logging.getLogger(__name__)
 

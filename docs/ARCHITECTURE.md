@@ -1,5 +1,12 @@
 # Kiến trúc hệ thống
 
+> **Cập nhật 07/12/2026.** Phần mô tả / số liệu về engine Baseline (*ensemble 'lai tat ca'*: BM25, BGE, User Profile,
+> NCF, **Markov Order-1**, MostPop) và chức năng **Semantic Search** (trang `/search`) trong tài liệu này là **lịch sử**
+> (Semantic Search đã gỡ khỏi ứng dụng). Ứng dụng hiện phục vụ
+> **Lai CombSUM · CF (ItemKNN, BPR-MF, NCF) + từ vựng + ngữ nghĩa** – thuật toán Markov đã **gỡ khỏi ứng dụng**.
+> Xem [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) và [VECTOR_DB.md](VECTOR_DB.md).
+
+
 > **Quy ước màu của sơ đồ** (dùng chung cho mọi tài liệu):
 > - Xanh dương: Frontend.
 > - Xanh lá: Backend.
@@ -188,8 +195,11 @@ Hằng số `LEARNED_STATUSES` nằm trong [`app/db/models.py`](../backend/app/d
 | Prerequisite skills | `yeu_cau_dau_vao` chưa có trong Knowledge & Skills. Chỉ cảnh báo, không loại khóa |
 
 - Chỉ hiển thị lý do của model có đóng góp dương.
-- Tổng các đóng góp w·z bằng đúng hybrid score (`test_explanations_are_consistent`).
+- Đóng góp của mỗi mô hình là z-score của nó (CombSUM, trọng số 1); điểm cuối = z(Σ z).
 - "Match" (0–100) là **percentile xếp hạng**, không phải xác suất.
+
+- Tầng giải thích rule-based + AI (Gemini) đã gỡ ngày 07/12/2026; lời giải thích là bằng chứng của engine lai
+  ([HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md), mục 3).
 
 ## 6. Semantic Search khác Recommendation
 

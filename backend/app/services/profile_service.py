@@ -4,20 +4,18 @@ from __future__ import annotations
 import html
 import logging
 import re
-from datetime import datetime, timezone
 
 import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.errors import AppError
 from app.db import models as M
-from app.db import vector_store
 from app.schemas import ProfileIn
-from app.services.ai_runtime import runtime
+from app.services import hybrid_service, taxonomy_service
 from app.services.common import log_event
-from recsys import config as RC
 from recsys.components import profile_text
-from recsys.engine import UserContext, split_list
+from recsys.text import split_list
 
 log = logging.getLogger(__name__)
 
@@ -27,11 +25,6 @@ COMPLETENESS_FIELDS = (
 )
 
 
-def to_vec(v) -> np.ndarray | None:
-    """Giá trị cột pgvector (numpy array) -> float32; None nếu chưa có vector."""
-    return None if v is None else np.asarray(v, dtype=np.float32)
-
-
 def get_or_create(db: Session, user: M.User) -> M.LearnerProfile:
     p = db.get(M.LearnerProfile, user.id)
     if p is None:
@@ -39,31 +32,6 @@ def get_or_create(db: Session, user: M.User) -> M.LearnerProfile:
         db.add(p)
         db.commit()
         db.refresh(p)
-    return p
-
-
-def ensure_vectors(db: Session, p: M.LearnerProfile) -> M.LearnerProfile:
-    """Mã hóa hồ sơ (3 trường như notebook) và mục tiêu nghề nghiệp nếu chưa có / đã thay đổi."""
-    text = profile_text(p.field_of_study, p.interests, p.career_goal)
-    stale = (text or None) != p.profile_text or p.vector_model != RC.EMBED_MODEL
-    need_profile = bool(text) and (p.profile_vector is None or stale)
-    need_career = bool(p.career_goal) and (p.career_vector is None or stale)
-    if not text:
-        if p.profile_vector is not None or p.profile_text:
-            p.profile_text, p.profile_vector, p.career_vector = None, None, None
-            db.commit()
-        return p
-    if not (need_profile or need_career):
-        return p
-    texts = [text] + ([f"Career goal: {p.career_goal}."] if p.career_goal else [])
-    E = runtime.encode(texts)
-    p.profile_text = text
-    p.profile_vector = E[0].astype(np.float32)
-    p.career_vector = E[1].astype(np.float32) if p.career_goal else None
-    p.vector_model, p.vector_dim = RC.EMBED_MODEL, int(E.shape[1])
-    p.vector_updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
-    db.commit()
-    log.info("Đã mã hóa hồ sơ user %s (%d chiều)", p.user_id, E.shape[1])
     return p
 
 
@@ -124,18 +92,6 @@ def knowledge_skills(db: Session, user_id: int) -> dict:
             "n_learned_courses": len(rows), "n_courses_without_skills": no_skill}
 
 
-def build_context(db: Session, user: M.User) -> UserContext:
-    p = ensure_vectors(db, get_or_create(db, user))
-    # Kỹ năng hiện có = Knowledge & Skills tổng hợp từ khóa đã học (không dùng kỹ năng tự khai báo).
-    known = [s["name"] for s in knowledge_skills(db, user.id)["skills"]]
-    return UserContext(
-        history=history(db, user.id), profile_text=p.profile_text or "", profile_vec=to_vec(p.profile_vector),
-        career_goal=p.career_goal, career_vec=to_vec(p.career_vector),
-        dataset_user_id=user.dataset_user_id if user.is_dataset_user else None,
-        interests=split_list(p.interests), current_skills=known,
-    )
-
-
 def serialize(db: Session, user: M.User) -> dict:
     p = get_or_create(db, user)
     know = knowledge_skills(db, user.id)
@@ -146,11 +102,11 @@ def serialize(db: Session, user: M.User) -> dict:
     }
     return {
         "field_of_study": p.field_of_study, "interests": split_list(p.interests), "career_goal": p.career_goal,
+        "taxonomy": taxonomy_service.profile_view(db, p),
         "learning_history_note": p.learning_history_note,
         "knowledge": know,
-        "onboarding_completed": p.onboarding_completed, "profile_text": p.profile_text,
-        "has_vector": p.profile_vector is not None, "vector_model": p.vector_model, "vector_dim": p.vector_dim,
-        "vector_updated_at": p.vector_updated_at,
+        "onboarding_completed": p.onboarding_completed, "profile_text": profile_text(p.field_of_study, p.interests, p.career_goal) or None,
+        **_chunk_status(db, user.id),
         "completeness": round(100 * sum(filled.values()) / len(filled)),
         "missing_fields": [lab for key, lab in COMPLETENESS_FIELDS if not filled[key]],
         "updated_at": p.updated_at, "n_history": n_hist,
@@ -159,28 +115,59 @@ def serialize(db: Session, user: M.User) -> dict:
 
 def update(db: Session, user: M.User, data: ProfileIn) -> dict:
     p = get_or_create(db, user)
-    p.field_of_study = (data.field_of_study or "").strip() or None
+    # Ngành → ISCED-F 2013, mục tiêu → O*NET-SOC 2019: lỗi 422 nếu không thuộc danh mục (không ghi gì)
+    taxonomy_service.apply_field(db, p, data.field_isced_code, data.field_of_study, data.field_input, data.field_match)
+    taxonomy_service.apply_career(db, p, data.career_onet_code, data.career_soc_major, data.career_goal,
+                                  data.career_input, data.career_match)
     p.interests = "; ".join(data.interests) or None
-    p.career_goal = (data.career_goal or "").strip() or None
     p.learning_history_note = (data.learning_history_note or "").strip() or None
     if data.onboarding_completed is not None:
         p.onboarding_completed = data.onboarding_completed
+    p.profile_text = profile_text(p.field_of_study, p.interests, p.career_goal) or None
     db.commit()
-    ensure_vectors(db, p)
+    # chunk hồ sơ + vector e5-base-v2 cho mô hình lai (chỉ mã hóa chunk đã đổi). Bộ mã hóa chưa sẵn sàng →
+    # chunk vẫn được lưu, vector sẽ được mã hóa ở lần gợi ý kế tiếp (hybrid_service.build_context).
+    try:
+        hybrid_service.sync_profile_chunks(db, user.id)
+    except AppError as e:
+        db.rollback()
+        log.warning("Chưa mã hóa được chunk hồ sơ của user %s: %s", user.id, e.message)
     log_event(db, user.id, "profile_update", detail=p.profile_text)
     return serialize(db, user)
 
 
+def _chunk_status(db: Session, user_id: int) -> dict:
+    from recsys.hybrid import config as HC
+    rows = db.execute(select(M.LearnerProfileChunk.chunk_key, M.LearnerProfileChunkEmbedding.created_at)
+                      .outerjoin(M.LearnerProfileChunkEmbedding,
+                                 (M.LearnerProfileChunkEmbedding.user_id == M.LearnerProfileChunk.user_id)
+                                 & (M.LearnerProfileChunkEmbedding.chunk_key == M.LearnerProfileChunk.chunk_key))
+                      .where(M.LearnerProfileChunk.user_id == user_id)).all()
+    done = [t for _, t in rows if t is not None]
+    return {"has_vector": bool(done), "vector_model": HC.SEM_MODEL if done else None,
+            "vector_dim": HC.SEM_DIM if done else None, "vector_updated_at": max(done) if done else None,
+            "profile_chunks": [k for k, _ in rows]}
+
+
 def representation(db: Session, user: M.User) -> dict:
-    p = ensure_vectors(db, get_or_create(db, user))
-    v = to_vec(p.profile_vector)
-    if v is None:
-        return {"profile_text": None, "has_vector": False, "model": RC.EMBED_MODEL, "dim": 0, "norm": 0.0,
-                "preview": [], "nearest": [], "instruction": RC.PROFILE_INSTRUCTION}
-    near = vector_store.nearest_courses(db, v, 8, only_active=False)  # pgvector cosine
-    return {
-        "profile_text": p.profile_text, "has_vector": True, "model": RC.EMBED_MODEL, "dim": int(v.shape[0]),
-        "norm": float(np.linalg.norm(v)), "preview": [float(x) for x in v[:32]],
-        "instruction": RC.PROFILE_INSTRUCTION, "updated_at": p.vector_updated_at,
-        "nearest": [{"id": c.id, "title": c.title, "level": c.level, "cosine": s} for c, s in near],
-    }
+    """Biểu diễn hồ sơ của mô hình lai: mỗi trường là một chunk, mã hóa riêng bằng e5-base-v2; khóa gần nhất theo phần
+    ngữ nghĩa-hồ sơ của engine (Σ coef·z các ô chunk hồ sơ × chunk khóa)."""
+    from recsys.hybrid import config as HC
+    from recsys.hybrid.engine import HybridContext
+    texts, vecs = hybrid_service.sync_profile_chunks(db, user.id)
+    base = {"model": HC.SEM_MODEL, "instruction": HC.SEM_PREFIX, "profile_text": profile_text(
+        *(lambda p: (p.field_of_study, p.interests, p.career_goal))(get_or_create(db, user))) or None}
+    if not vecs:
+        return {**base, "has_vector": False, "dim": 0, "norm": 0.0, "preview": [], "nearest": [], "chunks": []}
+    eng = hybrid_service.hybrid_runtime.engine(db)
+    X = eng.compute(HybridContext(profile_chunks=texts, profile_vecs=vecs))
+    sem = np.sum([f["coef"] * z for f, z, _ in X["rows"]["semantic"] if f["side"] == "profile" and texts.get(f["q"])], 0)
+    by_idx = {c.vector_index: c for c in db.scalars(select(M.Course))}
+    top = np.argsort(-sem)[:8]
+    first = next(iter(vecs.values()))
+    return {**base, "has_vector": True, "dim": int(first.shape[0]), "norm": float(np.linalg.norm(first)),
+            "preview": [float(x) for x in first[:32]], "updated_at": _chunk_status(db, user.id)["vector_updated_at"],
+            "chunks": [{"key": k, "label": HC.LABEL[k], "text": texts[k], "dim": int(vecs[k].shape[0]),
+                        "preview": [float(x) for x in vecs[k][:16]]} for k in HC.PROFILE_KEYS if k in vecs],
+            "nearest": [{"id": by_idx[int(i)].id, "title": by_idx[int(i)].title, "level": by_idx[int(i)].level,
+                         "cosine": float(sem[i])} for i in top]}

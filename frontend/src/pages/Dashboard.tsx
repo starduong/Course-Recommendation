@@ -126,14 +126,13 @@ function Footprint({ d }: { d: DashboardData }) {
 }
 
 function ActivityCard({ d }: { d: DashboardData }) {
-  const [tab, setTab] = useState<'progress' | 'searches' | 'activity'>('progress')
+  const [tab, setTab] = useState<'progress' | 'activity'>('progress')
   const row = 'block px-5 py-3 transition-colors hover:bg-slate-50/80'
   return (
     <Card>
       <div className="flex items-center justify-between gap-4 border-b border-slate-100 px-5">
         <UnderlineTabs value={tab} onChange={setTab} items={[
           { value: 'progress', label: 'In Progress', count: d.in_progress.length },
-          { value: 'searches', label: 'Searches' },
           { value: 'activity', label: 'Activity' },
         ]} />
         <TextLink to={tab === 'activity' ? '/history?tab=activity' : '/history'} className="hidden sm:inline-flex">History</TextLink>
@@ -144,13 +143,6 @@ function ActivityCard({ d }: { d: DashboardData }) {
             <li key={m.course.id}><Link to={`/courses/${m.course.id}`} className={row}>
               <p className="truncate text-sm font-medium text-slate-800">{m.course.title}</p>
               <p className="mt-0.5 text-xs text-slate-400">Started {fmt.date(m.date)}</p>
-            </Link></li>
-          )))}
-        {tab === 'searches' && (d.recent_searches.length === 0 ? <li><EmptyState title="No searches yet" /></li> :
-          d.recent_searches.map((s) => (
-            <li key={s.id}><Link to={`/search?q=${encodeURIComponent(s.query)}`} className={row}>
-              <p className="truncate text-sm text-slate-800">{s.query}</p>
-              <p className="mt-0.5 text-xs tnum text-slate-400">{fmt.datetime(s.created_at)} · {s.n_results} results</p>
             </Link></li>
           )))}
         {tab === 'activity' && (d.recent_activity.length === 0 ? <li><EmptyState title="No activity yet" /></li> :

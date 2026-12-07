@@ -46,6 +46,14 @@ def course_vector(db: Session, course_id: int) -> np.ndarray | None:
     return None if v is None else np.asarray(v, dtype=np.float32)
 
 
+def course_vectors(db: Session, course_ids: Iterable[int] | None = None) -> dict[int, np.ndarray]:
+    """{course_id: vector} (chuẩn hóa L2) đọc từ pgvector; None = toàn bộ catalog."""
+    stmt = select(M.CourseEmbedding.course_id, M.CourseEmbedding.vector).where(M.CourseEmbedding.model_name == RC.EMBED_MODEL)
+    if course_ids is not None:
+        stmt = stmt.where(M.CourseEmbedding.course_id.in_(list(course_ids)))
+    return {cid: np.asarray(v, dtype=np.float32) for cid, v in db.execute(stmt).all()}
+
+
 def max_abs_diff_with_artifact(db: Session, E: np.ndarray) -> float:
     """Kiểm tra vector trong pgvector trùng ma trận embedding của artifact (dùng cho engine)."""
     rows = db.execute(select(M.Course.vector_index, M.CourseEmbedding.vector)

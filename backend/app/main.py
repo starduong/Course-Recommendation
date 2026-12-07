@@ -22,13 +22,23 @@ log = logging.getLogger("app")
 
 
 def _warmup() -> None:
+    from app.services.hybrid_service import hybrid_runtime
+    from recsys.hybrid.encoder import semantic_encoder
     try:
         with SessionLocal() as db:
-            runtime.engine(db)
+            hybrid_runtime.engine(db)      # mô hình lai (gợi ý)
     except Exception as e:  # noqa: BLE001
-        log.error("Khởi tạo engine thất bại (sẽ thử lại khi có request): %s", e)
+        log.error("Khởi tạo mô hình lai thất bại (sẽ thử lại khi có request): %s", e)
+    try:
+        runtime.artifacts()                # embedding bge-m3 của khóa (kiểm tra vector "Similar courses")
+    except Exception as e:  # noqa: BLE001
+        log.error("Nạp artifact embedding thất bại: %s", e)
     if settings.preload_model:
         runtime.preload()
+        try:
+            semantic_encoder.load()
+        except Exception as e:  # noqa: BLE001
+            log.error("Không nạp được %s: %s", semantic_encoder.model_name, e)
 
 
 @asynccontextmanager
@@ -66,7 +76,12 @@ for r in (auth.router, learner.router, catalog.router, admin.router):
 @app.get("/api/health", tags=["System"], summary="Kiểm tra trạng thái")
 def health():
     db_ok, info = ping()
-    return {"status": "ok" if db_ok and runtime.engine_error is None else "degraded",
+    from app.services.hybrid_service import hybrid_runtime
+    from recsys.hybrid.encoder import semantic_encoder
+    hy = hybrid_runtime._engine
+    return {"status": "ok" if db_ok and hybrid_runtime.error is None and runtime.artifacts_error is None else "degraded",
             "database": {"ok": db_ok, "info": info},
-            "engine": {"ready": runtime._engine is not None, "error": runtime.engine_error},
-            "encoder": {"ready": runtime.encoder.ready, "model": runtime.encoder.model_name, "error": runtime.encoder.error}}
+            "engine": {"ready": hy is not None, "error": hybrid_runtime.error, "model_version": hy.B.version if hy else None},
+            "embedding_artifact": {"ready": runtime._art is not None, "error": runtime.artifacts_error},
+            "encoder": {"ready": semantic_encoder.ready, "model": semantic_encoder.model_name, "error": semantic_encoder.error},
+            "taxonomy_encoder": {"ready": runtime.encoder.ready, "model": runtime.encoder.model_name, "error": runtime.encoder.error}}

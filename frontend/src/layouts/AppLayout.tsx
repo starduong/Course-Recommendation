@@ -23,7 +23,6 @@ type NavItem = { to: string; label: string; icon: LucideIcon }
 const BASE_NAV: NavItem[] = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/recommendations', label: 'Recommendations', icon: Sparkles },
-  { to: '/search', label: 'Semantic Search', icon: Search },
   { to: '/courses', label: 'Courses', icon: Compass },
   { to: '/saved', label: 'Saved', icon: Bookmark },
   { to: '/history', label: 'Learning History', icon: History },
@@ -40,7 +39,7 @@ export function AppLayout() {
 
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, refetchInterval: 30_000, retry: false })
   const ok = health.data?.status === 'ok' && health.data.encoder.ready
-  const healthText = health.isError ? 'Server unreachable' : ok ? 'AI engine ready' : 'Loading BGE-M3…'
+  const healthText = health.isError ? 'Server unreachable' : ok ? 'AI engine ready' : 'Loading models…'
 
   const items: NavItem[] = [...BASE_NAV, ...(user?.role === 'admin' ? [{ to: '/admin', label: 'Admin', icon: Shield }] : [])]
   const initial = fmt.initial(user?.full_name)
@@ -48,9 +47,9 @@ export function AppLayout() {
 
   const searchForm = (
     <form className="w-full" role="search"
-      onSubmit={(e) => { e.preventDefault(); const q = new FormData(e.currentTarget).get('q') as string; if (q?.trim()) nav(`/search?q=${encodeURIComponent(q.trim())}`) }}>
+      onSubmit={(e) => { e.preventDefault(); const q = new FormData(e.currentTarget).get('q') as string; if (q?.trim()) nav(`/courses?q=${encodeURIComponent(q.trim())}`) }}>
       <div className="flex h-11 items-center overflow-hidden rounded-full border border-slate-300 bg-white pl-4 transition-colors focus-within:border-brand-600 focus-within:ring-[3px] focus-within:ring-brand-500/15 hover:border-slate-400">
-        <input name="q" placeholder="What do you want to learn?" aria-label="Semantic Search"
+        <input name="q" placeholder="What do you want to learn?" aria-label="Search courses"
           className="h-full min-w-0 flex-1 bg-transparent text-sm placeholder:text-slate-500 focus:outline-none" />
         <button type="submit" aria-label="Search" className="m-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition-colors hover:bg-brand-700">
           <Search className="h-4 w-4" />

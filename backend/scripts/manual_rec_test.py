@@ -38,7 +38,7 @@ from app.core.config import get_settings  # noqa: E402
 from app.db import models as M  # noqa: E402
 from app.db.session import SessionLocal  # noqa: E402
 from app.services import manual_test_service  # noqa: E402
-from recsys.engine import split_list  # noqa: E402
+from recsys.text import split_list  # noqa: E402
 
 log = logging.getLogger("manual_rec_test")
 ENV_FILE = ROOT / ".env"

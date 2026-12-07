@@ -1,0 +1,101 @@
+﻿nganh_goc,nganh_moi,isced_detailed,phuong_phap,can_xem_lai,so_nguoi
+Software Engineering,Software and applications development and analysis,0613,quy_tac,False,316
+Computer Science,Software and applications development and analysis,0613,quy_tac,False,294
+Business Administration,Management and administration,0413,quy_tac,False,156
+Finance,"Finance, banking and insurance",0412,quy_tac,False,137
+Accounting,Accounting and taxation,0411,quy_tac,False,130
+Marketing,Marketing and advertising,0414,quy_tac,False,127
+Economics,Economics,0311,quy_tac,False,121
+Mathematics,Mathematics,0541,quy_tac,False,89
+Statistics,Statistics,0542,quy_tac,False,86
+Data Science,Inter-disciplinary programmes and qualifications involving Information and Communication Technologies (ICTs),0688,quy_tac,False,81
+Medicine,Medicine,0912,quy_tac,False,69
+Biology,Biology,0511,quy_tac,False,65
+Nursing,Nursing and midwifery,0913,quy_tac,False,64
+Graphic Design,"Fashion, interior and industrial design",0212,quy_tac,False,46
+Public Health,Health not elsewhere classified,0919,quy_tac,False,44
+Music,Music and performing arts,0215,llm,False,42
+Fine Arts,Fine arts,0213,llm,False,42
+English Literature,Literature and linguistics,0232,quy_tac,False,35
+Information Technology,Information and Communication Technologies (ICTs) not elsewhere classified,0619,quy_tac,False,33
+Computer Engineering,Electronics and automation,0714,llm,False,32
+Linguistics,Literature and linguistics,0232,quy_tac,False,29
+Foreign Languages,Language acquisition,0231,llm,False,28
+Electrical Engineering,Electricity and energy,0713,quy_tac,False,26
+Physics,Physics,0533,quy_tac,False,25
+Psychology,Psychology,0313,quy_tac,False,24
+Environmental Science,Environmental sciences,0521,quy_tac,False,24
+Mechanical Engineering,Mechanics and metal trades,0715,quy_tac,False,22
+Education,Education not elsewhere classified,0119,llm,False,18
+data science,Inter-disciplinary programmes and qualifications involving Information and Communication Technologies (ICTs),0688,quy_tac,False,5
+Python,Software and applications development and analysis,0613,llm,True,2
+DL,Inter-disciplinary programmes and qualifications involving Information and Communication Technologies (ICTs),0688,llm,True,2
+medicine,Medicine,0912,quy_tac,False,2
+theories of second language acquisition,Language acquisition,0231,llm,False,2
+linear algebra,Mathematics,0541,quy_tac,False,2
+math,Mathematics,0541,quy_tac,False,2
+University,,9999,llm,True,2
+engineering,Engineering and engineering trades not elsewhere classified,0719,llm,False,2
+Microbiology,Biology,0511,quy_tac,False,1
+Financial Accounting,Accounting and taxation,0411,llm,False,1
+Korean,Language acquisition,0231,llm,True,1
+Electrical Power Systems,Electricity and energy,0713,llm,False,1
+MBA,Management and administration,0413,quy_tac,False,1
+English Education,Teacher training with subject specialisation,0114,llm,True,1
+English as a second language,Language acquisition,0231,llm,False,1
+ECE,Electronics and automation,0714,quy_tac,False,1
+Calculus,Mathematics,0541,quy_tac,False,1
+Applied Artificial Intelligence and Data Analytics,Inter-disciplinary programmes and qualifications involving Information and Communication Technologies (ICTs),0688,llm,True,1
+BA,Management and administration,0413,llm,True,1
+Accountancy,Accounting and taxation,0411,llm,False,1
+Engineering,Engineering and engineering trades not elsewhere classified,0719,llm,False,1
+Oral Medicine and Radiology,Medicine,0912,llm,False,1
+Psicología,Psychology,0313,llm,False,1
+accounting,Accounting and taxation,0411,quy_tac,False,1
+anthropology,Sociology and cultural studies,0314,llm,False,1
+automotive engineering,"Motor vehicles, ships and aircraft",0716,llm,False,1
+artificial intelligence,Inter-disciplinary programmes and qualifications involving Information and Communication Technologies (ICTs),0688,llm,False,1
+biological science,Biological and related sciences not elsewhere classified,0519,llm,False,1
+biology,Biology,0511,quy_tac,False,1
+business,Business and administration not elsewhere classified,0419,llm,False,1
+bachelor's thesis,,9999,llm,True,1
+communication and electronics engineering,Electronics and automation,0714,llm,False,1
+computer networks,Database and network design and administration,0612,llm,False,1
+data analysis,Inter-disciplinary programmes and qualifications involving Information and Communication Technologies (ICTs),0688,quy_tac,False,1
+Ph.D.,,9999,llm,True,1
+Statistics and Research,Statistics,0542,llm,False,1
+Sustainable Development,Environmental sciences,0521,llm,False,1
+TESOL,Teacher training with subject specialisation,0114,llm,False,1
+Quantity Surveying,Engineering and engineering trades not elsewhere classified,0719,llm,True,1
+economics,Economics,0311,quy_tac,False,1
+dissertation,,9999,llm,True,1
+data knowledge,,9999,llm,True,1
+data analytics,Inter-disciplinary programmes and qualifications involving Information and Communication Technologies (ICTs),0688,quy_tac,False,1
+computer science,Software and applications development and analysis,0613,quy_tac,False,1
+image recognition,Software and applications development and analysis,0613,llm,True,1
+human physiology,Biology,0511,llm,True,1
+education,Education not elsewhere classified,0119,llm,False,1
+"language, reading, and literacy",Literacy and numeracy,0021,llm,False,1
+jornalismo,Journalism and reporting,0321,llm,False,1
+machine learning and AI,Software and applications development and analysis,0613,llm,False,1
+machine learning,Inter-disciplinary programmes and qualifications involving Information and Communication Technologies (ICTs),0688,llm,True,1
+marketing,Marketing and advertising,0414,quy_tac,False,1
+"marketing, Innovation for Development",Marketing and advertising,0414,llm,False,1
+electrical engineering,Electricity and energy,0713,quy_tac,False,1
+home economics,Domestic services,1011,llm,False,1
+mathematics,Mathematics,0541,quy_tac,False,1
+master classes,,9999,llm,True,1
+networking,Database and network design and administration,0612,quy_tac,False,1
+music,Music and performing arts,0215,llm,False,1
+nonlinear optics,Physical sciences not elsewhere classified,0539,llm,True,1
+power electronics,Electronics and automation,0714,llm,False,1
+probability and statistics,Statistics,0542,llm,False,1
+neuroscience,Biology,0511,llm,False,1
+public health,Health not elsewhere classified,0919,quy_tac,False,1
+research,Inter-disciplinary programmes and qualifications involving Information and Communication Technologies (ICTs),0688,llm,True,1
+school projects,,9999,llm,True,1
+robot vision,Electronics and automation,0714,llm,False,1
+science,Physical sciences not elsewhere classified,0539,llm,True,1
+statistics,Statistics,0542,quy_tac,False,1
+university,,9999,llm,True,1
+web development,Software and applications development and analysis,0613,llm,False,1

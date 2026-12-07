@@ -9,7 +9,7 @@ export function useCourseActions() {
   const qc = useQueryClient()
   const toast = useToast()
   const refresh = () => {
-    for (const k of ['courses', 'course', 'saved', 'dashboard', 'recs', 'insights', 'myCourses', 'activity', 'search', 'representation', 'profile'])
+    for (const k of ['courses', 'course', 'saved', 'dashboard', 'recs', 'insights', 'myCourses', 'activity', 'representation', 'profile'])
       qc.invalidateQueries({ queryKey: [k] })
   }
   const onError = (e: unknown) => toast.error(toApiError(e).message)

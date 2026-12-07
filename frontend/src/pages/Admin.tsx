@@ -6,7 +6,7 @@ import { Check, Eye, EyeOff, Lock, RefreshCw, Search, Shield, ShieldCheck, Shiel
 import { api } from '@/api/endpoints'
 import { toApiError } from '@/api/client'
 import { useToast } from '@/hooks/useToast'
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, LevelBadge, ListSkeleton, Menu, PageHeader, Pagination, Skeleton, Stat, StatGroup, StatusDot, Tabs, UnderlineTabs, clsx, fmt, inputCls } from '@/components/ui'
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, KV, LevelBadge, ListSkeleton, Menu, PageHeader, Pagination, Skeleton, Stat, StatGroup, StatusDot, Tabs, UnderlineTabs, clsx, fmt, inputCls } from '@/components/ui'
 
 type Tab = 'overview' | 'users' | 'courses' | 'activity' | 'system'
 const th = 'px-3 py-2.5 text-left text-xs font-medium text-slate-400'
@@ -39,18 +39,10 @@ function Overview() {
       <StatGroup>
         <Stat label="Users" value={fmt.num(s.users.total)} hint={`${s.users.web} web · ${fmt.num(s.users.dataset)} dataset`} />
         <Stat label="Courses" value={s.courses.total} hint={`${s.courses.active} visible`} />
-        <Stat label="Searches" value={fmt.num(s.searches.total)} hint={`avg ${s.searches.avg_latency_ms.toFixed(0)} ms`} />
         <Stat label="Recommendation Runs" value={fmt.num(s.recommendations.runs)} hint={`avg ${s.recommendations.avg_latency_ms.toFixed(0)} ms`} />
       </StatGroup>
-      <div className="grid gap-6 lg:grid-cols-2">
-        <DayChart title="Searches" data={s.searches.by_day} />
-        <DayChart title="Recommendation Runs" data={s.recommendations.by_day} />
-      </div>
+      <DayChart title="Recommendation Runs" data={s.recommendations.by_day} />
       <div className="grid gap-6 lg:grid-cols-3">
-        <Card><CardHeader title="Top Queries" />
-          <ol className="divide-y divide-slate-100">{s.searches.top_queries.length === 0 && <li><EmptyState title="No data" /></li>}
-            {s.searches.top_queries.map((x) => <li key={x.query} className="flex justify-between gap-3 px-5 py-2.5 text-[13px]"><span className="truncate text-slate-700">{x.query}</span><span className="font-medium tnum text-slate-900">{x.count}</span></li>)}</ol>
-        </Card>
         <Card><CardHeader title="Most Recommended" />
           <ol className="divide-y divide-slate-100">{s.recommendations.top_courses.length === 0 && <li><EmptyState title="No data" /></li>}
             {s.recommendations.top_courses.map((x) => <li key={x.id} className="flex justify-between gap-3 px-5 py-2.5 text-[13px]"><Link to={`/courses/${x.id}`} className="truncate text-slate-700 hover:text-brand-700">{x.title}</Link><span className="font-medium tnum text-slate-900">{x.count}</span></li>)}</ol>
@@ -181,17 +173,16 @@ function CoursesTab() {
 }
 
 function ActivityTab() {
-  const [kind, setKind] = useState<'searches' | 'recommendations'>('searches')
+  const [kind, setKind] = useState<'recommendations'>('recommendations')
   const [page, setPage] = useState(1)
   const q = useQuery({ queryKey: ['admin', 'activity', kind, page], queryFn: () => api.adminActivity(kind, page), placeholderData: keepPreviousData })
-  const cols = kind === 'searches' ? [['user', 'User'], ['query', 'Query'], ['mode', 'Mode'], ['n_results', 'Results'], ['latency_ms', 'ms'], ['created_at', 'Time']]
-    : [['user', 'User'], ['preset', 'Preset'], ['n_history', 'History'], ['n_candidates', 'Candidates'], ['has_profile_vector', 'Profile vector'], ['ncf_available', 'NCF'], ['latency_ms', 'ms'], ['created_at', 'Time']]
+  const cols = [['user', 'User'], ['preset', 'Preset'], ['n_history', 'History'], ['n_candidates', 'Candidates'], ['has_profile_vector', 'Profile vector'], ['ncf_available', 'NCF'], ['latency_ms', 'ms'], ['created_at', 'Time']]
   const cell = (k: string, v: unknown) => k === 'created_at' ? fmt.datetime(v as string) : k === 'latency_ms' ? (v as number).toFixed(1)
     : typeof v === 'boolean' ? (v ? <Check className="h-4 w-4 text-emerald-600" aria-label="Yes" /> : <X className="h-4 w-4 text-slate-300" aria-label="No" />) : String(v ?? '—')
   return (
     <Card className="overflow-hidden">
       <div className="flex items-center justify-between gap-4 border-b border-slate-100 px-5">
-        <UnderlineTabs value={kind} onChange={(v) => { setKind(v); setPage(1) }} items={[{ value: 'searches', label: 'Searches' }, { value: 'recommendations', label: 'Recommendations' }]} />
+        <UnderlineTabs value={kind} onChange={(v) => { setKind(v); setPage(1) }} items={[{ value: 'recommendations', label: 'Recommendations' }]} />
         <span className="text-xs tnum text-slate-400">{fmt.num(q.data?.total)} records</span>
       </div>
       {q.isLoading ? <ListSkeleton /> : q.isError ? <ErrorState error={q.error} /> : (
@@ -208,8 +199,6 @@ function ActivityTab() {
   )
 }
 
-/** Tên trong parity_report.json là tên notebook – hiển thị bằng tên chuẩn tiếng Anh. */
-const PARITY_NAME: Record<string, string> = { BM25: 'BM25', BGE: 'BGE', 'Chuyen tiep': 'Markov Order-1', 'Ho so': 'User Profile (BGE)' }
 
 function SystemTab() {
   const q = useQuery({ queryKey: ['admin', 'system'], queryFn: api.adminSystem })
@@ -224,29 +213,16 @@ function SystemTab() {
     <div className="space-y-6">
       <div className="grid gap-px overflow-hidden rounded-xl border border-slate-200/80 bg-slate-100 shadow-card md:grid-cols-3">
         <Health title="PostgreSQL + pgvector" ok={s.database.ok} lines={[`${s.database.server} / ${s.database.name}`, s.database.info, s.database.vector_check_max_abs_diff == null ? "Vector check: —" : s.database.vector_check_max_abs_diff === 0 ? "Vectors = artifact (|Δ| = 0)" : `Vectors ≠ artifact (|Δ| = ${s.database.vector_check_max_abs_diff.toExponential(1)})`]} />
-        <Health title="Recommendation engine" ok={s.engine.ok} lines={[s.engine.error ?? `Artifacts ${mf?.version}`, `Loaded ${s.engine.loaded_at ? new Date(s.engine.loaded_at * 1000).toLocaleString('vi-VN') : '—'}`]} />
-        <Health title="Embedding model" ok={s.encoder.ready} lines={[s.encoder.model, s.encoder.error ?? (s.encoder.load_seconds ? `Loaded in ${s.encoder.load_seconds.toFixed(1)} s` : 'Loading…')]} />
+        <Health title="Hybrid recommender (CombSUM)" ok={!!s.hybrid?.active_version && !s.hybrid?.error} lines={[s.hybrid?.error ?? s.hybrid?.active_version ?? 'No active model – run build_hybrid', s.hybrid ? `${s.hybrid.encoder.model} · ${s.hybrid.encoder.ready ? 'ready' : 'not loaded'} · BM25 k1=${s.hybrid.bm25?.k1} b=${s.hybrid.bm25?.b}` : '—']} />
+        <Health title="Course embeddings (BGE-M3)" ok={s.engine.ok && s.encoder.ready} lines={[s.engine.error ?? `Artifacts ${mf?.version} · ${s.encoder.model}`, s.encoder.error ?? (s.encoder.load_seconds ? `Loaded in ${s.encoder.load_seconds.toFixed(1)} s` : 'Loading…')]} />
       </div>
+      {s.hybrid && (
+        <Card className="grid grid-cols-2 gap-x-6 gap-y-4 px-5 py-4 sm:grid-cols-4 lg:grid-cols-7">
+          {Object.entries(s.hybrid.rows).map(([k, v]) => <KV key={k} k={k} v={v.toLocaleString('vi-VN')} mono />)}
+        </Card>
+      )}
       <ManualTestCard />
-      <Card className="overflow-hidden">
-        <CardHeader title="Notebook reproducibility" info="scripts/verify_notebook_parity.py – chạy lại cùng giao thức đánh giá với artifacts của backend." />
-        {!s.parity ? <EmptyState title="No report yet" description={<>Run <code className="rounded bg-slate-100 px-1 font-mono text-xs">python -m scripts.verify_notebook_parity --profile</code></>} /> : (
-          <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-[13px]">
-            <thead className="border-b border-slate-100"><tr><th className={clsx(th, 'pl-5')}>Method</th><th className={th}>Split</th><th className={clsx(th, 'text-right')}>nDCG@10 backend</th><th className={clsx(th, 'text-right')}>nDCG@10 notebook</th><th className={clsx(th, 'text-right')}>HR@10 backend / nb</th><th className={clsx(th, 'text-right')}>MRR backend / nb</th><th className={clsx(th, 'pr-5 text-right')}>|Δ nDCG|</th></tr></thead>
-            <tbody className="divide-y divide-slate-100 font-mono text-xs tnum text-slate-600">{s.parity.map((p) => (
-              <tr key={p.method}>
-                <td className="py-2.5 pl-5 pr-3 font-sans text-[13px] font-medium text-slate-800" title={`notebook: ${p.method}`}>{PARITY_NAME[p.method] ?? p.method}</td>
-                <td className="px-3 py-2.5 font-sans text-[13px] text-slate-500">{p.split}</td>
-                <td className="px-3 py-2.5 text-right">{p['nDCG@10'].toFixed(4)}</td><td className="px-3 py-2.5 text-right">{p['nDCG@10_notebook'].toFixed(4)}</td>
-                <td className="px-3 py-2.5 text-right">{p['HR@10'].toFixed(4)} / {p['HR@10_notebook'].toFixed(4)}</td>
-                <td className="px-3 py-2.5 text-right">{p.MRR.toFixed(4)} / {p.MRR_notebook.toFixed(4)}</td>
-                <td className="py-2.5 pl-3 pr-5 text-right"><Badge color={p['abs_diff_nDCG@10'] <= 0.001 ? 'green' : 'amber'}>{p['abs_diff_nDCG@10'].toFixed(4)}</Badge></td>
-              </tr>
-            ))}</tbody>
-          </table></div>
-        )}
-      </Card>
-      <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid gap-6 lg:grid-cols-2">
         <Card className="overflow-hidden">
           <CardHeader title="Model registry" action={<Button size="sm" variant="outline" loading={reload.isPending} onClick={() => reload.mutate()}>{!reload.isPending && <RefreshCw className="h-3.5 w-3.5" />}Reload engine</Button>} />
           <table className="w-full text-[13px]"><tbody className="divide-y divide-slate-100">{s.model_registry.map((m) => (
@@ -255,7 +231,7 @@ function SystemTab() {
         </Card>
         <Card>
           <CardHeader title="Manifest" meta={mf?.created_at} />
-          <pre className="max-h-80 overflow-auto p-5 font-mono text-xs leading-relaxed text-slate-600">{JSON.stringify({ source: mf?.source, embedding: mf?.embedding, ncf: mf?.ncf, ensemble: mf?.ensemble }, null, 2)}</pre>
+          <pre className="max-h-80 overflow-auto p-5 font-mono text-xs leading-relaxed text-slate-600">{JSON.stringify({ purpose: mf?.purpose, source: mf?.source, embedding: mf?.embedding, bm25: mf?.bm25 }, null, 2)}</pre>
         </Card>
       </div>
     </div>

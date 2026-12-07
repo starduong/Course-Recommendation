@@ -8,7 +8,7 @@ import { Button, Card, EmptyState, ErrorState, InfoTip, LevelBadge, ListSkeleton
 import { STATUS_LABEL, STATUS_TONE } from './Profile'
 import type { InteractionStatus } from '@/types'
 
-const EVENTS = [['', 'All events'], ['view_course', 'View Course'], ['search', 'Search'], ['recommend', 'Recommendation Generated'], ['save', 'Save Course'], ['enroll', 'Start Learning'], ['complete', 'Completed'], ['mark_not_learned', 'Marked as Not Learned'], ['profile_update', 'User Profile Updated'], ['login', 'Login']]
+const EVENTS = [['', 'All events'], ['view_course', 'View Course'], ['recommend', 'Recommendation Generated'], ['save', 'Save Course'], ['enroll', 'Start Learning'], ['complete', 'Completed'], ['mark_not_learned', 'Marked as Not Learned'], ['profile_update', 'User Profile Updated'], ['login', 'Login']]
 
 export default function History() {
   const [sp, setSp] = useSearchParams()

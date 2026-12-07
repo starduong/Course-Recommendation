@@ -1,5 +1,12 @@
 # Kịch bản demo trước hội đồng (khoảng 12–15 phút)
 
+> **Cập nhật 07/12/2026.** Phần mô tả / số liệu về engine Baseline (*ensemble 'lai tat ca'*: BM25, BGE, User Profile,
+> NCF, **Markov Order-1**, MostPop) và chức năng **Semantic Search** (trang `/search`) trong tài liệu này là **lịch sử**
+> (Semantic Search đã gỡ khỏi ứng dụng). Ứng dụng hiện phục vụ
+> **Lai CombSUM · CF (ItemKNN, BPR-MF, NCF) + từ vựng + ngữ nghĩa** – thuật toán Markov đã **gỡ khỏi ứng dụng**.
+> Xem [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) và [VECTOR_DB.md](VECTOR_DB.md).
+
+
 ## Chuẩn bị (trước buổi bảo vệ)
 
 1. Nhấp đúp `run.bat`. Script kiểm tra PostgreSQL và pgvector, mở cửa sổ backend và frontend, rồi tự mở trình duyệt khi BGE-M3 đã nạp xong (khoảng 20 giây).

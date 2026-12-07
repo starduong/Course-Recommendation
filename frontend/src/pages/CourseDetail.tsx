@@ -7,14 +7,13 @@ import { CourseThumb, DomainChip, PartnerMark } from '@/components/visual'
 import { api } from '@/api/endpoints'
 import { useCourseActions } from '@/hooks/useCourseActions'
 import { SaveButton, StatusBadge } from '@/components/CourseCard'
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, InfoTip, LevelBadge, Menu, Skeleton, UnderlineTabs, clsx, fmt } from '@/components/ui'
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, InfoTip, LevelBadge, Menu, Skeleton, clsx, fmt } from '@/components/ui'
 
 export default function CourseDetail() {
   const id = Number(useParams().id)
   const q = useQuery({ queryKey: ['course', id], queryFn: () => api.course(id), enabled: Number.isFinite(id) })
   const { enroll, update, remove } = useCourseActions()
   const [openMod, setOpenMod] = useState<number | null>(0)
-  const [related, setRelated] = useState<'similar' | 'next'>('similar')
   if (q.isLoading) return <div className="space-y-4"><Skeleton className="h-4 w-24" /><Skeleton className="h-9 w-2/3" /><Skeleton className="h-4 w-1/2" /><Skeleton className="mt-8 h-72" /></div>
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />
   const c = q.data!
@@ -148,15 +147,13 @@ export default function CourseDetail() {
 
           <Card>
             <div className="flex items-center gap-1.5 border-b border-slate-100 px-5">
-              <UnderlineTabs value={related} onChange={setRelated} items={[{ value: 'similar', label: 'Similar' }, { value: 'next', label: 'Next courses' }]} />
-              <InfoTip className="ml-auto" align="end">{related === 'similar' ? 'Cosine similarity giữa embedding BGE-M3 của các khóa.' : 'Markov Order-1: xác suất chuyển P(next | khóa này) từ dữ liệu lượt học.'}</InfoTip>
+              <p className="flex h-12 items-center text-[13px] font-semibold text-slate-900">Similar courses</p>
+              <InfoTip className="ml-auto" align="end">Cosine similarity giữa embedding BGE-M3 của các khóa.</InfoTip>
             </div>
             <ul className="p-2">
-              {related === 'similar' ? (c.similar.length === 0 ? <li><EmptyState title="No data" /></li> : c.similar.map((s) => (
+              {c.similar.length === 0 ? <li><EmptyState title="No data" /></li> : c.similar.map((s) => (
                 <RelatedRow key={s.course.id} id={s.course.id} title={s.course.title} value={s.cosine.toFixed(3)} />
-              ))) : (c.next_courses.length === 0 ? <li><EmptyState title="No data" /></li> : c.next_courses.map((n) => (
-                <RelatedRow key={n.course.id} id={n.course.id} title={n.course.title} value={`${(n.probability * 100).toFixed(1)}%`} />
-              )))}
+              ))}
             </ul>
           </Card>
         </aside>

@@ -1,4 +1,8 @@
-"""Điều phối luồng gợi ý: lấy dữ liệu người học từ DB → engine → lưu kết quả → trả về cho API."""
+"""Điều phối luồng gợi ý: hồ sơ + lịch sử (DB) → engine lai → giải thích → lưu lần gợi ý → API.
+
+4 chế độ (`mode`): hybrid = Lai CombSUM · CF + từ vựng + ngữ nghĩa (mặc định); cf / lexical / semantic = 3 mô hình đi kèm,
+mỗi mô hình là đúng thành phần đã dùng trong lai (CombSUM 4 CF; BM25 36 ô + hồ sơ; e5-base-v2 36 ô + hồ sơ).
+"""
 from __future__ import annotations
 
 import json
@@ -9,41 +13,59 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.db import models as M
-from app.core.config import get_settings
-from app.services import profile_service
-from app.services.llm_explainer import build_facts
-from app.services.ai_runtime import runtime
+from app.services import hybrid_service
 from app.services.common import card, courses_by_index, log_event, user_course_state
-from recsys import config as RC
-from recsys.presets import DEFAULT_PRESET, PRESETS
+from recsys.hybrid import config as HC
 
 log = logging.getLogger(__name__)
+LEGACY_PRESETS = {"lai_tat_ca": "hybrid"}   # tham số cũ vẫn chạy được
 
 
-def presets() -> list[dict]:
-    return [{"key": k, **v, "default": k == DEFAULT_PRESET,
-             "components": {c: {"label": RC.COMPONENT_LABELS[c], "group": RC.COMPONENT_GROUP[c]} for c in v["weights"]}}
-            for k, v in PRESETS.items()]
+def resolve_mode(mode: str | None) -> str:
+    m = LEGACY_PRESETS.get(mode or "", mode or HC.DEFAULT_MODE)
+    if m not in HC.MODES:
+        raise AppError(400, "bad_mode", f"Chế độ '{mode}' không tồn tại. Chọn: {', '.join(HC.MODES)}")
+    return m
 
 
-def recommend(db: Session, user: M.User, k: int = 10, preset: str = DEFAULT_PRESET, insights: bool = False,
-              persist: bool = True) -> dict:
-    if preset not in PRESETS:
-        raise AppError(400, "bad_preset", f"Cấu hình '{preset}' không tồn tại")
-    eng = runtime.engine(db)
-    ctx = profile_service.build_context(db, user)
+def _metrics(db: Session) -> tuple[str | None, dict]:
+    mv = db.scalar(select(M.RecModelVersion).where(M.RecModelVersion.is_active))
+    return (mv.version, mv.metrics.get("methods", {})) if mv else (None, {})
+
+
+def modes(db: Session) -> list[dict]:
+    """4 chế độ + kết quả đánh giá trên dữ liệu ứng dụng (val/test) và kết quả tham chiếu của notebook (coursera)."""
+    version, m = _metrics(db)
+    out = []
+    for key, v in HC.MODES.items():
+        r = m.get(key, {})
+        out.append({"key": key, "label": v["label"], "notebook_name": v["notebook_name"], "default": key == HC.DEFAULT_MODE,
+                    "val_ndcg10": r.get("val_ndcg10"), "test_ndcg10": r.get("test_nDCG@10"), "test_hr10": r.get("test_HR@10"),
+                    "test_mrr": r.get("test_MRR"), "notebook_coursera": HC.NOTEBOOK_COURSERA.get(key),
+                    "weights": {c: 1.0 for c in v["components"]},
+                    "components": {c: {"label": HC.COMPONENT_LABELS[c], "group": HC.GROUP[c]} for c in v["components"]},
+                    "model_version": version})
+    return out
+
+
+def presets(db: Session) -> list[dict]:   # tên cũ của endpoint
+    return modes(db)
+
+
+def recommend(db: Session, user: M.User, k: int = 10, preset: str | None = None, insights: bool = False,
+              persist: bool = True, mode: str | None = None) -> dict:
+    mode = resolve_mode(mode or preset)
+    eng = hybrid_service.hybrid_runtime.engine(db)
+    ctx = hybrid_service.build_context(db, user)
     by_idx = courses_by_index(db)
     hidden = {i for i, c in by_idx.items() if not c.is_active}
-    res = eng.recommend(ctx, k=k, weights=PRESETS[preset]["weights"], insights=insights, hidden=hidden)
+    res = eng.recommend(ctx, k=k, mode=mode, insights=insights, hidden=hidden)
     saved, status = user_course_state(db, user.id)
-
-    facts = {}
     for it in res["items"]:
-        course = by_idx[it.pop("idx")]
-        it["course"] = card(course, saved, status)
-        facts[it["rank"]] = build_facts(it, course, ctx.career_goal, ctx.interests)
+        it["course"] = card(by_idx[it.pop("idx")], saved, status)
     if insights:
         ins = res["insights"]
+
         def attach(lst):
             for x in lst:
                 x["id"] = by_idx[x["idx"]].id
@@ -55,31 +77,77 @@ def recommend(db: Session, user: M.User, k: int = 10, preset: str = DEFAULT_PRES
         for c in ins["components"].values():
             attach(c["top"])
 
-    s = get_settings()
-    # frontend chỉ gọi endpoint giải thích LLM khi có run_id (persist) và tính năng đang bật
-    res["llm_explanations"] = {"enabled": bool(persist and s.llm_ready and res["items"]),
-                               "batch_size": s.llm_batch_size, "model": s.gemini_model if s.llm_ready else None}
-    res["preset"] = {"key": preset, **PRESETS[preset]}
-    res["experiment"] = {"name": PRESETS[DEFAULT_PRESET]["label"], "notebook_name": RC.ENSEMBLE.name,
-                         "val_ndcg10": RC.ENSEMBLE.val_ndcg10,
-                         "test_ndcg10": RC.ENSEMBLE.test_ndcg10, "test_hr10": RC.ENSEMBLE.test_hr10,
-                         "test_mrr": RC.ENSEMBLE.test_mrr}
+    version, m = _metrics(db)
+    r = m.get(mode, {})
+    res["preset"] = {"key": mode, "label": HC.MODES[mode]["label"], "val_ndcg10": r.get("val_ndcg10"),
+                     "test_ndcg10": r.get("test_nDCG@10"), "weights": res["weights"]}
+    res["experiment"] = {"name": HC.MODES[mode]["label"], "notebook_name": HC.MODES[mode]["notebook_name"],
+                         "model_version": version, "val_ndcg10": r.get("val_ndcg10"), "test_ndcg10": r.get("test_nDCG@10"),
+                         "test_hr10": r.get("test_HR@10"), "test_mrr": r.get("test_MRR"),
+                         "notebook_coursera": HC.NOTEBOOK_COURSERA.get(mode)}
     if not persist:
         return res
-    run = M.RecommendationRun(user_id=user.id, preset=preset, weights=json.dumps(res["weights"]),
+    run = M.RecommendationRun(user_id=user.id, preset=mode, weights=json.dumps(res["weights"]),
                               n_history=res["n_history"], n_candidates=res["n_candidates"],
-                              has_profile_vector=res["has_profile_vector"], ncf_available=res["ncf_available"],
-                              latency_ms=res["timings"]["total_ms"], artifact_version=eng.art.manifest.get("version", "?"))
+                              has_profile_vector=res["has_profile"], ncf_available=res["ncf_available"],
+                              latency_ms=res["timings"]["total_ms"], artifact_version=eng.B.version)
     for it in res["items"]:
         run.items.append(M.RecommendationItem(
             rank=it["rank"], course_id=it["course"]["id"], score=it["score"],
-            components=json.dumps({c: round(v["contribution"], 4) for c, v in it["components"].items()}),
-            facts=json.dumps(facts[it["rank"]], ensure_ascii=False)))
+            components=json.dumps({c: round(v["contribution"], 4) for c, v in it["components"].items()})))
     db.add(run)
     db.commit()
-    log_event(db, user.id, "recommend", detail=f"preset={preset}; k={k}; top={[it['course']['id'] for it in res['items'][:5]]}")
+    log_event(db, user.id, "recommend", detail=f"mode={mode}; k={k}; top={[it['course']['id'] for it in res['items'][:5]]}")
     res["run_id"] = run.id
     return res
+
+
+def compare(db: Session, user: M.User, k: int = 10) -> dict:
+    """Cùng một người học, 4 chế độ cạnh nhau (không lưu run): thấy lai lấy gì từ từng mô hình."""
+    eng = hybrid_service.hybrid_runtime.engine(db)
+    ctx = hybrid_service.build_context(db, user)
+    by_idx = courses_by_index(db)
+    hidden = {i for i, c in by_idx.items() if not c.is_active}
+    saved, status = user_course_state(db, user.id)
+    out = {}
+    for mode in HC.MODES:
+        res = eng.recommend(ctx, k=k, mode=mode, hidden=hidden)
+        out[mode] = [{"rank": it["rank"], "score": round(it["score"], 4), "groups": it["groups"],
+                      "course": card(by_idx[it["idx"]], saved, status)} for it in res["items"]]
+    sets = {m: {x["course"]["id"] for x in v} for m, v in out.items()}
+    overlap = {m: len(sets["hybrid"] & sets[m]) for m in ("cf", "lexical", "semantic")}
+    return {"k": k, "lists": out, "overlap_with_hybrid": overlap, "model_version": eng.B.version}
+
+
+BENCH_ROWS = [  # (khóa trong báo cáo, tên hiển thị, nhóm)
+    ("hybrid", "Hybrid CombSUM · CF + Lexical + Semantic", "Hybrid"),
+    ("cf_lexical", "Hybrid CombSUM · CF + Lexical", "Hybrid"),
+    ("cf_semantic", "Hybrid CombSUM · CF + Semantic", "Hybrid"),
+    ("cf", "CF · CombSUM of ItemKNN, BPR-MF, NCF", "CF"),
+    ("itemknn", "ItemKNN", "CF"), ("bpr", "BPR-MF", "CF"), ("ncf", "NCF (NeuMF)", "CF"),
+    ("semantic", "Semantic · e5-base-v2 · 36 chunk pairs + profile", "Semantic"),
+    ("lexical", "Lexical · BM25 · 36 chunk pairs + profile", "Lexical"),
+    ("pop", "MostPop", "Baseline"),
+]
+
+
+def benchmark(db: Session) -> dict:
+    mv = db.scalar(select(M.RecModelVersion).where(M.RecModelVersion.is_active))
+    rep = mv.metrics if mv else {}
+    m = rep.get("methods", {})
+    rows = []
+    for key, name, group in BENCH_ROWS:
+        r = m.get(key)
+        if r is None:
+            continue
+        rows.append({"key": key, "name": name, "group": group, "val_nDCG@10": r.get("val_ndcg10"),
+                     "nDCG@10": r.get("test_nDCG@10"), "HR@10": r.get("test_HR@10"), "HR@5": r.get("test_HR@5"),
+                     "MRR": r.get("test_MRR"), "by_group": r.get("by_group", {}),
+                     "notebook_coursera": HC.NOTEBOOK_COURSERA.get(key)})
+    return {"source": f"scripts/build_hybrid.py trên data_Final (Coursera) – phiên bản {mv.version if mv else '–'}",
+            "notebook_source": HC.NOTEBOOK_SOURCE, "model_version": mv.version if mv else None,
+            "protocol": "Xếp hạng mọi khóa chưa học; đáp án = khóa test của từng người; cấu hình / hệ số chọn trên val",
+            "groups_n": rep.get("groups", {}), "paired": rep.get("paired", []), "methods": rows}
 
 
 def history_runs(db: Session, user_id: int, limit: int = 10) -> list[dict]:

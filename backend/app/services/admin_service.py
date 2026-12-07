@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -27,8 +26,6 @@ def stats(db: Session) -> dict:
     by_day = lambda model: [{"date": str(d), "count": n} for d, n in db.execute(
         select(cast(model.created_at, Date), func.count()).where(model.created_at >= since)
         .group_by(cast(model.created_at, Date)).order_by(cast(model.created_at, Date))).all()]
-    top_q = db.execute(select(M.SearchLog.query, func.count()).group_by(M.SearchLog.query)
-                       .order_by(func.count().desc()).limit(10)).all()
     top_rec = db.execute(select(M.Course.id, M.Course.title, func.count())
                          .join(M.RecommendationItem, M.RecommendationItem.course_id == M.Course.id)
                          .group_by(M.Course.id, M.Course.title).order_by(func.count().desc()).limit(10)).all()
@@ -38,16 +35,14 @@ def stats(db: Session) -> dict:
         "users": {"total": _count(db, M.User), "web": _count(db, M.User, M.User.is_dataset_user == false()),
                   "dataset": _count(db, M.User, M.User.is_dataset_user == true()),
                   "admins": _count(db, M.User, M.User.role == "admin"),
-                  "with_profile_vector": _count(db, M.LearnerProfile, M.LearnerProfile.profile_vector.is_not(None))},
+                  # người có ít nhất một chunk hồ sơ đã mã hóa (e5-base-v2) cho mô hình lai
+                  "with_profile_vector": db.scalar(select(func.count(func.distinct(M.LearnerProfileChunkEmbedding.user_id)))) or 0},
         "courses": {"total": _count(db, M.Course), "active": _count(db, M.Course, M.Course.is_active == true()),
                     "by_level": [{"level": l, "count": n} for l, n in levels]},
         "interactions": {"total": _count(db, M.Interaction),
                          "web": _count(db, M.Interaction, M.Interaction.source == "web"),
                          "completed": _count(db, M.Interaction, M.Interaction.status == "completed"),
                          "not_learned": _count(db, M.Interaction, M.Interaction.status == M.NOT_LEARNED)},
-        "searches": {"total": _count(db, M.SearchLog),
-                     "avg_latency_ms": db.scalar(select(func.avg(M.SearchLog.latency_ms))) or 0,
-                     "by_day": by_day(M.SearchLog), "top_queries": [{"query": q, "count": n} for q, n in top_q]},
         "recommendations": {"runs": _count(db, M.RecommendationRun),
                             "avg_latency_ms": db.scalar(select(func.avg(M.RecommendationRun.latency_ms))) or 0,
                             "by_day": by_day(M.RecommendationRun),
@@ -111,19 +106,13 @@ def update_course(db: Session, course_id: int, data: AdminCourseUpdate) -> dict:
 
 
 def activity(db: Session, kind: str, page: int, page_size: int) -> dict:
-    if kind == "searches":
-        total = _count(db, M.SearchLog)
-        rows = db.execute(select(M.SearchLog, M.User.email).outerjoin(M.User, M.User.id == M.SearchLog.user_id)
-                          .order_by(M.SearchLog.created_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
-        items = [{"id": s.id, "user": e, "query": s.query, "mode": s.mode, "n_results": s.n_results,
-                  "latency_ms": s.latency_ms, "created_at": s.created_at} for s, e in rows]
-    else:
-        total = _count(db, M.RecommendationRun)
-        rows = db.execute(select(M.RecommendationRun, M.User.email).join(M.User, M.User.id == M.RecommendationRun.user_id)
-                          .order_by(M.RecommendationRun.created_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
-        items = [{"id": r.id, "user": e, "preset": r.preset, "n_history": r.n_history, "n_candidates": r.n_candidates,
-                  "has_profile_vector": r.has_profile_vector, "ncf_available": r.ncf_available,
-                  "latency_ms": r.latency_ms, "created_at": r.created_at} for r, e in rows]
+    # kind: chỉ còn "recommendations" (nhật ký tìm kiếm đã gỡ cùng chức năng Semantic Search)
+    total = _count(db, M.RecommendationRun)
+    rows = db.execute(select(M.RecommendationRun, M.User.email).join(M.User, M.User.id == M.RecommendationRun.user_id)
+                      .order_by(M.RecommendationRun.created_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+    items = [{"id": r.id, "user": e, "preset": r.preset, "n_history": r.n_history, "n_candidates": r.n_candidates,
+              "has_profile_vector": r.has_profile_vector, "ncf_available": r.ncf_available,
+              "latency_ms": r.latency_ms, "created_at": r.created_at} for r, e in rows]
     return {"items": items, "total": total, "page": page, "page_size": page_size, "pages": max(1, math.ceil(total / page_size))}
 
 
@@ -132,25 +121,36 @@ def system(db: Session) -> dict:
     db_ok, db_info = ping()
     eng_ok, eng_err, manifest = True, None, None
     try:
-        eng = runtime.engine(db)
-        manifest = eng.art.manifest
+        manifest = runtime.artifacts().manifest
     except AppError as e:
         eng_ok, eng_err = False, e.message
-    parity = None
-    p = s.artifacts_dir / "parity_report.json"
-    if p.exists():
-        parity = json.loads(p.read_text(encoding="utf-8"))
     reg = [{"name": r.name, "version": r.version, "file_name": r.file_name, "sha256": r.sha256, "created_at": r.created_at}
            for r in db.scalars(select(M.ModelRegistry))] if db_ok else []
     enc = runtime.encoder
     vec_diff = None
     if db_ok and eng_ok:
-        # vector trong pgvector phải trùng ma trận E mà engine dùng cho ensemble
-        vec_diff = vector_store.max_abs_diff_with_artifact(db, runtime.engine(db).art.E)
+        # vector bge-m3 trong pgvector (mục "Similar courses") phải trùng artifact embedding
+        vec_diff = vector_store.max_abs_diff_with_artifact(db, runtime.artifacts().E)
+    hybrid = None
+    if db_ok:
+        from app.services.hybrid_service import hybrid_runtime
+        from recsys.hybrid.encoder import semantic_encoder
+        mv = db.scalar(select(M.RecModelVersion).where(M.RecModelVersion.is_active))
+        counts = {t: db.scalar(select(func.count()).select_from(getattr(M, t))) for t in
+                  ("CourseChunk", "CourseChunkEmbedding", "CourseChunkLexical", "LexicalTerm", "FusionWeight",
+                   "LearnerProfileChunk", "LearnerProfileChunkEmbedding")}
+        hybrid = {"active_version": mv.version if mv else None, "method": mv.method if mv else None,
+                  "created_at": mv.created_at if mv else None, "bm25": {"k1": mv.bm25_k1, "b": mv.bm25_b} if mv else None,
+                  "vocab_size": mv.vocab_size if mv else None, "config": mv.config if mv else None,
+                  "loaded": hybrid_runtime._engine is not None, "error": hybrid_runtime.error,
+                  "encoder": {"model": semantic_encoder.model_name, "ready": semantic_encoder.ready,
+                              "error": semantic_encoder.error, "load_seconds": semantic_encoder.load_seconds},
+                  "rows": counts}
     return {
+        "hybrid": hybrid,
         "database": {"ok": db_ok, "info": db_info, "name": s.db_name, "server": f"{s.db_host}:{s.db_port}",
                      "vector_check_max_abs_diff": vec_diff},
         "engine": {"ok": eng_ok, "error": eng_err, "loaded_at": runtime.loaded_at, "manifest": manifest},
         "encoder": {"ready": enc.ready, "model": enc.model_name, "error": enc.error, "load_seconds": enc.load_seconds},
-        "parity": parity, "model_registry": reg, "server_time": time.time(),
+        "model_registry": reg, "server_time": time.time(),
     }

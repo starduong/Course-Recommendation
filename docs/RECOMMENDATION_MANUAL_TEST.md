@@ -1,5 +1,12 @@
 # Manual Recommendation Test – gợi ý lại khóa học cuối cùng đã học
 
+> **Cập nhật 07/12/2026.** Phần mô tả / số liệu về engine Baseline (*ensemble 'lai tat ca'*: BM25, BGE, User Profile,
+> NCF, **Markov Order-1**, MostPop) và chức năng **Semantic Search** (trang `/search`) trong tài liệu này là **lịch sử**
+> (Semantic Search đã gỡ khỏi ứng dụng). Ứng dụng hiện phục vụ
+> **Lai CombSUM · CF (ItemKNN, BPR-MF, NCF) + từ vựng + ngữ nghĩa** – thuật toán Markov đã **gỡ khỏi ứng dụng**.
+> Xem [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) và [VECTOR_DB.md](VECTOR_DB.md).
+
+
 **Mục tiêu.** Kiểm tra Recommendation System có đề xuất lại một khóa học mà người học thật đã học, khi khóa đó được chuyển từ **Learned** sang **Not Learned**.
 
 - Trạng thái mới dùng đúng cơ chế lưu trữ hiện tại: cột `interactions.status`, giá trị `not_learned`.

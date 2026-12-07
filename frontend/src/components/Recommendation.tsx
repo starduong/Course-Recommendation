@@ -1,51 +1,93 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertCircle, Briefcase, ChevronDown, Sparkles } from 'lucide-react'
-import type { ComponentKey, RecItem } from '@/types'
-import type { LlmState } from '@/hooks/useLlmExplanations'
+import { AlertCircle, Briefcase, ChevronDown } from 'lucide-react'
+import type { ReactNode } from 'react'
+import type { ComponentKey, ComponentScore, MethodGroup, RecItem, RecMode } from '@/types'
 import { Badge, InfoTip, clsx, fmt } from './ui'
 import { CourseMeta, SaveButton, StatusBadge } from './CourseCard'
 import { CourseThumb, PartnerMark } from './visual'
 
 /**
- * Màu định danh cho 6 thành phần hybrid – thứ tự cố định, đã kiểm tra bằng validator
+ * Màu định danh cho 5 thành phần của Lai CombSUM – dùng lại các màu đã kiểm tra bằng validator
  * (lightness band, chroma, CVD ΔE ≥ 9.1, normal-vision ΔE ≥ 19.6). Luôn đi kèm nhãn chữ.
  */
 export const COMP_COLOR: Record<ComponentKey, string> = {
-  bm25: '#2a78d6', bge: '#eb6834', ho_so: '#1baf7a', ncf: '#eda100', chuyen: '#e87ba4', pho_bien: '#6250d6',
+  itemknn: '#6250d6', bpr: '#1baf7a', ncf: '#eda100', lexical: '#2a78d6', semantic: '#eb6834',
 }
 export const COMP_SHORT: Record<ComponentKey, string> = {
-  bm25: 'BM25', bge: 'BGE', ho_so: 'User Profile (BGE)', ncf: 'NCF', chuyen: 'Markov Order-1', pho_bien: 'MostPop',
+  itemknn: 'ItemKNN', bpr: 'BPR-MF', ncf: 'NCF', lexical: 'Lexical (BM25)', semantic: 'Semantic (e5)',
 }
+/** 3 họ mô hình của lai: CF (ItemKNN, BPR-MF, NCF), từ vựng, ngữ nghĩa. */
+export const GROUP_COLOR: Record<MethodGroup, string> = { cf: '#eda100', lexical: '#2a78d6', semantic: '#eb6834' }
+export const GROUP_LABEL: Record<MethodGroup, string> = { cf: 'Collaborative', lexical: 'Lexical', semantic: 'Semantic' }
+export const MODE_LABEL: Record<RecMode, string> = { hybrid: 'Hybrid', cf: 'CF', lexical: 'Lexical', semantic: 'Semantic' }
 
 export function CompDot({ c, className }: { c: ComponentKey; className?: string }) {
-  return <span className={clsx('inline-block h-2 w-2 shrink-0 rounded-full', className)} style={{ background: COMP_COLOR[c] }} />
+  return <span className={clsx('inline-block h-2 w-2 shrink-0 rounded-full', className)} style={{ background: COMP_COLOR[c] ?? '#94a3b8' }} />
 }
 
-/** Thanh đóng góp từng thành phần (w · z) vào điểm lai – giá trị thật từ engine. */
+function Bar({ label, color, value, max, dot }: { label: string; color: string; value: number; max: number; dot?: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[minmax(0,128px)_1fr_48px] items-center gap-3 text-xs" title={label}>
+      <span className="flex min-w-0 items-center gap-2 text-slate-600">{dot}<span className="truncate">{label}</span></span>
+      <div className="relative h-1.5 rounded-full bg-slate-100">
+        <div className="absolute -inset-y-0.5 left-1/2 w-px bg-slate-300" />
+        <div className="absolute inset-y-0 rounded-full"
+          style={{
+            background: color, opacity: value < 0 ? 0.5 : 1,
+            left: value >= 0 ? '50%' : `${50 - (Math.abs(value) / max) * 50}%`,
+            width: `${(Math.abs(value) / max) * 50}%`,
+          }} />
+      </div>
+      <span className={clsx('text-right font-mono tnum', value >= 0 ? 'text-slate-700' : 'text-slate-400')}>{value >= 0 ? '+' : ''}{value.toFixed(2)}</span>
+    </div>
+  )
+}
+
+/** Đóng góp vào điểm CombSUM: theo 3 họ (CF / từ vựng / ngữ nghĩa), rồi chi tiết từng mô hình (z-score, trọng số 1). */
 export function ContributionBars({ item }: { item: RecItem }) {
-  const comps = Object.entries(item.components) as [ComponentKey, RecItem['components'][ComponentKey]][]
-  const max = Math.max(0.5, ...comps.map(([, c]) => Math.abs(c.contribution)))
+  const comps = Object.entries(item.components).filter(([, c]) => c) as [ComponentKey, ComponentScore][]
+  const groups = Object.entries(item.groups ?? {}) as [MethodGroup, number][]
+  const max = Math.max(0.5, ...comps.map(([, c]) => Math.abs(c.contribution)), ...groups.map(([, v]) => Math.abs(v)))
   return (
     <div className="space-y-2">
-      {comps.map(([k, c]) => (
-        <div key={k} className="grid grid-cols-[minmax(0,128px)_1fr_48px] items-center gap-3 text-xs" title={c.label}>
-          <span className="flex min-w-0 items-center gap-2 text-slate-600"><CompDot c={k} /><span className="truncate">{COMP_SHORT[k]}</span></span>
-          <div className="relative h-1.5 rounded-full bg-slate-100">
-            <div className="absolute -inset-y-0.5 left-1/2 w-px bg-slate-300" />
-            <div className="absolute inset-y-0 rounded-full"
-              style={{
-                background: COMP_COLOR[k], opacity: c.contribution < 0 ? 0.5 : 1,
-                left: c.contribution >= 0 ? '50%' : `${50 - (Math.abs(c.contribution) / max) * 50}%`,
-                width: `${(Math.abs(c.contribution) / max) * 50}%`,
-              }} />
-          </div>
-          <span className={clsx('text-right font-mono tnum', c.contribution >= 0 ? 'text-slate-700' : 'text-slate-400')}>
-            {c.contribution >= 0 ? '+' : ''}{c.contribution.toFixed(2)}
-          </span>
-        </div>
-      ))}
+      {groups.length > 1 && <>
+        {groups.map(([g, v]) => <Bar key={g} label={GROUP_LABEL[g]} color={GROUP_COLOR[g]} value={v} max={max}
+          dot={<span className="inline-block h-2 w-2 shrink-0 rounded-sm" style={{ background: GROUP_COLOR[g] }} />} />)}
+        <div className="!my-3 border-t border-dashed border-slate-200" />
+      </>}
+      {comps.map(([k, c]) => <Bar key={k} label={COMP_SHORT[k]} color={COMP_COLOR[k]} value={c.contribution} max={max} dot={<CompDot c={k} />} />)}
     </div>
+  )
+}
+
+/** Bằng chứng của engine – mỗi dòng là một phép tính thật: người học chung, cặp chunk (từ khóa / cosine), CF nhân tố ẩn. */
+export function EvidenceList({ item }: { item: RecItem }) {
+  if (!item.reasons.length) return null
+  return (
+    <ul className="space-y-2.5 text-[13px] text-slate-600">
+      {item.reasons.map((r, i) => {
+        const ev = r.evidence
+        return (
+          <li key={i} className="flex items-start gap-2.5">
+            <CompDot c={r.component} className="mt-[7px]" />
+            <div className="min-w-0">
+              <p>{r.text}</p>
+              {ev?.terms && ev.terms.length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-1">{ev.terms.map((t) => <span key={t} className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[11px] text-sky-800">{t}</span>)}</div>
+              )}
+              {ev?.family && (
+                <p className="mt-1 text-[11px] text-slate-400">
+                  cặp chunk {ev.query_label} → {ev.doc_label} · hệ số {Number(ev.coef).toFixed(3)} · z {Number(ev.z).toFixed(2)}
+                  {ev.aggregation ? ` · gộp ${ev.aggregation === 'tong' ? 'tổng' : 'max'}` : ''}
+                </p>
+              )}
+              {ev?.doc_snippet && ev.family === 'semantic' && <p className="mt-1 line-clamp-2 text-[11.5px] italic text-slate-400">“{ev.doc_snippet}”</p>}
+            </div>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
@@ -66,9 +108,12 @@ export function MatchRing({ value, size = 48 }: { value: number; size?: number }
 
 const CAREER_EN: Record<string, string> = { Cao: 'High', 'Trung bình': 'Medium', 'Thấp': 'Low' }
 
-export function RecommendationCard({ item, showTech = true, llm }: { item: RecItem; showTech?: boolean; llm?: LlmState }) {
+/**
+ * Thẻ gợi ý: 2 bằng chứng mạnh nhất của engine ngay trên thẻ; mục "Why this course" mở ra đóng góp từng mô hình
+ * (theo 3 họ CF / từ vựng / ngữ nghĩa) và toàn bộ bằng chứng (cặp chunk, từ khóa chung, cosine, % chuyển tiếp…).
+ */
+export function RecommendationCard({ item, showTech = true }: { item: RecItem; showTech?: boolean }) {
   const [open, setOpen] = useState(false)
-  const ai = llm?.state === 'ready' ? llm.data : null
   const c = item.course
   const career = item.career_alignment
   return (
@@ -92,21 +137,7 @@ export function RecommendationCard({ item, showTech = true, llm }: { item: RecIt
             </div>
           </div>
 
-          {ai ? <AiExplanation summary={ai.summary!} bullets={ai.bullets} model={ai.model} showTech={showTech} /> : item.reasons.length > 0 && (
-            <ul className="mt-4 space-y-1">
-              {item.reasons.slice(0, 2).map((r, i) => (
-                <li key={i} className="flex items-start gap-2.5 text-[13px] leading-relaxed text-slate-600">
-                  <CompDot c={r.component} className="mt-[7px]" />
-                  <span>{r.text}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {llm?.state === 'loading' && (
-            <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-slate-400" role="status">
-              <Sparkles className="h-3.5 w-3.5 animate-pulse text-brand-500" />Writing AI explanation…
-            </p>
-          )}
+          <TopSignals item={item} />
 
           <div className="mt-4 flex flex-wrap items-center gap-1.5">
             <StatusBadge status={c.status} />
@@ -131,24 +162,21 @@ export function RecommendationCard({ item, showTech = true, llm }: { item: RecIt
           <div>
             <p className="mb-3 flex items-center gap-1.5 text-xs font-medium text-slate-500">
               Contribution to Relevance Score
-              {showTech && <InfoTip>Hybrid score = Σ wᵢ·zᵢ; z là z-score theo từng người học trên các khóa chưa học. Hạng trước re-ranking: {item.position_before_rerank}.</InfoTip>}
+              {showTech && <InfoTip>CombSUM: điểm = z(Σ zᵢ) – mỗi mô hình là z-score theo từng người học trên các khóa chưa học, trọng số bằng nhau. Từ vựng / ngữ nghĩa = z(Σ hệ số · z của từng cặp chunk). Hạng trước re-ranking: {item.position_before_rerank}.</InfoTip>}
             </p>
             <ContributionBars item={item} />
-            {showTech && <p className="mt-3 text-xs text-slate-400">Hybrid score <span className="font-mono font-medium tnum text-slate-700">{item.score.toFixed(3)}</span></p>}
-            {/* Có câu AI → hiện TOÀN BỘ bằng chứng gốc của engine để người xem đối chiếu; không thì như cũ (từ lý do thứ 3) */}
-            {(ai ? item.reasons.length > 0 : item.reasons.length > 2) && (
+            {showTech && <p className="mt-3 text-xs text-slate-400">Score <span className="font-mono font-medium tnum text-slate-700">{item.score.toFixed(3)}</span></p>}
+            {item.reasons.length > 0 && (
               <>
-                {ai && <p className="mb-2 mt-5 text-xs font-medium text-slate-500">System evidence (computed by the engine)</p>}
-                <ul className={clsx('space-y-1 text-[13px] text-slate-600', !ai && 'mt-4')}>
-                  {item.reasons.slice(ai ? 0 : 2).map((r, i) => <li key={i} className="flex items-start gap-2.5"><CompDot c={r.component} className="mt-[7px]" />{r.text}</li>)}
-                </ul>
+                <p className="mb-2 mt-5 text-xs font-medium text-slate-500">System evidence (computed by the engine)</p>
+                <EvidenceList item={item} />
               </>
             )}
           </div>
           <div className="space-y-5">
             <div className="grid grid-cols-2 gap-6">
-              <Metric label="Profile similarity" value={fmt.dec(item.profile_similarity)}
-                hint={item.profile_percentile != null ? `Top ${100 - Math.round(item.profile_percentile)}%` : 'No profile vector'} />
+              <Metric label="Profile match (semantic)" value={fmt.dec(item.profile_similarity)}
+                hint={item.profile_percentile != null ? `Top ${Math.max(1, 100 - Math.round(item.profile_percentile))}% of candidates` : 'No profile chunks'} />
               <Metric label="Career Goal similarity" value={fmt.dec(career?.cosine)}
                 hint={career ? `Percentile ${Math.round(career.percentile)}` : 'Not set'} />
             </div>
@@ -171,26 +199,18 @@ export function RecommendationCard({ item, showTech = true, llm }: { item: RecIt
   )
 }
 
-/** Lời giải thích do Gemini diễn đạt lại từ dữ kiện của engine (mọi con số / tên khóa đã được kiểm tra ở backend). */
-function AiExplanation({ summary, bullets, model, showTech }: { summary: string; bullets: string[]; model: string | null; showTech: boolean }) {
+/** 2 bằng chứng mạnh nhất của engine (cùng số liệu đã dùng để xếp hạng) – đầy đủ ở mục "Why this course". */
+function TopSignals({ item }: { item: RecItem }) {
+  const top = item.reasons.slice(0, 2)
+  if (!top.length) return null
   return (
-    <div className="mt-4 animate-fade-in">
-      <p className="text-[13.5px] font-medium leading-relaxed text-slate-800">{summary}</p>
-      {bullets.length > 0 && (
-        <ul className="mt-1.5 space-y-1">
-          {bullets.map((b, i) => (
-            <li key={i} className="flex items-start gap-2.5 text-[13px] leading-relaxed text-slate-600">
-              <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-brand-400" />
-              <span>{b}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-slate-400">
-        <Sparkles className="h-3 w-3 text-brand-500" />AI explanation · based on system data
-        {showTech && <InfoTip side="top">{`Gemini${model ? ` (${model})` : ''} chỉ diễn đạt lại dữ kiện do engine tính; mọi con số và tên khóa đã được kiểm tra tự động. Số liệu gốc ở mục “Why this course”.`}</InfoTip>}
-      </p>
-    </div>
+    <ul className="mt-3 space-y-1">
+      {top.map((r, i) => (
+        <li key={i} className="flex items-start gap-2.5 text-[13px] leading-relaxed text-slate-700">
+          <CompDot c={r.component} className="mt-[7px]" /><span>{r.text}</span>
+        </li>
+      ))}
+    </ul>
   )
 }
 

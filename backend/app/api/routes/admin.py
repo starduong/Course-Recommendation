@@ -43,7 +43,7 @@ def update_course(course_id: int, data: AdminCourseUpdate, db: Session = Depends
 
 
 @router.get("/activity", summary="Nhật ký tìm kiếm / gợi ý")
-def activity(kind: Literal["searches", "recommendations"] = "searches", page: int = Query(1, ge=1),
+def activity(kind: Literal["recommendations"] = "recommendations", page: int = Query(1, ge=1),
              page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
     return admin_service.activity(db, kind, page, page_size)
 
@@ -53,9 +53,12 @@ def system(db: Session = Depends(get_db)):
     return admin_service.system(db)
 
 
-@router.post("/system/reload-engine", summary="Nạp lại artifacts và catalog")
+@router.post("/system/reload-engine", summary="Nạp lại artifact embedding và mô hình lai")
 def reload_engine(db: Session = Depends(get_db)):
-    runtime.reload(db)
+    runtime.reload()
+    from app.services.hybrid_service import hybrid_runtime
+    hybrid_runtime.reset()          # nạp lại mô hình lai (phiên bản đang hoạt động) ở lần dùng tiếp theo
+    hybrid_runtime.engine(db)
     return admin_service.system(db)
 
 
