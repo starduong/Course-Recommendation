@@ -43,12 +43,16 @@ export default function Recommendations() {
       {mode === 'compare' ? <CompareView k={Number(k)} /> : <>
         {d && (
           <div className="mb-5 flex flex-wrap items-center gap-2 text-[13px]">
-            <Flag ok={d.has_profile} label={`Profile chunks · ${d.profile_chunks.length}`} tip="Ngành, mục tiêu nghề, sở thích, mô tả nghề O*NET – mỗi trường là một chunk, mã hóa riêng." />
+            <Flag ok={d.has_profile} label={`Profile chunks · ${d.profile_chunks.length}`} tip="Ngành, mục tiêu nghề (mô tả nghề O*NET), sở thích – mỗi trường là một chunk, mã hóa riêng." />
             <Flag ok={d.n_history > 0} label={`History · ${d.n_history}`} />
             <Flag ok={d.cf_mode !== 'none'} label={d.cf_mode === 'fold_in' ? 'BPR/NCF · fold-in' : 'BPR/NCF'}
               tip={d.cf_mode === 'trained' ? 'Bạn có trong dữ liệu huấn luyện BPR-MF / NCF.' : d.cf_mode === 'fold_in' ? 'Vector của bạn được ước lượng từ lịch sử học (fold-in), giữ nguyên mô hình đã huấn luyện.' : 'Chưa có lịch sử học → BPR-MF / NCF không có tín hiệu.'} />
             <span className="rounded-full bg-violet-50 px-3 py-1 font-semibold tnum text-violet-700">{d.n_candidates} candidates</span>
-            <span className="rounded-full bg-amber-50 px-3 py-1 font-semibold tnum text-amber-700" title="Filtered by prerequisite">{d.n_filtered_prereq} filtered</span>
+            <span className="rounded-full bg-amber-50 px-3 py-1 font-semibold tnum text-amber-700"
+              title={`Bị chặn khi duyệt tới Top-${d.rerank.pool}: ${d.rerank.blocked.chain} khóa chưa học khóa trước trong chuỗi, ${d.rerank.blocked.skills} khóa chưa đủ kỹ năng đầu vào (bạn có ${d.rerank.n_known_skills} kỹ năng từ các khóa đã học). ${d.rerank.substituted} khóa được thay bằng bước kế tiếp của chuỗi / khóa bắc cầu.`}>
+              {d.n_filtered_prereq} prerequisite-blocked · {d.rerank.substituted} replaced</span>
+            {d.rerank.level_order && <span className="rounded-full bg-slate-100 px-3 py-1 font-semibold text-slate-600"
+              title={`Trình độ hiện tại: ${d.rerank.user_level ?? "chưa học khóa nào"} (cấp độ cao nhất đã học). Trong ${d.rerank.pool} khóa hợp lệ điểm cao nhất, khóa vượt trình độ xếp sau (cấp càng cao càng sau), còn lại giữ thứ tự điểm. Người mới: Beginner → Mixed → Intermediate → Advanced.`}>Level · {d.rerank.user_level ?? "new learner"}</span>}
             <span className="rounded-full bg-sky-50 px-3 py-1 font-semibold tnum text-sky-700">{d.timings.total_ms.toFixed(0)} ms</span>
             <TextLink to="/insights" className="ml-auto">Pipeline details<ArrowRight className="h-3.5 w-3.5" /></TextLink>
           </div>
@@ -66,7 +70,7 @@ export default function Recommendations() {
 
         {q.isLoading ? <div className="space-y-3">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-40 rounded-xl" />)}</div>
           : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} />
-            : d!.items.length === 0 ? <EmptyState title="No eligible courses left" description="All remaining courses require a prerequisite you haven’t taken yet."
+            : d!.items.length === 0 ? <EmptyState title="No eligible courses left" description="Các khóa còn lại đều cần khóa trước trong chuỗi hoặc kỹ năng đầu vào bạn chưa có."
               action={<Link to="/courses"><Button variant="outline" size="sm">Browse courses</Button></Link>} />
               : <div className={clsx('space-y-3 transition-opacity', q.isFetching && 'opacity-60')}>{d!.items.map((it) => <RecommendationCard key={it.course.id} item={it} />)}</div>}
 

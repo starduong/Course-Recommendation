@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertCircle, Briefcase, ChevronDown } from 'lucide-react'
+import { AlertCircle, ArrowRightLeft, Briefcase, ChevronDown } from 'lucide-react'
 import type { ReactNode } from 'react'
-import type { ComponentKey, ComponentScore, MethodGroup, RecItem, RecMode } from '@/types'
+import type { ComponentKey, ComponentScore, MethodGroup, RecItem, RecMode, RecSubstitute } from '@/types'
 import { Badge, InfoTip, clsx, fmt } from './ui'
 import { CourseMeta, SaveButton, StatusBadge } from './CourseCard'
 import { CourseThumb, PartnerMark } from './visual'
@@ -112,6 +112,20 @@ const CAREER_EN: Record<string, string> = { Cao: 'High', 'Trung bình': 'Medium'
  * Thẻ gợi ý: 2 bằng chứng mạnh nhất của engine ngay trên thẻ; mục "Why this course" mở ra đóng góp từng mô hình
  * (theo 3 họ CF / từ vựng / ngữ nghĩa) và toàn bộ bằng chứng (cặp chunk, từ khóa chung, cosine, % chuyển tiếp…).
  */
+/** Ghi chú khi khóa được đưa vào thay cho một khóa bị luật tiên quyết / chuỗi chặn. */
+function SubstituteNote({ s }: { s: RecSubstitute }) {
+  return (
+    <p className="mt-2.5 flex items-start gap-1.5 rounded-md bg-sky-50 px-2.5 py-1.5 text-xs text-sky-800" title={s.reason}>
+      <ArrowRightLeft className="mt-px h-3.5 w-3.5 shrink-0" />
+      <span>
+        {s.kind === 'chain'
+          ? <>Học trước khóa này: đây là bước kế tiếp của chuỗi chứa “{s.title}” (bạn chưa học khóa trước của nó).</>
+          : <>Khóa bắc cầu cho “{s.title}”: dạy {s.skills_covered.length ? s.skills_covered.join(', ') : 'kỹ năng'} mà khóa đó yêu cầu và bạn chưa có.</>}
+      </span>
+    </p>
+  )
+}
+
 export function RecommendationCard({ item, showTech = true }: { item: RecItem; showTech?: boolean }) {
   const [open, setOpen] = useState(false)
   const c = item.course
@@ -137,6 +151,7 @@ export function RecommendationCard({ item, showTech = true }: { item: RecItem; s
             </div>
           </div>
 
+          {item.substitute_for && <SubstituteNote s={item.substitute_for} />}
           <TopSignals item={item} />
 
           <div className="mt-4 flex flex-wrap items-center gap-1.5">

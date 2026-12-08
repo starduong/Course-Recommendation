@@ -8,7 +8,7 @@ from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import DBAPIError
 
 from recsys.hybrid import config as C
-from recsys.hybrid.core import agg, bm25_D, binq, course_chunks, fill, rank_of, zt
+from recsys.hybrid.core import agg, bm25_D, binq, course_chunks, fill, profile_chunks, rank_of, zt
 
 
 # ====================================================================== công thức lõi (không cần DB)
@@ -43,6 +43,15 @@ def test_bm25_formula():
     dl = np.array([3, 2]); nrm = 1.2 * (1 - 0.75 + 0.75 * dl / dl.mean())
     assert np.isclose(D[0, 0], idf[0] * 2 * 2.2 / (2 + nrm[0]))
     assert np.allclose((binq(Cm) @ sp.csr_matrix(D).T).toarray()[0, 1], D[1, 2])
+
+
+def test_profile_career_chunk_is_onet_description():
+    """Chunk nghề đưa vào BM25 / e5 = mô tả nghề O*NET; chỉ khi không có mô tả (nhóm SOC major) mới dùng tên."""
+    ch = profile_chunks("Computer Science", "Data Analysis; Python", "Develop and implement analytics…", "Data Scientists")
+    assert ch == {"field": "Computer Science", "career": "Develop and implement analytics…", "interests": "Data Analysis; Python"}
+    assert profile_chunks(None, None, None, "Computer and Mathematical Occupations")["career"] == \
+        "Computer and Mathematical Occupations"
+    assert set(profile_chunks(None, None, None, None)) == set(C.PROFILE_KEYS) and "career_desc" not in C.PROFILE_KEYS
 
 
 def test_course_chunks_keep_values_only():
@@ -110,9 +119,74 @@ def test_modes_and_combsum_consistency(eng):
 @needs_db
 def test_cold_start_without_profile_falls_back_to_popularity(eng):
     from recsys.hybrid.engine import HybridContext
-    res = eng.recommend(HybridContext(), k=5)
+    res = eng.recommend(HybridContext(), k=5, apply_prereq=False, level_order=False)
     top = [it["idx"] for it in res["items"]]
     assert top == sorted(top, key=lambda i: -eng.pop[i])[:5] and res["cold_start"] and not res["has_profile"]
+    # có luật: người mới (chưa có kỹ năng) chỉ nhận khóa không yêu cầu kỹ năng đầu vào, không phải khóa giữa chuỗi
+    res = eng.recommend(HybridContext(), k=10)
+    lv = [int(eng.level_rank[it["idx"]]) for it in res["items"]]
+    assert lv == sorted(lv) and res["rerank"]["user_level"] is None       # người mới: Beginner trước
+    for it in res["items"]:
+        assert not eng.req[it["idx"]] and it["idx"] not in eng.predecessor
+
+
+def _check_rules(eng, res, hist: set[int]):
+    covered = set().union(*(eng.teach[j] for j in hist)) if hist else set()
+    ranks = []
+    for it in res["items"]:
+        i = it["idx"]
+        p = eng.predecessor.get(i)
+        if p is not None:
+            assert p in hist, "khóa giữa chuỗi khi chưa học khóa liền trước"
+        elif eng.req[i]:
+            assert 1 - len(eng.req[i] - covered) / len(eng.req[i]) >= C.PREREQ_MIN_COVERAGE - 1e-9
+        ranks.append(eng.level_tier(i, eng.user_level(hist)))
+        sub = it["substitute_for"]
+        if sub is not None:
+            j = eng.by_id[sub["course_id"]].idx
+            if sub["kind"] == "chain":
+                assert eng.cat[j].series == eng.cat[i].series and eng.cat[i].series_order < eng.cat[j].series_order
+            else:
+                assert eng.teach[i] & (eng.req[j] - covered)
+    assert ranks == sorted(ranks), "khóa vượt trình độ hiện tại phải đứng sau"
+
+
+@needs_db
+def test_rerank_rules_hold(eng):
+    from recsys.hybrid.engine import HybridContext
+    keys = eng.B.course_ids
+    for hist in ([0, 5], [0, 1, 2, 3], [eng.n - 1]):
+        ctx = HybridContext(history=[(keys[i], f"2024-01-{j + 1:02d}") for j, i in enumerate(hist)], cache_key=f"pytest-r{hist}")
+        for mode in ("hybrid", "lexical"):
+            res = eng.recommend(ctx, k=10, mode=mode, insights=True)
+            assert len(res["items"]) == 10 and res["rerank"]["pool"] == 10 * C.LEVEL_POOL
+            _check_rules(eng, res, set(hist))
+            sel = {r["idx"] for r in res["insights"]["ranking"] if r["status"] == "selected"}
+            assert sel <= {it["idx"] for it in res["items"]}
+
+
+@needs_db
+def test_chain_gate_and_next_step(eng):
+    """Khóa thứ 3 của chuỗi bị chặn khi mới học khóa 1 → bước kế tiếp là khóa 2; học khóa 2 rồi thì khóa 3 hợp lệ."""
+    lst = next(v for v in eng.series.values() if len(v) >= 3)
+    c1, c2, c3 = lst[:3]
+    g = eng.gate(c3, {c1}, set(), None, True)
+    assert g["kind"] == "chain" and g["predecessor"] == c2 and g["next_step"] == c2
+    assert eng.gate(c2, {c1}, set(), None, True) is None          # tiên quyết của khóa trong chuỗi = khóa liền trước
+    assert eng.gate(c3, {c1, c2}, set(), None, True) is None
+    assert eng.gate(c3, set(), set(), None, True)["next_step"] == c1
+    assert eng.gate(c3, set(), set(), None, False) is None          # tắt luật
+
+
+@needs_db
+def test_skill_gate(eng):
+    i = next(i for i in range(eng.n) if len(eng.req[i]) >= 2 and i not in eng.predecessor)
+    g = eng.gate(i, set(), set(), None, True)
+    assert g["kind"] == "skills" and len(g["missing"]) == len(eng.req[i])
+    assert eng.gate(i, set(), set(eng.req[i]), None, True) is None
+    part = set(list(eng.req[i])[:-1])
+    assert eng.gate(i, set(), part, None, True)["missing"]            # thiếu 1 kỹ năng → vẫn chặn (phủ 100%)
+    assert eng.gate(i, set(), set(), {i}, True)["kind"] == "hidden"
 
 
 @needs_db
@@ -139,7 +213,35 @@ def test_evidence_is_grounded(eng):
             ev = r["evidence"]
             if ev.get("side") == "course":
                 j = eng.by_id[ev["from_course_key"]].idx
-                assert ev["cosine"] == round(float(eng.B.G["semantic"][(ev["query_chunk"], ev["doc_chunk"])][j, it["idx"]]), 3)
+                G = eng.B.pair_rows("semantic", ev["query_chunk"], ev["doc_chunk"], [j])
+                assert ev["cosine"] == round(float(G[0, it["idx"]]), 3)
+
+
+@needs_db
+def test_pair_rows_equal_full_filled_matrix(eng):
+    """Engine không tính sẵn ma trận n×n: hàng tính theo yêu cầu phải bằng fill(G)[rows] của core."""
+    B = eng.B
+    rows = [0, 1, B.n_items - 1]
+    for fam in ("lexical", "semantic"):
+        for a, b in (("title", "skills"), ("learn", "syllabus"), ("prereq", "description")):
+            full = B.raw_rows(fam, a, b, np.arange(B.n_items))
+            ref = fill(full, B.HAS[a], B.HAS[b])[rows]
+            assert np.allclose(B.pair_rows(fam, a, b, rows), ref, atol=1e-5)
+
+
+@needs_db
+def test_items_outside_cf_model_are_neutral(eng):
+    """Khóa không có vector BPR/NCF (catalog mở rộng) → z = 0 ở BPR/NCF, vẫn có điểm từ vựng / ngữ nghĩa."""
+    from recsys.hybrid.engine import HybridContext
+    B = eng.B
+    keys = B.course_ids
+    X = eng.compute(HybridContext(history=[(keys[0], "2024-01-01")], cache_key="pytest-cold"))
+    assert X["Z"]["bpr"].shape == (B.n_items,)
+    if B.n_cf < B.n_items:
+        assert np.all(X["Z"]["bpr"][B.n_cf:] == 0) and np.all(X["Z"]["ncf"][B.n_cf:] == 0)
+        assert np.ptp(X["Z"]["semantic"][B.n_cf:]) > 0
+        res = eng.recommend(HybridContext(history=[(keys[B.n_cf], "2024-01-01")], cache_key="pytest-cold2"), k=5)
+        assert len(res["items"]) == 5 and res["cf_mode"] == "none"   # chỉ học khóa mới → không fold-in được
 
 
 @needs_db

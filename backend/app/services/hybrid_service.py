@@ -2,7 +2,7 @@
 
 - Vector / trọng số BM25 / hệ số hồi quy đọc từ DB (rec_model_versions.is_active); BPR / NCF đọc từ artifacts (kiểm sha256).
 - ItemKNN, độ phổ biến tính từ bảng interactions (chỉ lượt "đã học") – tự tính lại khi có lượt học mới.
-- Chunk hồ sơ (ngành, mục tiêu nghề, sở thích, mô tả nghề O*NET) lưu ở learner_profile_chunks; vector e5 lưu ở
+- Chunk hồ sơ (ngành, mục tiêu nghề = MÔ TẢ nghề O*NET, sở thích) lưu ở learner_profile_chunks; vector e5 lưu ở
   learner_profile_chunk_embeddings, chỉ mã hóa lại khi văn bản đổi (so content_sha1).
 """
 from __future__ import annotations
@@ -18,6 +18,7 @@ import pandas as pd
 import scipy.sparse as sp
 import torch
 from sqlalchemy import delete, func, select
+from sqlalchemy import text as sql_text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -81,13 +82,16 @@ def load_bundle(db: Session) -> HybridBundle:
         E[key][i] = np.asarray(vec, np.float32)
     if stale:
         raise HybridUnavailable(f"{stale} chunk khóa học chưa có vector {em.name} hoặc vector đã cũ – chạy lại build_hybrid")
-    D = {k: sp.lil_matrix((n, V), dtype=np.float32) for k in C.COURSE_KEYS}
+    parts = {k: ([], [], []) for k in C.COURSE_KEYS}     # hàng, cột, giá trị → CSR (lil từng phần tử chậm khi n lớn)
     for cid, key, w in db.execute(select(M.CourseChunk.course_id, M.CourseChunk.chunk_key, M.CourseChunkLexical.weights)
                                   .join(M.CourseChunkLexical, M.CourseChunkLexical.chunk_id == M.CourseChunk.id)
                                   .where(M.CourseChunkLexical.model_version_id == mv.id)):
         coo = w.to_coo()
-        D[key][pos[cid], coo.col] = coo.data.astype(np.float32)
-    D = {k: v.tocsr() for k, v in D.items()}
+        r_, c_, v_ = parts[key]
+        r_.append(np.full(coo.nnz, pos[cid], np.int64)); c_.append(coo.col.astype(np.int64)); v_.append(coo.data.astype(np.float32))
+    D = {k: sp.csr_matrix((np.concatenate(v) if v else np.zeros(0, np.float32),
+                           (np.concatenate(r) if r else np.zeros(0, np.int64), np.concatenate(c) if c else np.zeros(0, np.int64))),
+                          shape=(n, V), dtype=np.float32) for k, (r, c, v) in parts.items()}
     vocab = [t for (t,) in db.execute(select(M.LexicalTerm.term).where(M.LexicalTerm.model_version_id == mv.id)
                                      .order_by(M.LexicalTerm.term_id))]
     if len(vocab) != V:
@@ -104,14 +108,23 @@ def load_bundle(db: Session) -> HybridBundle:
             raise HybridUnavailable(f"Artifact {p} thiếu hoặc không khớp sha256")
     users = {int(k): v for k, v in json.loads((adir / "cf_users.json").read_text()).items()}
     cfi = mv.config["cf"]
-    bpr = CF.BPR(len(users), n, cfi["bpr"]["f"])
+    # BPR / NCF chỉ có vector cho n_cf khóa đầu catalog (vector_index < n_cf) – khóa thêm sau (catalog mở rộng) = cold
+    n_cf = int(cfi.get("n_items") or n)
+    if n_cf > n:
+        raise HybridUnavailable(f"Mô hình CF có {n_cf} khóa nhưng DB chỉ có {n}")
+    if n_cf < n and mv.config.get("catalog", {}).get("n_items") != n:
+        raise HybridUnavailable(f"DB có {n} khóa nhưng phiên bản {mv.version} phục vụ {n_cf} – chạy "
+                                "python -m scripts.extend_hybrid_catalog")
+    bpr = CF.BPR(len(users), n_cf, cfi["bpr"]["f"])
     bpr.load_state_dict(torch.load(adir / "bpr.pt", map_location="cpu", weights_only=True))
-    ncf = CF.NeuMF(len(users), n, cfi["ncf"]["f"])
+    ncf = CF.NeuMF(len(users), n_cf, cfi["ncf"]["f"])
     ncf.load_state_dict(torch.load(adir / "ncf.pt", map_location="cpu", weights_only=True))
+    pair_fill = {fam: {tuple(key.split("|")): float(v) for key, v in d.items()}
+                 for fam, d in (mv.config.get("pair_fill") or {}).items()}
     return HybridBundle(version=mv.version, method=mv.method, metrics=mv.metrics, config=mv.config,
                         course_ids=[k for _, k, _ in courses], chunk_text=text, HAS=HAS, E=E, D=D, vocab=vocab,
                         k1=mv.bm25_k1, b=mv.bm25_b, features=feats, bpr=bpr.eval(), ncf=ncf.eval(), cf_users=users,
-                        tokenizer=mv.tokenizer, embedding_model=em.name)
+                        tokenizer=mv.tokenizer, embedding_model=em.name, pair_fill=pair_fill)
 
 
 def cf_matrices(db: Session, n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -136,11 +149,14 @@ def interactions_stamp(db: Session) -> tuple:
 
 
 def catalog(db: Session) -> list[CourseMeta]:
-    return [CourseMeta(idx=c.vector_index, course_id=c.course_key, title=c.title, skills=split_list(c.skills_text),
-                       required=split_list(c.required_skills_text), domains=split_list(c.domain),
-                       subdomains=split_list(c.subdomain), series=c.series, series_order=c.series_order,
-                       prereq_source=c.prerequisite_source, level=c.level, learners=c.learners_in_data)
-            for c in db.scalars(select(M.Course))]
+    c = M.Course
+    rows = db.execute(select(c.vector_index, c.course_key, c.title, c.skills_text, c.required_skills_text, c.domain,
+                             c.subdomain, c.series, c.series_order, c.prerequisite_source, c.level, c.learners_in_data))
+    return [CourseMeta(idx=r.vector_index, course_id=r.course_key, title=r.title, skills=split_list(r.skills_text),
+                       required=split_list(r.required_skills_text), domains=split_list(r.domain),
+                       subdomains=split_list(r.subdomain), series=r.series, series_order=r.series_order,
+                       prereq_source=r.prerequisite_source, level=r.level, learners=r.learners_in_data)
+            for r in rows]
 
 
 class HybridRuntime:
@@ -182,19 +198,40 @@ hybrid_runtime = HybridRuntime()
 
 
 # ====================================================================== chunk hồ sơ người học
+PROFILE_SQL = """
+    SELECT p.user_id, u.dataset_user_id, p.field_of_study, p.field_isced_code, p.interests,
+           o.description AS career_description, COALESCE(o.title, g.name) AS career_name
+    FROM learner_profiles p
+    JOIN users u ON u.id = p.user_id
+    LEFT JOIN onet_occupations o ON o.code = p.career_onet_code
+    LEFT JOIN soc_major_groups g ON g.code = p.career_soc_major
+    WHERE {where}
+"""
+
+
+def _chunks_of(r) -> tuple[dict[str, str], dict[str, str]]:
+    """Một dòng PROFILE_SQL → (chunk, nguồn). Chỉ giá trị THUỘC DANH MỤC (có mã) mới thành chunk – chữ cũ chưa chọn lại
+    mã (legacy_text) không đưa vào mô hình."""
+    ch = profile_chunks(r.field_of_study if r.field_isced_code else None, r.interests, r.career_description,
+                        r.career_name)
+    src = {"field": "learner_profiles.field_of_study",
+           "career": "onet_occupations.description" if r.career_description else "soc_major_groups.name",
+           "interests": "learner_profiles.interests"}
+    return {k: v for k, v in ch.items() if v}, src
+
+
 def profile_chunk_texts(db: Session, p: M.LearnerProfile | None) -> tuple[dict[str, str], dict[str, str]]:
-    """→ ({chunk: văn bản}, {chunk: nguồn}). Mô tả nghề lấy theo mã O*NET đã chọn (bảng onet_occupations)."""
+    """→ ({chunk: văn bản}, {chunk: nguồn}). Chunk "career" = mô tả nghề O*NET của mã đã chọn (không dùng tên nghề)."""
     if p is None:
         return {}, {}
-    desc = None
-    if p.career_onet_code:
-        desc = db.scalar(select(M.OnetOccupation.description).where(M.OnetOccupation.code == p.career_onet_code))
-    elif p.career_goal:
-        desc = db.scalar(select(M.OnetOccupation.description).where(M.OnetOccupation.title == p.career_goal))
-    ch = profile_chunks(p.field_of_study, p.career_goal, p.interests, desc)
-    src = {"field": "learner_profiles.field_of_study", "career": "learner_profiles.career_goal",
-           "interests": "learner_profiles.interests", "career_desc": "onet_occupations.description"}
-    return {k: v for k, v in ch.items() if v}, src
+    r = db.execute(sql_text(PROFILE_SQL.format(where="p.user_id = :u")), {"u": p.user_id}).one_or_none()
+    return _chunks_of(r) if r is not None else ({}, {})
+
+
+def dataset_profile_chunks(db: Session) -> dict[int, dict[str, str]]:
+    """dataset_user_id → chunk hồ sơ, đúng hàm phục vụ dùng – để huấn luyện / mở rộng mô hình khớp với lúc phục vụ."""
+    rows = db.execute(sql_text(PROFILE_SQL.format(where="u.is_dataset_user AND u.dataset_user_id IS NOT NULL"))).all()
+    return {int(r.dataset_user_id): _chunks_of(r)[0] for r in rows}
 
 
 def sync_profile_chunks(db: Session, user_id: int, encode: bool = True) -> tuple[dict[str, str], dict[str, np.ndarray]]:

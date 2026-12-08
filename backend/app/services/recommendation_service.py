@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.db import models as M
 from app.services import hybrid_service
-from app.services.common import card, courses_by_index, log_event, user_course_state
+from app.services.common import card, courses_by_index, hidden_indexes, log_event, user_course_state
 from recsys.hybrid import config as HC
 
 log = logging.getLogger(__name__)
@@ -57,9 +57,15 @@ def recommend(db: Session, user: M.User, k: int = 10, preset: str | None = None,
     mode = resolve_mode(mode or preset)
     eng = hybrid_service.hybrid_runtime.engine(db)
     ctx = hybrid_service.build_context(db, user)
-    by_idx = courses_by_index(db)
-    hidden = {i for i, c in by_idx.items() if not c.is_active}
-    res = eng.recommend(ctx, k=k, mode=mode, insights=insights, hidden=hidden)
+    res = eng.recommend(ctx, k=k, mode=mode, insights=insights, hidden=hidden_indexes(db))
+    need = {it["idx"] for it in res["items"]}
+    if insights:
+        ins = res["insights"]
+        for lst in (ins["ranking"], ins["filtered"], ins["learner_representation"]["history"],
+                    ins["retrieval"]["by_profile"], ins["retrieval"]["by_history_semantic"],
+                    *(c["top"] for c in ins["components"].values())):
+            need |= {x["idx"] for x in lst}
+    by_idx = courses_by_index(db, need)
     saved, status = user_course_state(db, user.id)
     for it in res["items"]:
         it["course"] = card(by_idx[it.pop("idx")], saved, status)
@@ -106,12 +112,12 @@ def compare(db: Session, user: M.User, k: int = 10) -> dict:
     """Cùng một người học, 4 chế độ cạnh nhau (không lưu run): thấy lai lấy gì từ từng mô hình."""
     eng = hybrid_service.hybrid_runtime.engine(db)
     ctx = hybrid_service.build_context(db, user)
-    by_idx = courses_by_index(db)
-    hidden = {i for i, c in by_idx.items() if not c.is_active}
+    hidden = hidden_indexes(db)
     saved, status = user_course_state(db, user.id)
+    res_by_mode = {mode: eng.recommend(ctx, k=k, mode=mode, hidden=hidden) for mode in HC.MODES}
+    by_idx = courses_by_index(db, {it["idx"] for r in res_by_mode.values() for it in r["items"]})
     out = {}
-    for mode in HC.MODES:
-        res = eng.recommend(ctx, k=k, mode=mode, hidden=hidden)
+    for mode, res in res_by_mode.items():
         out[mode] = [{"rank": it["rank"], "score": round(it["score"], 4), "groups": it["groups"],
                       "course": card(by_idx[it["idx"]], saved, status)} for it in res["items"]]
     sets = {m: {x["course"]["id"] for x in v} for m, v in out.items()}
@@ -144,7 +150,12 @@ def benchmark(db: Session) -> dict:
                      "nDCG@10": r.get("test_nDCG@10"), "HR@10": r.get("test_HR@10"), "HR@5": r.get("test_HR@5"),
                      "MRR": r.get("test_MRR"), "by_group": r.get("by_group", {}),
                      "notebook_coursera": HC.NOTEBOOK_COURSERA.get(key)})
-    return {"source": f"scripts/build_hybrid.py trên data_Final (Coursera) – phiên bản {mv.version if mv else '–'}",
+    cat = (mv.config or {}).get("catalog", {}) if mv else {}
+    src = f"scripts/build_hybrid.py trên data_Final (Coursera, 178 khóa) – phiên bản {mv.version if mv else '–'}"
+    if cat.get("extended_from"):
+        src += (f"; số liệu đo trên phiên bản {cat['extended_from']} (178 khóa) – catalog hiện tại {cat['n_items']:,} khóa "
+                "chưa đo lại vì lượt học chỉ có trên 178 khóa cũ")
+    return {"source": src,
             "notebook_source": HC.NOTEBOOK_SOURCE, "model_version": mv.version if mv else None,
             "protocol": "Xếp hạng mọi khóa chưa học; đáp án = khóa test của từng người; cấu hình / hệ số chọn trên val",
             "groups_n": rep.get("groups", {}), "paired": rep.get("paired", []), "methods": rows}

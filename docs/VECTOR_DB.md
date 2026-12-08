@@ -87,7 +87,9 @@ Chunk rỗng **không được lưu**. Thiếu dòng nghĩa là khóa không có
   ```
   Truy vấn cần ép đúng kiểu để dùng được chỉ mục, ví dụ:
   `ORDER BY vector::vector(768) <=> $q LIMIT 10`.
-  Với 178 khóa thì engine vẫn tính chính xác (vét cạn) trong bộ nhớ, giống notebook. Chỉ mục này dành cho khi danh mục lớn lên.
+  Engine vẫn xếp hạng vét cạn mọi khóa (giống notebook); với 4.014 khóa nó không tính sẵn ma trận chunk × chunk mà chỉ
+  tính các hàng của khóa trong lịch sử mỗi request (giá trị fill lưu ở `rec_model_versions.config["pair_fill"]`) – xem
+  [CATALOG_4K.md](CATALOG_4K.md). Chỉ mục này dành cho truy hồi ANN khi danh mục lên hàng trăm nghìn khóa.
 
 ### 3.5 `lexical_terms` + `course_chunk_lexical`: từ vựng BM25
 
@@ -104,9 +106,11 @@ Chunk rỗng **không được lưu**. Thiếu dòng nghĩa là khóa không có
 | `chunk_key` | Nguồn |
 |---|---|
 | `field` | `learner_profiles.field_of_study` (tên ISCED đã chuẩn hóa, xem TAXONOMY.md) |
-| `career` | `learner_profiles.career_goal` (tên nghề O\*NET) |
+| `career` | `onet_occupations.description` theo `career_onet_code` (**mô tả nghề O\*NET**, không phải tên nghề); chỉ chọn nhóm nghề → `soc_major_groups.name` |
 | `interests` | `learner_profiles.interests` |
-| `career_desc` | `onet_occupations.description` theo `career_onet_code`, tương ứng "Mô tả nghề (O\*NET)" của notebook |
+| `career_desc` | (phiên bản mô hình trước 08/12/2026) mô tả nghề O\*NET riêng, cạnh chunk tên nghề – nay gộp vào `career`; CHECK vẫn cho phép khóa này để quay lại phiên bản cũ |
+
+Ngành / nghề chưa có mã trong danh mục (chữ cũ `legacy_text`) không tạo chunk.
 
 - Mỗi khi lưu hồ sơ, `hybrid_service.sync_profile_chunks` dựng lại chunk.
 - Vector e5 **chỉ được mã hóa lại khi `content_sha1` đổi**.

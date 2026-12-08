@@ -54,7 +54,7 @@ def say(msg: str) -> None:
 
 
 # ====================================================================== dữ liệu
-def load_data(data_dir: Path, onet_desc: dict[str, str]):
+def load_data(data_dir: Path, profiles: dict[int, dict[str, str]]):
     k = pd.read_csv(data_dir / "khoa_hoc.csv", low_memory=False)
     tr, va, te = (pd.read_csv(data_dir / f"{s}.csv") for s in ("train", "val", "test"))
     HS = pd.read_csv(data_dir / "nguoi_hoc.csv")
@@ -71,20 +71,20 @@ def load_data(data_dir: Path, onet_desc: dict[str, str]):
     chunks = [course_chunks(r.ten, r.ky_nang_dat_duoc, r.muc_tieu_hoc_tap, r.yeu_cau_dau_vao, r.mo_ta, r.noi_dung)
               for r in k.itertuples()]
     CH = {key: [c[key] for c in chunks] for key in C.COURSE_KEYS}
-    hcol = lambda s_: [str(v).strip() if isinstance(v, str) and v.strip() else "" for v in s_]  # noqa: E731
-    PCH = {"field": hcol(HS.nganh), "career": hcol(HS.muc_tieu_nghe_nghiep), "interests": hcol(HS.so_thich),
-           "career_desc": hcol(HS.muc_tieu_nghe_nghiep.map(onet_desc))}
+    # chunk hồ sơ: CÙNG hàm với lúc phục vụ (hybrid_service._chunks_of) – nghề = mô tả O*NET của mã nghề trong DB
+    PCH = {h: [profiles.get(int(u), {}).get(h, "") for u in users] for h in C.PROFILE_KEYS}
     PCH = {h: v for h, v in PCH.items() if any(v)}
     return k, tr, va, te, users, HS, CH, PCH
 
 
-def onet_descriptions() -> dict[str, str]:
-    """Tên nghề O*NET → mô tả (MO_TA_NGHE của notebook), đọc từ bảng onet_occupations (O*NET 31.0)."""
-    from sqlalchemy import select
-    from app.db import models as M
+def dataset_profiles() -> dict[int, dict[str, str]]:
+    """userId của dữ liệu → chunk hồ sơ, dựng từ learner_profiles (mã ISCED / O*NET đã gán) bằng đúng hàm phục vụ.
+    KHÁC notebook (08/12/2026): chunk nghề = mô tả nghề O*NET (MO_TA_NGHE) thay cho tên nghề; không còn chunk riêng
+    "career_desc"; giá trị chưa có mã trong danh mục không thành chunk."""
     from app.db.session import SessionLocal
+    from app.services.hybrid_service import dataset_profile_chunks
     with SessionLocal() as db:
-        return {t: d for t, d in db.execute(select(M.OnetOccupation.title, M.OnetOccupation.description)) if d}
+        return dataset_profile_chunks(db)
 
 
 # ====================================================================== thí nghiệm
@@ -360,7 +360,7 @@ def main() -> None:
     torch.set_num_threads(max(1, torch.get_num_threads()))
     t0 = time.time()
     data_dir = Path(a.data).resolve()
-    X = Experiment(*load_data(data_dir, onet_descriptions()))
+    X = Experiment(*load_data(data_dir, dataset_profiles()))
     say("== CF"); X.run_cf()
     say("== Từ vựng (BM25 chunk)"); X.run_lexical()
     say("== Ngữ nghĩa (e5-base-v2 chunk)"); X.run_semantic()

@@ -53,12 +53,24 @@ export default function Profile() {
     }
   }, [prof.data])
 
+  // Ngành / mục tiêu nghề chỉ nhận giá trị thuộc danh mục: chữ cũ chưa có mã phải được chọn lại (hoặc xóa) trước khi lưu
+  const legacyBlock = (): string | null => {
+    const t = prof.data?.taxonomy
+    if (!fieldSel && t?.field_state === 'legacy_text' && f.field_of_study)
+      return `Ngành “${f.field_of_study}” không thuộc danh mục ISCED. Hãy chọn lại một ngành trong danh sách hoặc xóa.`
+    if (!careerSel && t?.career_state === 'legacy_text' && f.career_goal)
+      return `Mục tiêu “${f.career_goal}” không thuộc danh mục O*NET. Hãy chọn lại một nghề trong danh sách hoặc xóa.`
+    return null
+  }
+
   const save = useMutation({
     mutationFn: async (finish: boolean) => {
+      const blocked = legacyBlock()
+      if (blocked) { setStep(1); throw new Error(blocked) }
       if (name.trim() && name.trim() !== user?.full_name) setUser(await api.updateMe(name.trim()))
       return api.saveProfile({
         ...f,
-        // có mã → máy chủ tự đặt tên chuẩn; chưa chọn lại → giữ nguyên văn bản cũ (tài khoản dataset giữ chữ gốc)
+        // có mã → máy chủ tự đặt tên chuẩn; chưa chọn lại → giữ nguyên văn bản đã thuộc danh mục (dataset giữ chữ gốc)
         field_isced_code: fieldSel?.field.code ?? null,
         field_input: fieldTouched ? fieldSel?.input ?? null : null,
         field_match: fieldTouched ? fieldSel?.match ?? null : null,
@@ -87,7 +99,7 @@ export default function Profile() {
   return (
     <div>
       <PageHeader icon={<UserRound />} title={<span className="inline-flex items-center gap-2">{onboarding ? 'Build your User Profile' : 'User Profile'}
-        <InfoTip>Mỗi trường hồ sơ là một chunk riêng (ngành, mục tiêu nghề, sở thích, mô tả nghề O*NET của mục tiêu) và được mã hóa riêng bằng e5-base-v2 + BM25 cho mô hình lai. Knowledge & Skills được tổng hợp tự động từ các khóa đã học.</InfoTip></span>} />
+        <InfoTip>Mỗi trường hồ sơ là một chunk riêng (ngành, mục tiêu nghề, sở thích), mã hóa riêng bằng e5-base-v2 + BM25 cho mô hình lai. Với mục tiêu nghề, văn bản đưa vào mô hình là mô tả nghề O*NET của nghề đã chọn (không phải tên nghề). Knowledge & Skills được tổng hợp tự động từ các khóa đã học.</InfoTip></span>} />
       <div className="grid gap-6 xl:grid-cols-[1fr_340px] [&>*]:min-w-0">
         <Card className="flex flex-col">
           <div className="flex gap-6 overflow-x-auto border-b border-slate-100 px-6 scrollbar-none" role="tablist">

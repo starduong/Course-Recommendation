@@ -31,16 +31,21 @@ COURSE_KEYS = tuple(k for k, _, _ in COURSE_CHUNKS)
 LIST_CHUNKS = {"skills", "prereq"}   # danh sách 'a; b' → 'a, b' (hàm lst)
 
 # ---- chunk hồ sơ (ô 4: PCH) – chỉ trường có trong dữ liệu
+# KHÁC notebook (yêu cầu 08/12/2026): văn bản chunk "career" đưa vào BM25 / e5 là MÔ TẢ NGHỀ O*NET của mã nghề đã chọn
+# (không phải tên nghề) – tên chỉ để hiển thị. Notebook có 2 chunk (tên nghề + mô tả nghề "career_desc"); nay chỉ còn
+# 1 chunk nghề nên bỏ "career_desc" (trùng nội dung). Chỉ nhóm nghề lớn (SOC major, không có mô tả O*NET) → tên nhóm.
+# Văn bản dựng ở MỘT chỗ (core.profile_chunks) cho cả huấn luyện (build_hybrid) và phục vụ (hybrid_service).
 PROFILE_CHUNKS: tuple[tuple[str, str, str], ...] = (
     ("field", "Ngành", "ngành học"),
-    ("career", "Mục tiêu", "mục tiêu nghề nghiệp"),
+    ("career", "Mục tiêu nghề (mô tả O*NET)", "mục tiêu nghề nghiệp (mô tả nghề O*NET)"),
     ("interests", "Sở thích", "sở thích"),
-    ("career_desc", "Mô tả nghề (O*NET)", "mô tả nghề O*NET"),
 )
 PROFILE_KEYS = tuple(k for k, _, _ in PROFILE_CHUNKS)
+# khóa chunk hồ sơ của các phiên bản mô hình cũ (để nạp / giải thích được khi quay lại phiên bản trước)
+LEGACY_PROFILE_CHUNKS = {"career_desc": ("Mô tả nghề (O*NET)", "mô tả nghề O*NET")}
 
-LABEL = {k: lab for k, lab, _ in COURSE_CHUNKS + PROFILE_CHUNKS}
-LABEL_VI = {k: vi for k, _, vi in COURSE_CHUNKS + PROFILE_CHUNKS}
+LABEL = {k: lab for k, lab, _ in COURSE_CHUNKS + PROFILE_CHUNKS} | {k: v[0] for k, v in LEGACY_PROFILE_CHUNKS.items()}
+LABEL_VI = {k: vi for k, _, vi in COURSE_CHUNKS + PROFILE_CHUNKS} | {k: v[1] for k, v in LEGACY_PROFILE_CHUNKS.items()}
 
 # ---- từ vựng: BM25 trên chunk (ô 2: TOK_CH, GRID)
 TOK_CH = dict(stop_words="english", min_df=2, max_df=0.5, ngram_range=(1, 2))
@@ -95,3 +100,21 @@ NOTEBOOK_COURSERA = {
 NOTEBOOK_SOURCE = "DaiDien_MoHinh.ipynb – tập coursera (ô 6: bảng kết quả, ô 16: thành phần lai)"
 
 MODEL_VERSION_PREFIX = "hybrid-combsum"
+
+# ---- tái xếp hạng sau mô hình (engine.recommend) – luật sư phạm, KHÔNG phải tham số học (yêu cầu 08/12/2026)
+# 1) Chuỗi: khóa thứ n (> 1) của một chuỗi chỉ được gợi ý khi đã học khóa liền trước trong chuỗi; khóa bị chặn được thay
+#    bằng "bước kế tiếp" của chuỗi (khóa có thứ tự nhỏ nhất chưa học).
+# 2) Kỹ năng tiên quyết: khóa có yeu_cau_dau_vao chỉ được gợi ý khi kỹ năng hiện có (Knowledge & Skills = kỹ năng đạt
+#    được của các khóa đã học) phủ ≥ PREREQ_MIN_COVERAGE số kỹ năng yêu cầu (1.0 = đủ tất cả). Khóa bị chặn được thay
+#    bằng khóa "bắc cầu" (dạy kỹ năng còn thiếu). Khóa thay thế (cả bước kế tiếp của chuỗi) phải nằm trong
+#    SUBSTITUTE_WINDOW vị trí đầu của thứ tự điểm – giữ độ liên quan với người học.
+# 3) Cấp độ: lấy LEVEL_POOL × k khóa hợp lệ điểm cao nhất; khóa có cấp độ CAO HƠN trình độ hiện tại (cấp độ cao nhất
+#    trong các khóa đã học; người mới = 0) xếp sau, cấp độ càng cao càng sau; khóa không vượt trình độ cùng một bậc
+#    (giữ thứ tự điểm) → cắt k. Người mới: Beginner → Mixed → Intermediate → Advanced.
+#    LEVEL_POOL = 1 → chỉ sắp lại thứ tự hiển thị của đúng Top-k theo điểm.
+PREREQ_MIN_COVERAGE = 1.0
+SUBSTITUTE_WINDOW = 200
+LEVEL_POOL = 2
+LEVEL_RANK = {"BEGINNER": 1, "MIXED": 2, "INTERMEDIATE": 3, "ADVANCED": 4}
+LEVEL_UNKNOWN_RANK = 2          # khóa không ghi cấp độ: xếp như MIXED (không ưu tiên, không phạt)
+LEVEL_LABEL = {"BEGINNER": "Beginner", "MIXED": "Mixed", "INTERMEDIATE": "Intermediate", "ADVANCED": "Advanced"}

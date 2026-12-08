@@ -1,9 +1,9 @@
-"""Import dữ liệu thực tế từ data_Final + artifacts vào PostgreSQL + pgvector (tái lập được).
+"""Import dữ liệu thực tế từ DATA_DIR (mặc định data_app_4k; trước 07/12/2026: data_Final) + artifacts vào PostgreSQL + pgvector (tái lập được).
 
     python -m scripts.import_data            # chỉ chạy khi DB còn trống
     python -m scripts.import_data --force    # xóa dữ liệu nghiệp vụ cũ rồi import lại
 
-Nội dung: 178 khóa học (+ kỹ năng, lĩnh vực, embedding), 14.237 người học của bộ dữ liệu
+Nội dung: 4.014 khóa học (+ kỹ năng, lĩnh vực, embedding), 14.237 người học của bộ dữ liệu
 (tài khoản demo, dùng chung DEMO_PASSWORD), hồ sơ 3 trường, 76.381 lượt học, tài khoản admin,
 model registry.
 """
@@ -45,6 +45,31 @@ def nz(v):
     return v
 
 
+def _int(v):
+    return int(v) if pd.notna(v) else None
+
+
+def _float(v):
+    return float(v) if pd.notna(v) else None
+
+
+def course_row(r, vector_index: int) -> dict:
+    """Một dòng khoa_hoc.csv → bản ghi courses (dùng chung với scripts/migrate_catalog.py)."""
+    return dict(
+        course_key=r.courseId, vector_index=vector_index, slug=r.slug, title=nz(r.ten), description=nz(r.mo_ta),
+        content=nz(r.noi_dung), n_modules=_int(r.so_module), n_lessons=_int(r.so_bai),
+        learning_objectives=nz(r.muc_tieu_hoc_tap), skills_text=nz(r.ky_nang_dat_duoc),
+        required_skills_text=nz(r.yeu_cau_dau_vao), recommended_background=nz(r.nen_tang_khuyen_nghi),
+        prerequisite_raw=nz(r.tien_quyet_goc), prerequisite_source=nz(r.nguon_tien_quyet), level=nz(r.cap_do),
+        language=nz(r.ngon_ngu), domain=nz(r.linh_vuc), subdomain=nz(r.linh_vuc_con),
+        specialization=nz(r.chuyen_nganh), series=nz(r.chuoi), series_order=_int(r.thu_tu_chuoi),
+        selection_group=nz(r.nhom_chon), partner=nz(r.doi_tac), instructors=nz(r.giang_vien),
+        duration_hours=_float(r.thoi_luong_gio), rating=_float(r.rating), rating_count=_int(r.so_luot_cham_sao),
+        review_count=_int(r.so_review_co_chu), enrollment_count=_int(r.so_dang_ky),
+        learners_in_data=int(r.so_nguoi_hoc_trong_du_lieu), in_specialization=bool(r.thuoc_chuyen_nganh),
+        embedding_text=nz(r.van_ban))
+
+
 def chunks(rows, n=5000):
     for a in range(0, len(rows), n):
         yield rows[a:a + n]
@@ -74,22 +99,7 @@ def main() -> None:
         # ---------------------------------------------------------------- khóa học
         k = pd.read_csv(data / "khoa_hoc.csv", low_memory=False)
         assert k.courseId.tolist() == art.course_ids, "Thứ tự khoa_hoc.csv khác artifact – hãy build lại artifacts"
-        rows = []
-        for i, r in k.iterrows():
-            rows.append(dict(
-                course_key=r.courseId, vector_index=int(i), slug=r.slug, title=nz(r.ten), description=nz(r.mo_ta),
-                content=nz(r.noi_dung), n_modules=int(r.so_module), n_lessons=int(r.so_bai),
-                learning_objectives=nz(r.muc_tieu_hoc_tap), skills_text=nz(r.ky_nang_dat_duoc),
-                required_skills_text=nz(r.yeu_cau_dau_vao), recommended_background=nz(r.nen_tang_khuyen_nghi),
-                prerequisite_raw=nz(r.tien_quyet_goc), prerequisite_source=nz(r.nguon_tien_quyet), level=nz(r.cap_do),
-                language=nz(r.ngon_ngu), domain=nz(r.linh_vuc), subdomain=nz(r.linh_vuc_con),
-                specialization=nz(r.chuyen_nganh), series=nz(r.chuoi),
-                series_order=int(r.thu_tu_chuoi) if pd.notna(r.thu_tu_chuoi) else None,
-                selection_group=nz(r.nhom_chon), partner=nz(r.doi_tac), instructors=nz(r.giang_vien),
-                duration_hours=float(r.thoi_luong_gio), rating=float(r.rating),
-                rating_count=int(r.so_luot_cham_sao), review_count=int(r.so_review_co_chu) if pd.notna(r.so_review_co_chu) else None,
-                enrollment_count=int(r.so_dang_ky), learners_in_data=int(r.so_nguoi_hoc_trong_du_lieu),
-                in_specialization=bool(r.thuoc_chuyen_nganh), embedding_text=nz(r.van_ban)))
+        rows = [course_row(r, int(i)) for i, r in k.iterrows()]
         db.execute(insert(M.Course), rows)
         cmap = dict(db.execute(select(M.Course.course_key, M.Course.id)).all())
 

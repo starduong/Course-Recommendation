@@ -32,7 +32,7 @@ Mỗi chế độ là một tab trên trang *Recommended for you*. Tab *Compare 
 ## 2. Các bước cho một người học
 
 1. **Lịch sử:** khóa "đã học" (in_progress, completed), sắp theo thời gian. Trọng số wⱼ = 0,5^k, khóa gần nhất có w = 1.
-2. **Hồ sơ:** 4 chunk (ngành, mục tiêu nghề, sở thích, mô tả nghề O\*NET). Mỗi chunk có một vector e5 riêng, lưu cache trong DB.
+2. **Hồ sơ:** 3 chunk (ngành, mục tiêu nghề, sở thích). Văn bản của chunk mục tiêu nghề là **mô tả nghề O\*NET** của mã nghề đã chọn, không phải tên nghề (từ 08/12/2026, xem [RECOMMENDATION_RULES.md](RECOMMENDATION_RULES.md) §1). Mỗi chunk có một vector e5 riêng, lưu cache trong DB.
 3. **CF:**
    - ItemKNN `W·S` tính từ **mọi lượt học trong DB**. Có lượt học mới thì tự tính lại.
    - BPR-MF và NCF: người có trong dữ liệu huấn luyện dùng vector đã học. Người đăng ký mới dùng **fold-in**: giữ nguyên mô hình, tối ưu vector người theo đúng hàm mất mát, trong 200 bước.
@@ -41,11 +41,11 @@ Mỗi chế độ là một tab trên trang *Recommended for you*. Tab *Compare 
    - ô hồ sơ: điểm chunk hồ sơ × chunk khóa;
    - sau đó tính zₚ, rồi `z(Σ coefₚ · zₚ)`.
 5. **Xếp hạng:** mọi khóa chưa học, theo điểm của chế độ đang chọn. Nếu hòa điểm (người chưa có dữ liệu), khóa phổ biến hơn đứng trước.
-6. **Lọc:**
-   - khóa đã học;
-   - khóa đang ẩn;
-   - khóa chưa học khóa liền trước trong chuỗi (`spec_prev`);
-   - khóa trùng tên.
+6. **Tái xếp hạng** (chi tiết: [RECOMMENDATION_RULES.md](RECOMMENDATION_RULES.md)):
+   - loại khóa đã học, khóa đang ẩn, khóa trùng tên;
+   - **chuỗi:** khóa thứ n > 1 chỉ được gợi ý khi đã học khóa liền trước; khóa bị chặn được thay bằng bước kế tiếp của chuỗi;
+   - **kỹ năng đầu vào:** kỹ năng hiện có phải phủ đủ `yeu_cau_dau_vao`; khóa bị chặn được thay bằng khóa bắc cầu dạy kỹ năng còn thiếu;
+   - **cấp độ:** trong 2×k khóa hợp lệ điểm cao nhất, khóa vượt trình độ hiện tại (cấp độ cao nhất đã học) xếp sau; người mới: Beginner trước.
 7. **Giải thích:** xem mục 3.
 
 ## 3. Giải thích: mọi con số lấy từ chính phép tính xếp hạng
@@ -71,6 +71,10 @@ Trang *Pipeline Insights* có thêm:
 - benchmark kèm khoảng tin cậy.
 
 ## 4. Kết quả đánh giá trên dữ liệu của ứng dụng
+
+> Bảng dưới đo trên **178 khóa** (catalog trước 08/12/2026). Phiên bản đang phục vụ `hybrid-combsum-20261208-025307` mở rộng
+> mô hình này sang **4.014 khóa** (giữ nguyên tham số đã học, tính lại BM25 / e5 / giá trị fill) – metrics chép từ phiên
+> bản nguồn. Ảnh hưởng của catalog lớn đo riêng: [CATALOG_4K.md](CATALOG_4K.md) mục 4.
 
 **Thiết lập:**
 - Script: `build_hybrid.py`.

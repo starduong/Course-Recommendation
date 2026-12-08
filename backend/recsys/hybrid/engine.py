@@ -8,9 +8,29 @@ Luồng cho MỘT người học (mọi khóa chưa học là ứng viên – x�
     + ô chunk hồ sơ × chunk ứng viên → z từng ô → Σ coef·z (hồi quy logistic) → z.
  4. Ngữ nghĩa: như 3 với cosine e5-base-v2.
  5. CombSUM: z(Σ z của 5 thành phần) cho lai; z(Σ 3 CF) cho mô hình CF.
- 6. Lọc: khóa đã học, khóa đang ẩn, chưa học khóa liền trước trong chuỗi (spec_prev), trùng tên.
+ 6. Tái xếp hạng (luật sư phạm, config "tái xếp hạng"; yêu cầu 08/12/2026):
+    a. loại khóa đã học, khóa đang ẩn, trùng tên;
+    b. CHUỖI: khóa thứ n > 1 chỉ hợp lệ khi đã học khóa liền trước trong chuỗi → khóa bị chặn được thay bằng bước kế
+       tiếp của chuỗi (khóa có thứ tự nhỏ nhất chưa học);
+    c. KỸ NĂNG TIÊN QUYẾT: kỹ năng hiện có (kỹ năng đạt được của khóa đã học) phải phủ ≥ PREREQ_MIN_COVERAGE kỹ năng
+       yêu cầu (yeu_cau_dau_vao) → khóa bị chặn được thay bằng khóa "bắc cầu" dạy kỹ năng còn thiếu (trong
+       SUBSTITUTE_WINDOW vị trí đầu). Khóa trong chuỗi đã học khóa liền trước: tiên quyết = khóa liền trước (đã đáp ứng);
+    d. CẤP ĐỘ: LEVEL_POOL × k khóa hợp lệ điểm cao nhất → khóa vượt trình độ hiện tại (cấp độ cao nhất đã học) xếp
+       sau, cấp độ càng cao càng sau; khóa không vượt trình độ giữ thứ tự điểm → cắt k (người mới: Beginner → Mixed →
+       Intermediate → Advanced).
+    Khóa thay thế (b, c) phải nằm trong SUBSTITUTE_WINDOW vị trí đầu theo điểm.
  7. Giải thích: đóng góp từng thành phần + bằng chứng: khóa đã học liên quan, số người học cùng,
     cặp chunk đóng góp lớn nhất (từ khóa chung / cosine) – mọi con số lấy đúng từ phép tính xếp hạng.
+
+Catalog lớn (4.014 khóa, 07/12/2026): ma trận chunk × chunk KHÔNG tính sẵn (72 ma trận n×n ≈ 4,6 GB) – mỗi request chỉ
+tính các hàng của khóa trong lịch sử (`pair_rows`), giá trị fill của từng cặp (trung bình toàn ma trận, như `fill`)
+đọc từ rec_model_versions.config["pair_fill"] → kết quả GIỐNG HỆT bản tính sẵn.
+BPR-MF / NCF chỉ có vector cho n_cf khóa có lượt học lúc huấn luyện; khóa ngoài phạm vi (khóa mới, chưa ai học) không
+có điểm → NaN → z = 0 (trung lập) sau `zt`, không bị phạt cũng không được cộng.
+ItemKNN: khóa CHƯA CÓ AI HỌC (pop = 0 trong snapshot lượt học) cũng là "không có dữ liệu" → NaN → z = 0. Nếu để 0 thật,
+hàng nghìn số 0 làm độ lệch chuẩn rất nhỏ → mọi khóa có người học chung bị kẹp z = 10 → ItemKNN mất thứ tự (đo được:
+nDCG@10 chế độ CF giảm 0,34 trên catalog 4.014 khóa). Chế độ CF thuần không chấm được các khóa này → xếp sau mọi khóa
+có điểm CF (lai vẫn dùng z = 0 trung lập để khóa mới cạnh tranh bằng từ vựng / ngữ nghĩa).
 """
 from __future__ import annotations
 
@@ -26,7 +46,7 @@ import scipy.sparse as sp
 
 from . import cf as CF
 from . import config as C
-from .core import agg, fill, recency_weights, zt
+from .core import agg, recency_weights, zt
 
 log = logging.getLogger(__name__)
 
@@ -60,21 +80,24 @@ class HybridBundle:
     cf_users: dict[int, int]
     tokenizer: dict
     embedding_model: str
+    pair_fill: dict[str, dict[tuple[str, str], float]] = field(default_factory=dict)   # fam → (a, b) → giá trị fill
     # tính lúc nạp
     Q: dict[str, sp.csr_matrix] = field(default_factory=dict)
-    G: dict[str, dict[tuple[str, str], np.ndarray]] = field(default_factory=dict)
 
     def __post_init__(self):
         for k, Dk in self.D.items():
             q = Dk.copy().astype(np.float32)
             q.data[:] = 1
             self.Q[k] = q.tocsr()
+        # chunk hồ sơ theo ĐÚNG phiên bản đang nạp (phiên bản cũ có thêm "career_desc")
+        self.profile_keys = tuple(dict.fromkeys(f["q"] for fs in self.features.values() for f in fs if f["side"] == "profile"))
         keys = list(C.COURSE_KEYS)
-        self.G = {
-            "lexical": {(a, b): fill((self.Q[a] @ self.D[b].T).toarray().astype(np.float32), self.HAS[a], self.HAS[b])
-                        for a in keys for b in keys},
-            "semantic": {(a, b): fill(self.E[a] @ self.E[b].T, self.HAS[a], self.HAS[b]) for a in keys for b in keys},
-        }
+        for fam in ("lexical", "semantic"):
+            have = self.pair_fill.setdefault(fam, {})
+            for a in keys:
+                for b in keys:
+                    if (a, b) not in have:          # phiên bản cũ chưa lưu → tính một lần theo khối
+                        have[(a, b)] = pair_fill_value(self, fam, a, b)
         from sklearn.feature_extraction.text import CountVectorizer
         tok = {k: (tuple(v) if isinstance(v, list) else v) for k, v in self.tokenizer.items() if k not in ("min_df", "max_df")}
         self.vectorizer = CountVectorizer(dtype=np.float32, vocabulary={t: j for j, t in enumerate(self.vocab)}, **tok)
@@ -82,6 +105,41 @@ class HybridBundle:
     @property
     def n_items(self) -> int:
         return len(self.course_ids)
+
+    @property
+    def n_cf(self) -> int:
+        """Số khóa BPR-MF / NCF có vector (các khóa đầu catalog, vector_index < n_cf)."""
+        return int(self.bpr.I.num_embeddings) if self.bpr is not None else 0
+
+    def raw_rows(self, fam: str, a: str, b: str, rows) -> np.ndarray:
+        """Điểm thô chunk a (các khóa `rows`) × chunk b (mọi khóa): BM25 nhị phân(a)·D_b hoặc cosine e5."""
+        rows = np.asarray(rows, dtype=np.int64)
+        if fam == "lexical":
+            return (self.Q[a][rows] @ self.D[b].T).toarray().astype(np.float32)
+        return (self.E[a][rows] @ self.E[b].T).astype(np.float32)
+
+    def pair_rows(self, fam: str, a: str, b: str, rows) -> np.ndarray:
+        """= fill(G_fam[a,b], HAS[a], HAS[b])[rows] mà không dựng cả ma trận n×n."""
+        rows = np.asarray(rows, dtype=np.int64)
+        G = self.raw_rows(fam, a, b, rows)
+        m = self.HAS[a][rows][:, None] & self.HAS[b][None, :]
+        if (~m).any():
+            G[~m] = self.pair_fill[fam][(a, b)]
+        return G
+
+
+def pair_fill_value(B: "HybridBundle", fam: str, a: str, b: str, block: int = 512) -> float:
+    """Trung bình các ô có giá trị của G[a,b] (đúng giá trị `fill` của core) – tính theo khối hàng để tiết kiệm RAM."""
+    ra = np.where(B.HAS[a])[0]
+    hb = B.HAS[b]
+    if not len(ra) or not hb.any():
+        return 0.0
+    tot, cnt = 0.0, 0
+    for s0 in range(0, len(ra), block):
+        G = B.raw_rows(fam, a, b, ra[s0:s0 + block])[:, hb]
+        tot += float(G.sum(dtype=np.float64))
+        cnt += G.size
+    return tot / cnt
 
 
 @dataclass
@@ -103,7 +161,7 @@ class CourseMeta:
 @dataclass
 class HybridContext:
     history: list[tuple[str, str]] = field(default_factory=list)       # (course_id, 'YYYY-MM-DD')
-    profile_chunks: dict[str, str] = field(default_factory=dict)       # field / career / interests / career_desc
+    profile_chunks: dict[str, str] = field(default_factory=dict)       # field / career (mô tả nghề O*NET) / interests
     profile_vecs: dict[str, np.ndarray] = field(default_factory=dict)  # e5 của từng chunk hồ sơ
     dataset_user_id: int | None = None
     interests: list[str] = field(default_factory=list)
@@ -124,10 +182,15 @@ class HybridEngine:
         self.by_id = {c.course_id: c for c in self.cat}
         self.n = bundle.n_items
         self.cfm = (S, pop, co)     # snapshot CF trực tuyến – thay NGUYÊN KHỐI (set_cf), mỗi request đọc một lần
-        pos = {(c.series, c.series_order): c.idx for c in self.cat if c.series and c.series_order}
-        self.predecessor = {c.idx: pos.get((c.series, c.series_order - 1)) for c in self.cat
-                            if c.prereq_source == "spec_prev" and c.series and c.series_order and c.series_order > 1}
-        self.predecessor = {k: v for k, v in self.predecessor.items() if v is not None}
+        # chuỗi: thứ tự khóa trong từng chuỗi; khóa liền trước = khóa đứng ngay trước trong chuỗi (MỌI khóa thứ n > 1,
+        # không chỉ khóa có nguồn tiên quyết spec_prev)
+        self.series: dict[str, list[int]] = {}
+        for c in sorted((c for c in self.cat if c.series and c.series_order), key=lambda c: (c.series, c.series_order, c.idx)):
+            self.series.setdefault(c.series, []).append(c.idx)
+        self.predecessor = {lst[j]: lst[j - 1] for lst in self.series.values() for j in range(1, len(lst))}
+        self.req = [frozenset(_norm(x) for x in c.required if x.strip()) for c in self.cat]
+        self.teach = [frozenset(_norm(x) for x in c.skills if x.strip()) for c in self.cat]
+        self.level_rank = np.array([C.LEVEL_RANK.get((c.level or "").upper(), C.LEVEL_UNKNOWN_RANK) for c in self.cat])
         self._fold_cache: OrderedDict[str, dict[str, np.ndarray]] = OrderedDict()
         self._lock = threading.Lock()
         log.info("Hybrid engine %s: %d khóa, %d thuật ngữ, %d ô từ vựng / %d ô ngữ nghĩa, CF người: %d",
@@ -153,38 +216,51 @@ class HybridEngine:
         dates = {self.by_id[cid].idx: d for d, cid in h}
         return order, w, [dates[i] for i in order]
 
+    def _pad(self, v: np.ndarray) -> np.ndarray:
+        """Điểm BPR/NCF (n_cf khóa) → n khóa; khóa ngoài mô hình = NaN (→ z = 0 sau zt)."""
+        if len(v) == self.n:
+            return v.astype(np.float32)
+        out = np.full(self.n, np.nan, np.float32)
+        out[:len(v)] = v
+        return out
+
     def _cf_latent(self, ctx: HybridContext, hidx: list[int]) -> tuple[dict[str, np.ndarray], str]:
         B = self.B
         if ctx.dataset_user_id is not None and ctx.dataset_user_id in B.cf_users:
             u = [B.cf_users[ctx.dataset_user_id]]
-            return {"bpr": B.bpr.score_all(u)[0], "ncf": B.ncf.score_all(u)[0]}, "trained"
-        if not hidx or B.bpr is None:
+            return {"bpr": self._pad(B.bpr.score_all(u)[0]), "ncf": self._pad(B.ncf.score_all(u)[0])}, "trained"
+        hcf = [i for i in hidx if i < B.n_cf]          # khóa mới không có vector trong BPR/NCF → không dùng để fold-in
+        if not hcf or B.bpr is None:
             return {"bpr": np.zeros(self.n, np.float32), "ncf": np.zeros(self.n, np.float32)}, "none"
-        key = f"{ctx.cache_key}:{','.join(map(str, sorted(hidx)))}"
+        key = f"{ctx.cache_key}:{','.join(map(str, sorted(hcf)))}"
         with self._lock:
             if key in self._fold_cache:
                 self._fold_cache.move_to_end(key)
                 return self._fold_cache[key], "fold_in"
-        out = {"bpr": CF.fold_in_bpr(B.bpr, hidx), "ncf": CF.fold_in_ncf(B.ncf, hidx)}
+        out = {"bpr": self._pad(CF.fold_in_bpr(B.bpr, hcf)), "ncf": self._pad(CF.fold_in_ncf(B.ncf, hcf))}
         with self._lock:
             self._fold_cache[key] = out
             while len(self._fold_cache) > 512:
                 self._fold_cache.popitem(last=False)
         return out, "fold_in"
 
-    def _family(self, fam: str, Wd: np.ndarray, seen: np.ndarray, ctx: HybridContext):
-        """→ (z của họ, chi tiết từng ô: [(feature, z_row)]) – Σ coef·z rồi chuẩn hóa z (logreg của notebook)."""
+    def _family(self, fam: str, Wd: np.ndarray, seen: np.ndarray, ctx: HybridContext, hidx: list[int], Grows: dict):
+        """→ (z của họ, chi tiết từng ô: [(feature, z_row)]) – Σ coef·z rồi chuẩn hóa z (logreg của notebook).
+        Grows[(a, b)] nhận các hàng G[a,b][hidx] (dùng lại cho phần giải thích)."""
         B = self.B
+        Wh = Wd[:, hidx]
         rows, total = [], np.zeros((1, self.n), np.float32)
         qvec = None
         if fam == "lexical":
-            texts = [ctx.profile_chunks.get(h, "") for h in C.PROFILE_KEYS]
+            texts = [ctx.profile_chunks.get(h, "") for h in B.profile_keys]
             qm = B.vectorizer.transform(texts).tocsr()
             qm.data[:] = 1
-            qvec = {h: qm.getrow(j) for j, h in enumerate(C.PROFILE_KEYS)}
+            qvec = {h: qm.getrow(j) for j, h in enumerate(B.profile_keys)}
         for f in B.features[fam]:
             if f["side"] == "course":
-                S = agg(B.G[fam][(f["q"], f["d"])], Wd, f["agg"])
+                Gh = B.pair_rows(fam, f["q"], f["d"], hidx)
+                Grows[(f["q"], f["d"])] = Gh
+                S = agg(Gh, Wh, f["agg"])
             else:
                 h, b = f["q"], f["d"]
                 has_q = bool(ctx.profile_chunks.get(h))
@@ -211,74 +287,190 @@ class HybridEngine:
         seen = Wd > 0
         latent, cf_mode = self._cf_latent(ctx, hidx)
         S, pop, co = self.cfm
-        raw = {"itemknn": (Wd @ S)[0], "bpr": latent["bpr"], "ncf": latent["ncf"]}
+        knn = (Wd @ S)[0].astype(np.float32)
+        no_cf = pop <= 0                                        # chưa ai học (trong snapshot lượt học hiện tại)
+        knn[no_cf] = np.nan
+        raw = {"itemknn": knn, "bpr": latent["bpr"], "ncf": latent["ncf"]}
         Z = {k: zt(v[None], seen)[0] for k, v in raw.items()}
-        zl, lex_rows = self._family("lexical", Wd, seen, ctx)
-        zs, sem_rows = self._family("semantic", Wd, seen, ctx)
+        G = {"lexical": {}, "semantic": {}}
+        zl, lex_rows = self._family("lexical", Wd, seen, ctx, hidx, G["lexical"])
+        zs, sem_rows = self._family("semantic", Wd, seen, ctx, hidx, G["semantic"])
         Z["lexical"], Z["semantic"] = zl[0], zs[0]
-        return {"hidx": hidx, "hw": hw, "hdates": hdates, "Wd": Wd, "seen": seen, "raw": raw, "Z": Z,
+        cf_cold = no_cf & (np.arange(self.n) >= self.B.n_cf)    # không có bất kỳ tín hiệu CF nào
+        return {"hidx": hidx, "hw": hw, "hdates": hdates, "Wd": Wd, "seen": seen, "raw": raw, "Z": Z, "G": G, "cf_cold": cf_cold,
                 "rows": {"lexical": lex_rows, "semantic": sem_rows}, "cf_mode": cf_mode, "cfm": (S, pop, co)}
 
     @staticmethod
-    def mode_score(Z: dict[str, np.ndarray], seen: np.ndarray, mode: str) -> np.ndarray:
+    def mode_score(Z: dict[str, np.ndarray], seen: np.ndarray, mode: str, cf_cold: np.ndarray | None = None) -> np.ndarray:
         comps = C.MODES[mode]["components"]
         if len(comps) == 1:
             return Z[comps[0]]
-        return zt(np.sum([Z[c] for c in comps], 0)[None], seen)[0]
+        tot = np.sum([Z[c] for c in comps], 0)[None]
+        if cf_cold is not None and all(C.GROUP[c] == "cf" for c in comps) and cf_cold.any():
+            # CF thuần: chuẩn hóa z chỉ trên khóa có dữ liệu CF (khóa không dữ liệu làm lệch phân phối → kẹp z),
+            # rồi xếp khóa không có dữ liệu CF sau mọi khóa có điểm (vẫn trên khóa đã học)
+            s = zt(tot, seen | cf_cold[None])[0]
+            s[cf_cold & ~seen[0]] = -C.Z_CLIP + 1e-3
+            return s
+        return zt(tot, seen)[0]
 
     # ================================================================== gợi ý
+    def covered_skills(self, ctx: HybridContext, hidx) -> set[str]:
+        """Kỹ năng hiện có (chuẩn hóa): Knowledge & Skills của hồ sơ ∪ kỹ năng đạt được của khóa đã học."""
+        cov = {_norm(x) for x in ctx.current_skills if x.strip()}
+        for j in hidx:
+            cov |= self.teach[j]
+        return cov
+
+    def user_level(self, hidx) -> int:
+        """Trình độ hiện tại = cấp độ cao nhất trong các khóa đã học (0 = chưa học khóa nào)."""
+        return max((int(self.level_rank[j]) for j in hidx), default=0)
+
+    def level_tier(self, i: int, user_level: int) -> int:
+        """Bậc ưu tiên cấp độ: 0 nếu không vượt trình độ hiện tại, ngược lại = hạng cấp độ (cao hơn → sau hơn)."""
+        r = int(self.level_rank[i])
+        return 0 if r <= user_level else r
+
+    def next_in_series(self, series: str, hist: set[int]) -> int | None:
+        """Bước kế tiếp của chuỗi: khóa có thứ tự nhỏ nhất chưa học (mọi khóa trước nó đều đã học → hợp lệ theo chuỗi)."""
+        return next((j for j in self.series.get(series, ()) if j not in hist), None)
+
+    def gate(self, i: int, hist: set[int], covered: set[str], hidden: set[int] | None, apply_prereq: bool) -> dict | None:
+        """Luật chặn một khóa (None = hợp lệ). kind: hidden | chain | skills."""
+        c = self.cat[i]
+        if hidden and i in hidden:
+            return {"kind": "hidden", "reason": "Khóa học đang tạm ẩn khỏi hệ thống"}
+        if not apply_prereq:
+            return None
+        p = self.predecessor.get(i)
+        if p is not None:
+            if p not in hist:
+                first = self.next_in_series(c.series, hist)
+                return {"kind": "chain", "predecessor": p, "next_step": first,
+                        "reason": f"Chưa học khóa trước trong chuỗi “{c.series}” (khóa {c.series_order}): "
+                                  f"{self.cat[p].title}"}
+            return None              # đã học khóa liền trước → tiên quyết của khóa trong chuỗi đã đáp ứng
+        req = self.req[i]
+        if req:
+            missing = req - covered
+            if missing and 1 - len(missing) / len(req) < C.PREREQ_MIN_COVERAGE - 1e-9:
+                names = [x for x in c.required if _norm(x) in missing]
+                return {"kind": "skills", "missing": names,
+                        "reason": f"Chưa đáp ứng yêu cầu đầu vào: thiếu {len(names)}/{len(req)} kỹ năng "
+                                  f"({', '.join(names[:4])}{'…' if len(names) > 4 else ''})"}
+        return None
+
     def recommend(self, ctx: HybridContext, k: int = 10, mode: str = C.DEFAULT_MODE, insights: bool = False,
-                  apply_prereq: bool = True, hidden: set[int] | None = None) -> dict:
+                  apply_prereq: bool = True, hidden: set[int] | None = None, explain_top: int | None = None,
+                  explain_idx: set[int] | None = None, level_order: bool = True, precomputed: dict | None = None) -> dict:
+        """explain_top / explain_idx: chỉ dựng giải thích cho Top-`explain_top` và các khóa `explain_idx`; khóa khác chỉ
+        có idx, rank, vị trí, điểm (k lớn – vd. thứ hạng đầy đủ trong manual test trên catalog 4.014 khóa).
+        apply_prereq: luật chuỗi + kỹ năng tiên quyết; level_order: ưu tiên cấp độ thấp (mục 6 đầu tệp).
+        precomputed: kết quả `compute(ctx)` đã có (đánh giá nhiều biến thể luật trên cùng một lần chấm điểm)."""
         if mode not in C.MODES:
             raise ValueError(f"mode {mode!r} không hợp lệ")
         t0 = time.perf_counter()
         T: dict[str, float] = {}
-        X = self.compute(ctx)
+        X = precomputed if precomputed is not None else self.compute(ctx)
         T["scoring_ms"] = (time.perf_counter() - t0) * 1000
         t1 = time.perf_counter()
-        s = self.mode_score(X["Z"], X["seen"], mode)
+        s = self.mode_score(X["Z"], X["seen"], mode, X["cf_cold"])
         hist = set(X["hidx"])
         # thứ tự: điểm giảm dần; hòa điểm (vd. người mới chưa có dữ liệu) → khóa phổ biến hơn trước
         order = [int(i) for i in np.lexsort((-X["cfm"][1], -s)) if int(i) not in hist]
         T["fusion_ms"] = (time.perf_counter() - t1) * 1000
         m = len(order)
-        kept, filtered, titles = [], [], set()
+        pos_of = {i: p for p, i in enumerate(order)}
+        covered = self.covered_skills(ctx, X["hidx"])
+        pool_size = min(m, k * max(1, C.LEVEL_POOL)) if level_order else k
+        kept: list[tuple[int, int, dict | None]] = []          # (vị trí theo điểm, idx, thay cho khóa nào)
+        filtered: list[dict] = []
+        chosen: set[int] = set()
+        titles: set[str] = set()
+        counts = {"hidden": 0, "chain": 0, "skills": 0, "duplicate": 0, "substituted": 0}
+
+        def ok(j: int) -> bool:
+            return (j not in hist and j not in chosen and _norm(self.cat[j].title) not in titles
+                    and self.gate(j, hist, covered, hidden, apply_prereq) is None)
+
+        def take(j: int, sub: dict | None = None) -> None:
+            chosen.add(j)
+            titles.add(_norm(self.cat[j].title))
+            kept.append((pos_of[j], j, sub))
+
         for pos, i in enumerate(order):
-            c = self.cat[i]
-            reason = None
-            if hidden and i in hidden:
-                reason = "Khóa học đang tạm ẩn khỏi hệ thống"
-            elif apply_prereq and i in self.predecessor and self.predecessor[i] not in hist:
-                reason = f"Chưa học khóa trước trong chuỗi “{c.series}”: {self.cat[self.predecessor[i]].title}"
-            elif _norm(c.title) in titles:
-                reason = "Trùng lặp với một khóa đã có trong danh sách"
-            if reason:
-                if len(filtered) < 50:
-                    filtered.append({"idx": i, "position": pos + 1, "reason": reason, "score": float(s[i])})
-                continue
-            titles.add(_norm(c.title))
-            kept.append((pos, i))
-            if len(kept) >= k and not insights:
+            full = len(kept) >= pool_size
+            if full and not insights:
                 break
+            if i in chosen:
+                continue                                     # đã vào danh sách (làm khóa thay thế)
+            c = self.cat[i]
+            g = self.gate(i, hist, covered, hidden, apply_prereq)
+            if g is None and _norm(c.title) in titles:
+                g = {"kind": "duplicate", "reason": "Trùng lặp với một khóa đã có trong danh sách"}
+            if g is None:
+                if not full:
+                    take(i)
+                continue
+            counts[g["kind"]] += 1
+            rep_ = None
+            if not full and g["kind"] in ("chain", "skills"):
+                if g["kind"] == "chain":
+                    j = g["next_step"]
+                    rep_ = j if j is not None and pos_of.get(j, m) < C.SUBSTITUTE_WINDOW and ok(j) else None
+                else:                                        # khóa bắc cầu: dạy ít nhất 1 kỹ năng còn thiếu
+                    miss = {_norm(x) for x in g["missing"]}
+                    rep_ = next((j for j in order[:C.SUBSTITUTE_WINDOW] if self.teach[j] & miss and ok(j)), None)
+                if rep_ is not None:
+                    counts["substituted"] += 1
+                    taught = [x for x in g.get("missing", []) if _norm(x) in self.teach[rep_]]
+                    take(rep_, {"idx": i, "course_id": c.course_id, "title": c.title, "kind": g["kind"],
+                                "reason": g["reason"], "skills_covered": taught})
+            if len(filtered) < 50:
+                filtered.append({"idx": i, "position": pos + 1, "reason": g["reason"], "kind": g["kind"],
+                                 "score": float(s[i]), "missing_skills": g.get("missing", [])[:10],
+                                 "replaced_by": None if rep_ is None else self.cat[rep_].title})
+        # cấp độ: khóa vượt trình độ hiện tại xếp sau (cấp càng cao càng sau); khóa không vượt trình độ cùng bậc 0;
+        # trong một bậc giữ thứ tự chọn (điểm; khóa thay thế ở đúng chỗ khóa bị chặn)
+        pool = kept[:pool_size]
+        user_level = self.user_level(X["hidx"])
+        if level_order:
+            pool = [t for _, t in sorted(enumerate(pool), key=lambda e: (self.level_tier(e[1][1], user_level), e[0]))]
+        final = pool[:k]
+        T["rerank_ms"] = (time.perf_counter() - t1) * 1000 - T["fusion_ms"]
         t2 = time.perf_counter()
         ec = self._explain_context(ctx, X)
-        items = [self._explain(i, rank, pos, m, s, X, mode, ec) for rank, (pos, i) in enumerate(kept[:k], 1)]
+        items = []
+        for rank, (pos, i, sub) in enumerate(final, 1):
+            if explain_top is None or rank <= explain_top or (explain_idx and i in explain_idx):
+                it = self._explain(i, rank, pos, m, s, X, mode, ec)
+            else:
+                it = {"idx": i, "course_id": self.cat[i].course_id, "rank": rank, "position_before_rerank": pos + 1,
+                      "score": float(s[i])}
+            it["substitute_for"] = sub
+            it["level"] = self.cat[i].level
+            items.append(it)
         T["explain_ms"] = (time.perf_counter() - t2) * 1000
         T["total_ms"] = (time.perf_counter() - t0) * 1000
         comps = C.MODES[mode]["components"]
-        has_profile = any(ctx.profile_chunks.get(h) for h in C.PROFILE_KEYS)
+        has_profile = any(ctx.profile_chunks.get(h) for h in self.B.profile_keys)
         out = {
             "mode": mode, "items": items, "n_candidates": m, "n_history": len(X["hidx"]),
             "n_filtered_seen": len(X["hidx"]),
-            "n_filtered_prereq": sum(1 for f in filtered if f["reason"].startswith("Chưa học")),
+            "n_filtered_prereq": counts["chain"] + counts["skills"],
+            "rerank": {"apply_prereq": apply_prereq, "level_order": level_order, "pool": len(pool),
+                       "user_level": next((k_ for k_, v in C.LEVEL_RANK.items() if v == user_level), None),
+                       "prereq_min_coverage": C.PREREQ_MIN_COVERAGE, "n_known_skills": len(covered),
+                       "blocked": {kk: v for kk, v in counts.items() if kk != "substituted"},
+                       "substituted": counts["substituted"], "complete_scan": bool(insights)},
             "weights": {c: 1.0 for c in comps},
             "active_components": [c for c in comps if np.ptp(X["Z"][c][~X["seen"][0]]) > 1e-6] if m else [],
             "timings": T, "cold_start": len(X["hidx"]) == 0, "has_profile_vector": has_profile,
-            "has_profile": has_profile, "profile_chunks": [h for h in C.PROFILE_KEYS if ctx.profile_chunks.get(h)],
+            "has_profile": has_profile, "profile_chunks": [h for h in self.B.profile_keys if ctx.profile_chunks.get(h)],
             "ncf_available": X["cf_mode"] != "none", "cf_mode": X["cf_mode"],
         }
         if insights:
-            out["insights"] = self._insights(ctx, X, s, mode, kept, filtered, k)
+            out["insights"] = self._insights(ctx, X, s, mode, final, pool, filtered, k)
         return out
 
     # ================================================================== giải thích
@@ -292,7 +484,7 @@ class HybridEngine:
             if cj.series and cj.series_order:
                 series_done[cj.series] = max(series_done.get(cj.series, 0), cj.series_order)
         career = None
-        for h in ("career_desc", "career"):
+        for h in ("career", "career_desc"):          # "career" = mô tả nghề O*NET; "career_desc": phiên bản cũ
             v = ctx.profile_vecs.get(h)
             if v is not None and ctx.profile_chunks.get(h):
                 parts = [self.B.E[b] @ v for b in ("skills", "learn", "description")]
@@ -312,12 +504,13 @@ class HybridEngine:
         a = arr[mask]
         return float((a < arr[i]).mean() * 100) if a.size else 0.0
 
-    def _best_source(self, G: np.ndarray, i: int, hidx, hw) -> tuple[int | None, float]:
+    def _best_source(self, Gh: np.ndarray, i: int, hidx, hw) -> tuple[int | None, float]:
+        """Gh[t] = hàng của khóa đã học hidx[t] → (khóa đóng góp lớn nhất w·G, giá trị G)."""
         if not hidx:
             return None, 0.0
-        vals = np.array([hw[t] * G[j, i] for t, j in enumerate(hidx)])
+        vals = np.array([hw[t] * Gh[t, i] for t in range(len(hidx))])
         t = int(np.argmax(vals))
-        return hidx[t], float(G[hidx[t], i])
+        return hidx[t], float(Gh[t, i])
 
     def shared_terms(self, a_row: sp.csr_matrix, b: str, i: int, n: int = 5) -> list[str]:
         """Thuật ngữ có trong chunk truy vấn VÀ chunk b của khóa i, xếp theo trọng số BM25 của khóa i."""
@@ -347,7 +540,7 @@ class HybridEngine:
               "query_label": C.LABEL_VI[f["q"]], "doc_label": C.LABEL_VI[b], "coef": round(f["coef"], 4),
               "z": round(z_i, 3), "contribution": round(f["coef"] * z_i, 4), "doc_snippet": self._snippet(b, i)}
         if f["side"] == "course":
-            j, val = self._best_source(self.B.G[fam][(f["q"], b)], i, X["hidx"], X["hw"])
+            j, val = self._best_source(X["G"][fam][(f["q"], b)], i, X["hidx"], X["hw"])
             if j is None:
                 return ev
             ev.update({"from_course_key": self.cat[j].course_id, "from_course": self.cat[j].title,
@@ -396,14 +589,15 @@ class HybridEngine:
         comps = {}
         for comp in C.MODES[mode]["components"]:
             z = float(Z[comp][i])
-            comps[comp] = {"weight": 1.0, "raw": float(raw[comp][i]) if comp in raw else z, "z": z, "contribution": z,
+            r_ = float(raw[comp][i]) if comp in raw else z
+            comps[comp] = {"weight": 1.0, "raw": r_ if np.isfinite(r_) else None, "z": z, "contribution": z,
                            "label": C.COMPONENT_LABELS[comp], "group": C.GROUP[comp]}
         groups: dict[str, float] = {}
         for comp, v in comps.items():
             groups[v["group"]] = groups.get(v["group"], 0.0) + v["contribution"]
         reasons = []
         if "itemknn" in comps and comps["itemknn"]["contribution"] > 0:
-            j, sim = self._best_source(X["cfm"][0], i, hidx, hw)
+            j, sim = self._best_source(X["cfm"][0][hidx], i, hidx, hw) if hidx else (None, 0.0)
             if j is not None and sim > 0:
                 n_both = int(X["cfm"][2][j, i])
                 reasons.append({"component": "itemknn", "contribution": comps["itemknn"]["contribution"],
@@ -473,7 +667,7 @@ class HybridEngine:
         return f"{_cap(ev['query_label'])} của bạn gần nghĩa với {dl} của khóa này (cosine {ev['cosine']:.2f}{top})"
 
     # ================================================================== insights (Technical Demo)
-    def _insights(self, ctx, X, s, mode, kept, filtered, k):
+    def _insights(self, ctx, X, s, mode, final, pool, filtered, k):
         unseen = ~X["seen"][0]
         comps = C.MODES[mode]["components"]
 
@@ -486,18 +680,22 @@ class HybridEngine:
         for c_ in C.COMPONENTS:
             v = X["Z"][c_][unseen]
             r = (X["raw"][c_] if c_ in X["raw"] else X["Z"][c_])[unseen]
+            r = r[np.isfinite(r)]                     # BPR/NCF: khóa ngoài mô hình = NaN
             stats[c_] = {"label": C.COMPONENT_LABELS[c_], "group": C.GROUP[c_], "weight": 1.0 if c_ in comps else 0.0,
                          "active": bool(v.size and np.ptp(v) > 1e-6), "mean": float(r.mean()) if r.size else 0.0,
                          "std": float(r.std()) if r.size else 0.0, "min": float(r.min()) if r.size else 0.0,
                          "max": float(r.max()) if r.size else 0.0, "top": top(X["Z"][c_], 5)}
-        kept_set = {i for _, i in kept[:k]}
+        final_rank = {i: r for r, (_, i, _) in enumerate(final, 1)}
+        pool_set = {i for _, i, _ in pool}
         order = [int(i) for i in np.lexsort((-X["cfm"][1], -s)) if unseen[i]][:max(20, k + 5)]
         filt = {f["idx"]: f["reason"] for f in filtered}
+        status = lambda i: ("selected" if i in final_rank else "filtered" if i in filt  # noqa: E731
+                            else "level_deferred" if i in pool_set else "below_cutoff")
         table = [{"idx": i, "course_id": self.cat[i].course_id, "title": self.cat[i].title, "score": float(s[i]),
                   "z": {c_: float(X["Z"][c_][i]) for c_ in C.COMPONENTS},
                   "contribution": {c_: float(X["Z"][c_][i]) for c_ in comps},
-                  "status": "selected" if i in kept_set else ("filtered" if i in filt else "below_cutoff"),
-                  "filter_reason": filt.get(i)} for i in order]
+                  "level": self.cat[i].level, "final_rank": final_rank.get(i),
+                  "status": status(i), "filter_reason": filt.get(i)} for i in order]
         fusion = {}
         for fam in ("lexical", "semantic"):
             rows = sorted(X["rows"][fam], key=lambda r: -abs(r[0]["coef"]))
@@ -511,7 +709,7 @@ class HybridEngine:
         return {
             "learner_representation": {
                 "profile_chunks": [{"key": h, "label": C.LABEL[h], "text": ctx.profile_chunks.get(h, ""),
-                                    "has_vector": h in ctx.profile_vecs} for h in C.PROFILE_KEYS],
+                                    "has_vector": h in ctx.profile_vecs} for h in self.B.profile_keys],
                 "model": self.B.embedding_model, "vector_dim": C.SEM_DIM, "cf_mode": X["cf_mode"],
                 "history": [{"idx": j, "course_id": self.cat[j].course_id, "title": self.cat[j].title, "date": d,
                              "recency_weight": float(w)} for j, w, d in zip(X["hidx"], X["hw"], X["hdates"])],

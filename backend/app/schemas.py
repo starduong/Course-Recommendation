@@ -74,7 +74,8 @@ class ProfileIn(BaseModel):
     - gửi mã đã chọn: field_isced_code (ISCED-F 2013, 4 số, ≠ 9999), career_onet_code (O*NET-SOC 2019) hoặc chỉ
       career_soc_major (nhóm nghề lớn); field_of_study / career_goal được máy chủ đặt bằng TÊN CHUẨN của mã;
     - chỉ gửi chữ (field_of_study / career_goal): chấp nhận khi khớp tất định (quy ước, trùng tên, bảng tra),
-      ngược lại trả 422 `taxonomy_unresolved` kèm danh sách ứng viên.
+      ngược lại trả 422 `taxonomy_unresolved` kèm danh sách ứng viên;
+    - chữ cũ ngoài danh mục (legacy_text) không được giữ: gửi lại đúng chữ đó cũng trả 422 – phải chọn lại hoặc để trống.
     """
     field_of_study: str | None = Field(default=None, max_length=255)
     field_isced_code: str | None = Field(default=None, pattern=r"^\d{4}$")

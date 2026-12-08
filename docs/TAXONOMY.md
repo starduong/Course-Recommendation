@@ -18,6 +18,14 @@ Bây giờ hai ô này bị **ràng buộc theo danh mục chuẩn**, giống c�
 
 Người học vẫn **gõ tự do để tìm**, nhưng chỉ lưu được giá trị **đã chọn trong danh sách**.
 
+**Siết chặt (08/12/2026):**
+
+- Chữ tự do chỉ được nhận khi khớp tất định **đúng một mục** của danh mục (trùng tên, mã, chức danh thay thế duy nhất, quy ước, bảng tra). Mọi trường hợp khác trả 422 kèm danh sách ứng viên.
+- Chữ cũ chưa có mã (`legacy_text`) **không còn được giữ khi lưu**: gửi lại đúng chữ đó cũng bị 422. Giao diện chặn nút Save, đưa người học về bước *Field & Career* để chọn lại hoặc xóa.
+- Ô tìm kiếm báo *"Chưa chọn – chữ gõ tự do không được lưu"* khi người học gõ mà chưa chọn mục nào.
+- Giá trị chưa có mã **không được đưa vào mô hình gợi ý**: không tạo chunk hồ sơ, cả lúc huấn luyện lẫn lúc phục vụ. Hiện có 9 ngành và 14 mục tiêu của tài khoản dataset ở trạng thái này; dữ liệu gốc vẫn giữ nguyên trong DB.
+- Văn bản đưa vào mô hình cho mục tiêu nghề là **mô tả nghề O\*NET** của mã đã chọn, không phải tên nghề ([RECOMMENDATION_RULES.md](RECOMMENDATION_RULES.md) §1).
+
 ## 2. Quy trình: giống notebook, chỉ khác người phân xử
 
 | Bước | Notebook (gom dữ liệu cũ)                         | Web app (người học nhập mới)                                     |

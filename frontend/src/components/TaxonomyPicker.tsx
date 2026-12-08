@@ -9,7 +9,8 @@ import type { IscedField, OnetOccupation, SocMajor, TaxonomyMatch } from '@/type
  * Ô chọn có ràng buộc danh mục (docs/TAXONOMY.md):
  * - Ngành học → 1 mã ISCED-F 2013 detailed (109 mã chọn được; 9999 "Field unknown" bị loại).
  * - Mục tiêu nghề → 1 nghề O*NET-SOC 2019, hoặc chỉ 1 nhóm nghề lớn SOC major khi không có nghề phù hợp.
- * Người học gõ tự do để TÌM, nhưng chỉ lưu được giá trị đã CHỌN trong danh sách – giống bước "người phân xử"
+ * Người học gõ tự do để TÌM, nhưng chỉ lưu được giá trị đã CHỌN trong danh sách (máy chủ từ chối chữ ngoài danh mục,
+ * kể cả chữ cũ của hồ sơ trước khi ràng buộc) – giống bước "người phân xử"
  * của notebook, chỉ khác là người học chọn thay cho LLM.
  */
 
@@ -115,6 +116,11 @@ function SearchBox({ placeholder, initial, loading, options, extra, onQuery, onC
           ))}
           {extra}
         </div>
+      )}
+      {!open && q.trim() && (
+        <p className="mt-1.5 flex items-center gap-1.5 text-xs text-amber-700">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />Chưa chọn – chữ gõ tự do không được lưu. Hãy chọn một mục trong danh sách.
+        </p>
       )}
     </div>
   )

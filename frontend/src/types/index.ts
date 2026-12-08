@@ -210,7 +210,17 @@ export interface RecItem {
   profile_percentile: number | null
   career_alignment: { cosine: number; percentile: number; level: 'Cao' | 'Trung bình' | 'Thấp' } | null
   context?: { next_in_series: boolean; series: string | null; series_order: number | null; level: string | null; n_history: number }
+  /** Khóa này được đưa vào THAY CHO một khóa bị chặn (chuỗi: bước kế tiếp; kỹ năng: khóa bắc cầu dạy kỹ năng còn thiếu). */
+  substitute_for: RecSubstitute | null
+  level: string | null
   course: CourseCard
+}
+
+export interface RecSubstitute { idx: number; course_id: string; title: string; kind: 'chain' | 'skills'; reason: string; skills_covered: string[] }
+
+export interface RerankInfo {
+  apply_prereq: boolean; level_order: boolean; pool: number; prereq_min_coverage: number; n_known_skills: number; user_level: string | null
+  blocked: { hidden: number; chain: number; skills: number; duplicate: number }; substituted: number; complete_scan: boolean
 }
 
 export interface NotebookRef { val_ndcg10: number; test_ndcg10: number; test_hr10: number; test_mrr: number }
@@ -248,9 +258,13 @@ export interface Insights {
   ranking: {
     idx: number; id: number; course_id: string; title: string; score: number
     z: Record<ComponentKey, number>; contribution: Record<ComponentKey, number>
-    status: 'selected' | 'filtered' | 'below_cutoff'; filter_reason: string | null
+    level: string | null; final_rank: number | null
+    status: 'selected' | 'filtered' | 'level_deferred' | 'below_cutoff'; filter_reason: string | null
   }[]
-  filtered: { idx: number; id: number; course_id: string; title: string; position: number; reason: string; score: number }[]
+  filtered: {
+    idx: number; id: number; course_id: string; title: string; position: number; reason: string; score: number
+    kind: 'hidden' | 'chain' | 'skills' | 'duplicate'; missing_skills: string[]; replaced_by: string | null
+  }[]
   fusion: Record<'lexical' | 'semantic', { side: 'course' | 'profile'; query: string; doc: string; query_label: string; doc_label: string; agg: string | null; coef: number; active: boolean }[]>
   model_version: string
 }
@@ -264,6 +278,7 @@ export interface RecResponse {
   n_candidates: number
   n_history: number
   n_filtered_prereq: number
+  rerank: RerankInfo
   weights: Partial<Record<ComponentKey, number>>
   active_components: ComponentKey[]
   timings: Record<string, number>

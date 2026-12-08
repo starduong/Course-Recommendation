@@ -82,8 +82,15 @@ def test_new_user_full_flow(client):
     assert client.post("/api/me/courses", headers=h, json={"course_id": cid, "status": "completed", "rating": 5}).status_code == 201
     r2 = client.get("/api/recommendations?k=10", headers=h).json()
     assert cid not in {it["course"]["id"] for it in r2["items"]}
-    assert {"itemknn", "bpr", "ncf", "lexical", "semantic"} <= set(r2["active_components"]) and r2["n_history"] == 1
-    assert r2["cf_mode"] == "fold_in"   # người đăng ký mới: BPR/NCF ước lượng vector từ lịch sử
+    assert {"lexical", "semantic"} <= set(r2["active_components"]) and r2["n_history"] == 1
+    # catalog 4.014 khóa: khóa id > 178 chưa có lượt học → không có tín hiệu CF (BPR/NCF trung lập, không fold-in được)
+    if cid > 178:
+        assert r2["cf_mode"] == "none" and not {"bpr", "ncf"} & set(r2["active_components"])
+    # học thêm một khóa có lượt học trong dữ liệu (id 1) → CF được kích hoạt
+    assert client.post("/api/me/courses", headers=h, json={"course_id": 1, "status": "completed", "rating": 5}).status_code == 201
+    r3 = client.get("/api/recommendations?k=10", headers=h).json()
+    assert {"itemknn", "bpr", "ncf", "lexical", "semantic"} <= set(r3["active_components"])
+    assert r3["cf_mode"] == "fold_in"   # người đăng ký mới: BPR/NCF ước lượng vector từ lịch sử
     # 4. lịch sử tương tác được ghi
     ev = {a["event_type"] for a in client.get("/api/me/activity", headers=h).json()["items"]}
     assert {"register", "profile_update", "recommend", "complete"} <= ev

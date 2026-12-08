@@ -69,7 +69,7 @@ function Pipeline({ d, fetching }: { d: RecResponse; fetching: boolean }) {
         ))}
       </Card>
 
-      <Step n={1} title="Learner Representation" info="Hồ sơ = 4 chunk riêng (ngành, mục tiêu nghề, sở thích, mô tả nghề O*NET), mỗi chunk một vector e5-base-v2. Lịch sử học → trọng số gần đây w = 0,5^k (k = số khóa học sau khóa đó).">
+      <Step n={1} title="Learner Representation" info="Hồ sơ = 3 chunk riêng (ngành, mục tiêu nghề, sở thích), mỗi chunk một vector e5-base-v2; văn bản của mục tiêu nghề là mô tả nghề O*NET (không phải tên nghề). Lịch sử học → trọng số gần đây w = 0,5^k (k = số khóa học sau khóa đó).">
         <div className="grid gap-4 lg:grid-cols-2">
           <Card className="p-5">
             {lr.profile_chunks.some((c) => c.text) ? (<div className="space-y-3">
@@ -148,7 +148,10 @@ function Pipeline({ d, fetching }: { d: RecResponse; fetching: boolean }) {
                   <td className="max-w-[260px] truncate px-3 py-2"><Link to={`/courses/${r.id}`} className={clsx('hover:text-brand-700', r.status === 'filtered' ? 'text-slate-400 line-through decoration-slate-300' : 'text-slate-700')}>{r.title}</Link></td>
                   {all.map((c) => <td key={c} className={clsx('px-3 py-2 text-right', !comps.includes(c) && 'opacity-40')}><ZCell z={r.z[c]} /></td>)}
                   <td className="px-3 py-2 text-right font-mono font-medium tnum text-slate-900">{r.score.toFixed(3)}</td>
-                  <td className="py-2 pl-3 pr-5">{r.status === 'selected' ? <StatusDot tone="green">Top-K</StatusDot> : r.status === 'filtered' ? <span title={r.filter_reason ?? ''}><StatusDot tone="rose">Filtered</StatusDot></span> : <StatusDot tone="slate">Below Top-K</StatusDot>}</td>
+                  <td className="py-2 pl-3 pr-5">{r.status === 'selected' ? <StatusDot tone="green">Top-K · #{r.final_rank}</StatusDot>
+                    : r.status === 'filtered' ? <span title={r.filter_reason ?? ''}><StatusDot tone="rose">Filtered</StatusDot></span>
+                      : r.status === 'level_deferred' ? <span title={`Cấp độ ${r.level ?? 'không ghi'} – nhường chỗ cho khóa cấp độ thấp hơn`}><StatusDot tone="amber">Level deferred</StatusDot></span>
+                        : <StatusDot tone="slate">Below Top-K</StatusDot>}</td>
                 </tr>
               ))}
             </tbody>
@@ -156,8 +159,14 @@ function Pipeline({ d, fetching }: { d: RecResponse; fetching: boolean }) {
         </Card>
       </Step>
 
-      <Step n={6} title="Re-ranking" info={`Loại ${d.n_history} khóa đã học, khóa chưa học khóa liền trước trong chuỗi (spec_prev), khóa trùng lặp và khóa bị ẩn.`}>
+      <Step n={6} title="Re-ranking" info={`Loại ${d.n_history} khóa đã học, khóa bị ẩn, khóa trùng lặp; chặn khóa chưa học khóa liền trước trong chuỗi (thay bằng bước kế tiếp của chuỗi) và khóa chưa đủ kỹ năng đầu vào – kỹ năng hiện có phủ ≥ ${Math.round(d.rerank.prereq_min_coverage * 100)}% kỹ năng yêu cầu (thay bằng khóa bắc cầu dạy kỹ năng còn thiếu). Cuối cùng lấy ${d.rerank.pool} khóa hợp lệ điểm cao nhất, khóa vượt trình độ hiện tại (${d.rerank.user_level ?? "chưa học khóa nào"}) xếp sau, cắt Top-${d.items.length}.`}>
         <Card>
+          <div className="flex flex-wrap gap-x-5 gap-y-1 border-b border-slate-100 px-5 py-2.5 text-xs tnum text-slate-500">
+            <span>Chuỗi: <b className="text-slate-800">{d.rerank.blocked.chain}</b></span>
+            <span>Kỹ năng đầu vào: <b className="text-slate-800">{d.rerank.blocked.skills}</b> (bạn có {d.rerank.n_known_skills} kỹ năng)</span>
+            <span>Trùng / ẩn: <b className="text-slate-800">{d.rerank.blocked.duplicate + d.rerank.blocked.hidden}</b></span>
+            <span>Được thay thế: <b className="text-slate-800">{d.rerank.substituted}</b></span>
+          </div>
           {ins.filtered.length === 0 ? <EmptyState title="Nothing filtered at this step" /> : (
             <ul className="divide-y divide-slate-100">
               {ins.filtered.map((f) => (
@@ -166,6 +175,7 @@ function Pipeline({ d, fetching }: { d: RecResponse; fetching: boolean }) {
                   <div className="min-w-0">
                     <Link to={`/courses/${f.id}`} className="block truncate text-slate-700 hover:text-brand-700">{f.title}</Link>
                     <p className="mt-0.5 text-xs text-slate-500"><span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-rose-500 align-middle" />{f.reason}</p>
+                    {f.replaced_by && <p className="mt-0.5 text-xs text-sky-700">→ thay bằng “{f.replaced_by}”</p>}
                   </div>
                 </li>
               ))}
@@ -208,7 +218,7 @@ function Pipeline({ d, fetching }: { d: RecResponse; fetching: boolean }) {
 
       <section className="pl-11">
         <Card>
-          <CardHeader title={`Experimental results · ${d.experiment.name}`} meta={d.experiment.model_version ?? ''} info="scripts/build_hybrid.py tái lập quy trình DaiDien_MoHinh.ipynb trên dữ liệu của ứng dụng (14.237 người học, 178 khóa): khóa cuối của mỗi người là đáp án test, xếp hạng mọi khóa chưa học; cấu hình và hệ số chọn trên val. Dòng dưới: kết quả của notebook trên tập coursera để đối chiếu." />
+          <CardHeader title={`Experimental results · ${d.experiment.name}`} meta={d.experiment.model_version ?? ''} info="scripts/build_hybrid.py tái lập quy trình DaiDien_MoHinh.ipynb trên dữ liệu của ứng dụng (14.237 người học, 178 khóa có lượt học): khóa cuối của mỗi người là đáp án test, xếp hạng mọi khóa chưa học; cấu hình và hệ số chọn trên val. Catalog hiện có 4.014 khóa (thêm 3.836 khóa tiếng Anh phổ biến, chưa có lượt học) – số liệu này đo trên 178 khóa, chưa đo lại trên catalog mới. Dòng dưới: kết quả của notebook trên tập coursera để đối chiếu." />
           <div className="grid grid-cols-2 gap-px bg-slate-100 sm:grid-cols-4">
             {([['nDCG@10 · val', d.experiment.val_ndcg10], ['nDCG@10 · test', d.experiment.test_ndcg10], ['HR@10 · test', d.experiment.test_hr10], ['MRR · test', d.experiment.test_mrr]] as [string, number | null][]).map(([l, v]) => (
               <div key={l} className="bg-white px-5 py-4"><p className="text-xs text-slate-400">{l}</p><p className="mt-1 font-mono text-xl font-semibold tnum text-slate-900">{fmt.dec(v, 4)}</p></div>

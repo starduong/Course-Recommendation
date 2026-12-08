@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import logging
 
+from collections.abc import Iterable
+
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.db import models as M
 from recsys.text import split_list
@@ -41,5 +43,22 @@ def card(c: M.Course, saved: set[int] | None = None, status: dict[int, str] | No
     }
 
 
-def courses_by_index(db: Session) -> dict[int, M.Course]:
-    return {c.vector_index: c for c in db.scalars(select(M.Course))}
+# cột văn bản dài không dùng cho thẻ khóa học – không nạp khi dựng danh sách (catalog 4.014 khóa)
+_HEAVY = (M.Course.content, M.Course.embedding_text, M.Course.learning_objectives, M.Course.recommended_background,
+          M.Course.prerequisite_raw, M.Course.required_skills_text)
+
+
+def courses_by_index(db: Session, idxs: Iterable[int] | None = None) -> dict[int, M.Course]:
+    """{vector_index: Course} – chỉ các khóa `idxs` (None = toàn bộ), không nạp cột văn bản dài."""
+    stmt = select(M.Course).options(*(defer(c) for c in _HEAVY))
+    if idxs is not None:
+        idxs = sorted({int(i) for i in idxs})
+        if not idxs:
+            return {}
+        stmt = stmt.where(M.Course.vector_index.in_(idxs))
+    return {c.vector_index: c for c in db.scalars(stmt)}
+
+
+def hidden_indexes(db: Session) -> set[int]:
+    """vector_index của các khóa đang ẩn (is_active = false) – bộ lọc của engine gợi ý."""
+    return set(db.scalars(select(M.Course.vector_index).where(M.Course.is_active.is_(False))))

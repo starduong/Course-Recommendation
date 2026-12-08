@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db import models as M
 from app.services import hybrid_service, profile_service
+from app.services.common import courses_by_index, hidden_indexes
 from recsys.hybrid import config as RC
 
 
@@ -22,11 +23,11 @@ def evaluate_case(db: Session, user_id: int, course_id: int, top_n: int = 10) ->
     it = db.scalar(select(M.Interaction).where(M.Interaction.user_id == user_id, M.Interaction.course_id == course_id))
     eng = hybrid_service.hybrid_runtime.engine(db)
     ctx = hybrid_service.build_context(db, user)
-    by_idx = {c.vector_index: c for c in db.scalars(select(M.Course))}
-    hidden = {i for i, c in by_idx.items() if not c.is_active}
-    # k = toàn bộ catalog để biết thứ hạng đầy đủ sau tái xếp hạng (Top-N chỉ là n phần tử đầu)
-    res = eng.recommend(ctx, k=eng.n, mode=RC.DEFAULT_MODE, hidden=hidden)
+    hidden = hidden_indexes(db)
     target = course.vector_index
+    # k = toàn bộ catalog để biết thứ hạng đầy đủ sau tái xếp hạng (Top-N chỉ là n phần tử đầu);
+    # chỉ dựng giải thích cho Top-N + khóa kiểm thử (catalog 4.014 khóa)
+    res = eng.recommend(ctx, k=eng.n, mode=RC.DEFAULT_MODE, hidden=hidden, explain_top=top_n, explain_idx={target})
     item = next((x for x in res["items"] if x["idx"] == target), None)
     in_history = any(k == course.course_key for k, _ in ctx.history)
     # vị trí trước tái xếp hạng + lý do bị loại (nếu có) – chạy thêm 1 lần với insights để lấy danh sách bị loại
@@ -34,6 +35,7 @@ def evaluate_case(db: Session, user_id: int, course_id: int, top_n: int = 10) ->
     if item is None and not in_history:
         ins = eng.recommend(ctx, k=top_n, mode=RC.DEFAULT_MODE, hidden=hidden, insights=True)
         filt = next((f for f in ins["insights"]["filtered"] if f["idx"] == target), None)
+    by_idx = courses_by_index(db, [x["idx"] for x in res["items"][:top_n]])
     top = [{"rank": x["rank"], "course_id": by_idx[x["idx"]].id, "title": by_idx[x["idx"]].title,
             "score": round(x["score"], 4)} for x in res["items"][:top_n]]
     last_learned = profile_service.history(db, user_id)
@@ -54,7 +56,7 @@ def evaluate_case(db: Session, user_id: int, course_id: int, top_n: int = 10) ->
         "filtered_reason": filt["reason"] if filt else None,
         "score": round(item["score"], 4) if item else None,
         "components": None if item is None else {
-            c: {"label": RC.COMPONENT_LABELS[c], "raw": round(v["raw"], 4), "z": round(v["z"], 3),
+            c: {"label": RC.COMPONENT_LABELS[c], "raw": None if v["raw"] is None else round(v["raw"], 4), "z": round(v["z"], 3),
                 "contribution": round(v["contribution"], 3)} for c, v in item["components"].items()},
         "reasons": [r["text"] for r in item["reasons"]] if item else [],
         "active_components": [RC.COMPONENT_LABELS[c] for c in res["active_components"]],

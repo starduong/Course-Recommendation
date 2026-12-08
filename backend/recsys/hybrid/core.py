@@ -39,9 +39,15 @@ def course_chunks(title, skills, learn, prereq, description, syllabus) -> dict[s
     return out
 
 
-def profile_chunks(field: str | None, career: str | None, interests: str | None, career_desc: str | None) -> dict[str, str]:
-    """4 chunk hồ sơ (PCH): giữ nguyên văn bản người học (sở thích giữ dạng 'a; b' như notebook)."""
-    raw = {"field": field, "career": career, "interests": interests, "career_desc": career_desc}
+def profile_chunks(field: str | None, interests: str | None, career_description: str | None,
+                   career_name: str | None) -> dict[str, str]:
+    """3 chunk hồ sơ (PCH) – dùng chung cho huấn luyện (build_hybrid) và phục vụ (hybrid_service):
+    - field: tên ngành đã gắn mã ISCED (tài khoản dataset giữ chữ gốc);
+    - career: MÔ TẢ NGHỀ O*NET của mã nghề đã chọn; chỉ khi không có mô tả (chỉ chọn nhóm SOC major) mới dùng tên;
+    - interests: giữ dạng 'a; b' như notebook.
+    Giá trị không thuộc danh mục (chưa có mã) phải được loại TRƯỚC khi gọi (truyền None)."""
+    career = career_description if _ok(career_description) else career_name
+    raw = {"field": field, "career": career, "interests": interests}
     return {k: (str(raw[k]).strip() if _ok(raw[k]) else "") for k in C.PROFILE_KEYS}
 
 
@@ -93,7 +99,7 @@ def fill_rows(S: np.ndarray, has_q: np.ndarray, hb: np.ndarray, value: float) ->
 def agg(G: np.ndarray, Wd: np.ndarray, gop: str) -> np.ndarray:
     if gop == "tong":
         return (Wd @ G).astype(np.float32)
-    S = np.full(Wd.shape, -np.inf, np.float32)
+    S = np.full((Wd.shape[0], G.shape[1]), -np.inf, np.float32)   # G có thể chỉ gồm các hàng của khóa đã học
     for j in np.where((Wd > 0).any(0))[0]:
         m = Wd[:, j] > 0
         S[m] = np.maximum(S[m], Wd[m, j, None] * G[j][None])

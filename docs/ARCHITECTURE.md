@@ -119,7 +119,7 @@ sequenceDiagram
   E->>E: 1. raw score 6 model
   E->>E: 2. z-score theo người (khóa chưa học)
   E->>E: 3. hybrid score = Σ w·z
-  E->>E: 4. re-ranking: loại đã học / thiếu khóa trước / trùng / ẩn
+  E->>E: 4. re-ranking: loại đã học / trùng / ẩn; chặn chuỗi + kỹ năng (thay thế); cấp độ thấp trước
   E->>E: 5. giải thích từ đóng góp w·z
   API->>DB: recommendation_runs + items
   API-->>U: Top-K + giải thích + timings
@@ -135,7 +135,7 @@ sequenceDiagram
 | CF | NCF (NeuMF), Markov Order-1 | ô 11, 12 |
 | Baseline | MostPop = log(1 + số lượt học) | ô 11 |
 | Ensemble | z-score theo người, cấu hình `lai tat ca` | ô 15 |
-| Re-ranking | Loại khóa đã học (như notebook), khóa thiếu khóa liền trước trong chuỗi (`spec_prev`), khóa trùng, khóa bị ẩn | yêu cầu đề cương |
+| Re-ranking | Loại khóa đã học (như notebook), khóa trùng, khóa bị ẩn; chặn khóa giữa chuỗi khi chưa học khóa liền trước và khóa chưa đủ kỹ năng đầu vào (có thay thế); ưu tiên cấp độ thấp – [RECOMMENDATION_RULES.md](RECOMMENDATION_RULES.md) | yêu cầu đề cương, 08/12/2026 |
 
 **Khác biệt có chủ đích so với notebook.** Chỉ khác giao thức đánh giá, công thức giữ nguyên.
 
@@ -218,7 +218,7 @@ Hằng số `LEARNED_STATUSES` nằm trong [`app/db/models.py`](../backend/app/d
   - Semantic Search (kèm bộ lọc level / domain / khóa đã học viết bằng SQL);
   - "Nearest courses" của User Profile;
   - Similar Courses ở trang chi tiết khóa.
-- Tìm kiếm là **exact** (quét 178 vector), cho Top-K giống hệt `E · q` của notebook. Hệ thống không tạo chỉ mục HNSW / IVFFlat, vì với 178 dòng chỉ mục không nhanh hơn mà có thể làm lệch Top-K. Khi catalog lớn có thể thêm `CREATE INDEX … USING hnsw (vector vector_cosine_ops)`.
+- Tìm kiếm là **exact** (quét 4.014 vector, vài ms), cho Top-K giống hệt `E · q`. Hệ thống không tạo chỉ mục HNSW / IVFFlat, vì với vài nghìn dòng quét chính xác vẫn nhanh mà chỉ mục có thể làm lệch Top-K. Khi catalog lớn có thể thêm `CREATE INDEX … USING hnsw (vector vector_cosine_ops)`.
 - **Ensemble gợi ý vẫn tính bằng numpy** trên ma trận artifacts: z-score cần điểm của *mọi* khóa chưa học, và giữ đúng công thức notebook.
   - Ma trận `E` của engine và cột `course_embeddings.vector` phải trùng nhau: test `test_pgvector_vectors_and_search_match_numpy` kiểm tra max |Δ| = 0.
   - Admin → System cũng hiển thị kết quả kiểm tra này.

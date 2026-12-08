@@ -1,11 +1,11 @@
 {
  "version": "emb-v3",
- "created_at": "2026-12-07T15:34:51.101956+00:00",
+ "created_at": "2026-12-07T18:50:21.301975+00:00",
  "purpose": "embedding bge-m3 của khóa (Similar courses); gợi ý dùng mô hình lai (rec_model_versions)",
  "source": {
-  "dir": "D:\\DATN\\data_Final",
-  "khoa_hoc_sha256": "fc2060bc98bb98c3e8ca7985db531a1aad087f3e3221955d634a17ae5a808f6a",
-  "n_courses": 178
+  "dir": "D:\\DATN\\data_app_4k",
+  "khoa_hoc_sha256": "76ae41902ba50988a3711956430dab4dd2b13a7c862cf1b975dfa8813f7c69bc",
+  "n_courses": 4014
  },
  "embedding": {
   "model": "BAAI/bge-m3",
@@ -16,7 +16,7 @@
   "from_file": null
  },
  "sha256": {
-  "course_ids": "8ea86f7aa9e8335c3f7f45f3ab86b6b4452cdac1b99b6411c43926f52eba8f82",
-  "emb": "7d317a9c0a1239a930df36050e774bacdad77dbf071b689c878b292a2e1447cd"
+  "course_ids": "684d80899019f97c39a5dabe9370afdff53d1c0a7388261c674a03eced97f340",
+  "emb": "181b5f540237be82a6f19f98f56a81a1579e6e9a27aa17afc508a75fffe074eb"
  }
 }

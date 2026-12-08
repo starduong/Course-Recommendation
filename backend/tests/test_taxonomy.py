@@ -177,3 +177,33 @@ def test_dataset_user_text_kept_when_unchanged():
         T.apply_field(db, p, code, text, "re-picked", "browse")  # người học chọn lại → đổi sang tên chuẩn
         assert p.field_of_study == db.get(M.IscedField, code).name and p.field_match == "browse"
         db.rollback()
+
+
+def test_legacy_text_must_be_reselected():
+    """Chữ cũ ngoài danh mục (legacy_text) không được giữ khi lưu: gửi lại đúng chữ đó → 422; để trống → xóa.
+    Chạy trên session rồi rollback."""
+    from app.core.errors import AppError
+    with SessionLocal() as db:
+        p = db.query(M.LearnerProfile).filter(M.LearnerProfile.career_goal.is_not(None),
+                                              M.LearnerProfile.career_onet_code.is_(None),
+                                              M.LearnerProfile.career_soc_major.is_(None)).first()
+        if p is None:
+            pytest.skip("không có hồ sơ chữ cũ ngoài danh mục")
+        with pytest.raises(AppError) as e:
+            T.apply_career(db, p, None, None, p.career_goal, None, None)
+        assert e.value.code == "taxonomy_unresolved"
+        T.apply_career(db, p, None, None, None, None, None)
+        assert p.career_goal is None
+        db.rollback()
+
+
+def test_profile_chunks_use_onet_description(client):
+    """Mục tiêu nghề → chunk "career" của mô hình = mô tả nghề O*NET (không phải tên nghề)."""
+    from app.services.hybrid_service import profile_chunk_texts
+    h = _register(client)
+    client.put("/api/me/profile", headers=h, json={"career_onet_code": "15-2051.00", "career_soc_major": "15-0000"})
+    uid = client.get("/api/auth/me", headers=h).json()["id"]
+    with SessionLocal() as db:
+        texts, src = profile_chunk_texts(db, db.get(M.LearnerProfile, uid))
+        desc = db.get(M.OnetOccupation, "15-2051.00").description
+    assert texts["career"] == desc and texts["career"] != "Data Scientists" and src["career"] == "onet_occupations.description"

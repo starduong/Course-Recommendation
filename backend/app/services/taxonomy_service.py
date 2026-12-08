@@ -13,7 +13,9 @@ chỉ khác bước cuối: thay vì Qwen3 làm "người phân xử", NGƯỜI 
     4. Gợi ý ngữ nghĩa bge-m3 top-6 (pgvector)     4. Gợi ý ngữ nghĩa bge-m3 top-12 = max(tên+mô tả, tên)
     5. Người học chọn 1 mã (9999 không chọn được)  5. Người học chọn 1 nghề, hoặc chỉ 1 nhóm SOC major
 
-Mọi mã lưu vào hồ sơ đều là khóa ngoại tới bảng danh mục → không thể lưu mã ngoài danh mục.
+Mọi mã lưu vào hồ sơ đều là khóa ngoại tới bảng danh mục → không thể lưu mã ngoài danh mục. Chữ tự do chỉ được nhận
+khi khớp tất định đúng một mục (trùng tên / mã / chức danh / bảng tra); chữ cũ chưa có mã không được giữ lại khi lưu
+(08/12/2026) và không được đưa vào mô hình gợi ý (hybrid_service._chunks_of).
 """
 from __future__ import annotations
 
@@ -436,7 +438,8 @@ def _bad(field: str, message: str, candidates: list | None = None) -> AppError:
 
 def apply_field(db: Session, p: M.LearnerProfile, code: str | None, text: str | None, raw_input: str | None,
                 hint: str | None) -> None:
-    """Gán ngành: ưu tiên mã người học đã chọn; chỉ có chữ → phải khớp tất định, nếu không thì báo lỗi kèm ứng viên."""
+    """Gán ngành: ưu tiên mã người học đã chọn; chỉ có chữ → phải khớp tất định MỘT mục của danh mục, nếu không thì báo
+    lỗi kèm ứng viên. Chữ cũ chưa có mã (legacy_text) KHÔNG được giữ lại khi lưu – phải chọn lại hoặc để trống."""
     ix = index(db)
     code = (code or "").strip() or None
     text = (text or "").strip() or None
@@ -445,12 +448,12 @@ def apply_field(db: Session, p: M.LearnerProfile, code: str | None, text: str | 
         p.field_isced_code = p.field_of_study = p.field_input = p.field_match = None
         return
     if code is None:
-        if text == p.field_of_study:
-            return                       # không sửa → giữ nguyên (kể cả chữ gốc chưa có mã của hồ sơ cũ)
+        if text == p.field_of_study and p.field_isced_code:
+            return                       # không sửa, đã thuộc danh mục → giữ nguyên (tài khoản dataset giữ chữ gốc)
         m = resolve_field(ix, text)
         if m is None:
-            raise _bad("field_of_study", f"Ngành “{text}” chưa khớp mã ISCED nào. Hãy chọn một ngành trong danh sách gợi ý.",
-                       search_fields(db, text, 8)["items"])
+            raise _bad("field_of_study", f"Ngành “{text}” không thuộc danh mục ISCED-F 2013. Hãy chọn một ngành trong danh "
+                       "sách gợi ý (hoặc để trống).", search_fields(db, text, 8)["items"])
         code, raw_input, hint = m.isced_code, raw_input or text, m.method
     r = ix.isced.get(code)
     if r is None:
@@ -475,13 +478,13 @@ def apply_career(db: Session, p: M.LearnerProfile, code: str | None, major: str 
         p.career_onet_code = p.career_soc_major = p.career_goal = p.career_input = p.career_match = None
         return
     if code is None and major is None:
-        if text == p.career_goal:
-            return
+        if text == p.career_goal and (p.career_onet_code or p.career_soc_major):
+            return                       # không sửa, đã thuộc danh mục → giữ nguyên
         m = resolve_career(ix, text)
         if m is None:
             res = search_careers(db, text, 8)
-            raise _bad("career_goal", f"Mục tiêu “{text}” chưa khớp nghề O*NET nào. Hãy chọn một nghề (hoặc một nhóm nghề) trong danh sách gợi ý.",
-                       res["items"])
+            raise _bad("career_goal", f"Mục tiêu “{text}” không thuộc danh mục O*NET-SOC 2019. Hãy chọn một nghề (hoặc "
+                       "một nhóm nghề) trong danh sách gợi ý (hoặc để trống).", res["items"])
         code, major, raw_input, hint = m.onet_code, m.soc_major, raw_input or text, m.method
     if code is not None:
         r = ix.onet.get(code)

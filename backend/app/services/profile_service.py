@@ -13,7 +13,7 @@ from app.core.errors import AppError
 from app.db import models as M
 from app.schemas import ProfileIn
 from app.services import hybrid_service, taxonomy_service
-from app.services.common import log_event
+from app.services.common import courses_by_index, log_event
 from recsys.components import profile_text
 from recsys.text import split_list
 
@@ -162,8 +162,8 @@ def representation(db: Session, user: M.User) -> dict:
     eng = hybrid_service.hybrid_runtime.engine(db)
     X = eng.compute(HybridContext(profile_chunks=texts, profile_vecs=vecs))
     sem = np.sum([f["coef"] * z for f, z, _ in X["rows"]["semantic"] if f["side"] == "profile" and texts.get(f["q"])], 0)
-    by_idx = {c.vector_index: c for c in db.scalars(select(M.Course))}
     top = np.argsort(-sem)[:8]
+    by_idx = courses_by_index(db, top)
     first = next(iter(vecs.values()))
     return {**base, "has_vector": True, "dim": int(first.shape[0]), "norm": float(np.linalg.norm(first)),
             "preview": [float(x) for x in first[:32]], "updated_at": _chunk_status(db, user.id)["vector_updated_at"],

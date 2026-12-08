@@ -2,9 +2,9 @@
 
 Mọi vector (khóa học, User Profile) đã chuẩn hóa L2, nên:
     cosine_distance = vector <=> q = 1 − cos(vector, q)   →   similarity = 1 − distance
-Tìm kiếm là **chính xác** (exact, quét toàn bộ 178 vector) – cho kết quả giống hệt tích vô hướng
-`E · q` của notebook. Không tạo chỉ mục ANN (HNSW/IVFFlat) vì với 178 dòng nó không nhanh hơn
-mà còn có thể làm thay đổi Top-K; khi catalog lớn có thể thêm:
+Tìm kiếm là **chính xác** (exact, quét toàn bộ 4.014 vector, vài ms) – cho kết quả giống hệt tích vô hướng
+`E · q`. Không tạo chỉ mục ANN (HNSW/IVFFlat): với vài nghìn dòng quét chính xác vẫn nhanh, còn ANN có thể làm
+thay đổi Top-K; khi catalog lên hàng trăm nghìn khóa có thể thêm:
     CREATE INDEX ON course_embeddings USING hnsw (vector vector_cosine_ops);
 """
 from __future__ import annotations

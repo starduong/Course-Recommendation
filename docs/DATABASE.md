@@ -131,7 +131,7 @@ erDiagram
 | `users` | Tài khoản | 14.237 người học của bộ dữ liệu (`is_dataset_user = 1`, `dataset_user_id` = userId gốc, dùng cho NCF), cộng người đăng ký trên web và admin |
 | `learner_profiles` | User Profile và **biểu diễn ngữ nghĩa** | `field_of_study`, `interests`, `career_goal` là 3 trường dùng cho User Profile embedding. `profile_text` là văn bản đã mã hóa; `profile_vector` là `vector(1024)`; `career_vector` dùng cho phần giải thích. Vector được mã hóa lại khi 3 trường này đổi. `learning_history_note` là ghi chú tùy chọn |
 | `profile_skills` | **Ngừng dùng** | Trước đây lưu kỹ năng tự khai báo (`current`) và Skills to Develop (`desired`). Giữ bảng, API/UI không còn đọc/ghi |
-| `courses` | 178 khóa từ `khoa_hoc.csv` | `vector_index` là hàng trong ma trận embedding; `course_key` = `courseId` gốc; **`skills_text` = `ky_nang_dat_duoc`** (nguồn của Knowledge & Skills); `required_skills_text` = `yeu_cau_dau_vao` |
+| `courses` | 4.014 khóa từ `khoa_hoc.csv` của `DATA_DIR` (178 khóa data_Final + 3.836 khóa mới, [CATALOG_4K.md](CATALOG_4K.md)) | `vector_index` là hàng trong ma trận embedding; `course_key` = `courseId` gốc; **`skills_text` = `ky_nang_dat_duoc`** (nguồn của Knowledge & Skills); `required_skills_text` = `yeu_cau_dau_vao` |
 | `skills`, `course_skills` | Kỹ năng đạt được / yêu cầu | 1.001 kỹ năng, 3.325 liên kết (`kind ∈ {gained, required}`) |
 | `course_categories` | Lĩnh vực / lĩnh vực con | Phục vụ lọc nhanh có index |
 | `course_embeddings` | Embedding khóa học | `vector` là **`vector(1024)`** (pgvector), dùng cho truy hồi `<=>`. `artifact_sha256` liên kết với `manifest.json`; nội dung trùng tuyệt đối ma trận `E` của engine |

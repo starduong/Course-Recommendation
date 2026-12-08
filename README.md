@@ -4,9 +4,14 @@
 Gợi ý dùng **Lai CombSUM · CF + từ vựng + ngữ nghĩa** (theo `DaiDien_MoHinh.ipynb`, **đã bỏ Markov** theo yêu cầu 07/12/2026).
 Tài liệu giới thiệu toàn bộ hệ thống: [INTRO.md](INTRO.md) · phương pháp: [docs/HYBRID_RECOMMENDER.md](docs/HYBRID_RECOMMENDER.md).
 
+> **Catalog 4.014 khóa (08/12/2026):** 178 khóa của `data_Final` + 3.836 khóa tiếng Anh phổ biến nhất (theo số review đã
+> crawl). `DATA_DIR=../../data_app_4k`. Lượt học vẫn chỉ có trên 178 khóa cũ → khóa mới được gợi ý nhờ từ vựng / ngữ nghĩa /
+> hồ sơ, điểm BPR/NCF trung lập. Cách làm, kết quả đo, ảnh hưởng lưu trữ: [docs/CATALOG_4K.md](docs/CATALOG_4K.md).
+> **08/12/2026:** ngành / nghề chỉ nhận giá trị trong danh mục; chunk nghề = mô tả O*NET; gợi ý có luật chuỗi, kỹ năng đầu vào, cấp độ – [docs/RECOMMENDATION_RULES.md](docs/RECOMMENDATION_RULES.md).
+
 ```mermaid
 flowchart LR
-  UP["User Profile<br/>4 chunk: ngành · mục tiêu nghề · sở thích · mô tả nghề O*NET"] --> LEX & SEM
+  UP["User Profile<br/>3 chunk: ngành · mục tiêu nghề (mô tả O*NET) · sở thích"] --> LEX & SEM
   LH["Learning History<br/>Completed / In Progress"] --> CF & LEX & SEM
   subgraph CF["Collaborative Filtering"]
     IK["ItemKNN"]
@@ -18,7 +23,7 @@ flowchart LR
   CF --> CS["CombSUM<br/>Σ z-score, trọng số bằng nhau"]
   LEX --> CS
   SEM --> CS
-  CS --> RR["Re-ranking<br/>loại đã học / thiếu khóa trước"] --> TOP["Top-K + bằng chứng"]
+  CS --> RR["Re-ranking<br/>chuỗi · kỹ năng đầu vào · cấp độ"] --> TOP["Top-K + bằng chứng"]
 ```
 
 | Thành phần | Họ | Cách tính | Trọng số |
@@ -107,7 +112,9 @@ Các lệnh chạy trong `backend/`:
 .venv\Scripts\python -m scripts.build_hybrid               # mô hình lai: huấn luyện + đánh giá + ghi vector (~20 phút CPU)
 ```
 
-Dữ liệu nguồn nằm ở `D:\DATN\data_Final`; thư mục này chỉ được đọc, không bị sửa.
+Dữ liệu nguồn nằm ở `DATA_DIR` (hiện là `D:\DATN\data_app_4k`, 4.014 khóa; trước đó `D:\DATN\data_Final`); các thư mục này
+chỉ được đọc, không bị sửa. Mở rộng catalog trên DB đang chạy (không import lại): `migrate_catalog apply` +
+`extend_hybrid_catalog` – xem [docs/CATALOG_4K.md](docs/CATALOG_4K.md).
 
 ## 5. Chạy hệ thống
 
