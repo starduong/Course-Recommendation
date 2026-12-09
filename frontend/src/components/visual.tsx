@@ -24,6 +24,8 @@ const THEMES: Record<string, Omit<DomainTheme, 'name'>> = {
   'Personal Development': { from: '#2e7d32', to: '#7bc96f', soft: '#eaf6e8', text: '#2e6b31', icon: Sprout },
   'Physical Science and Engineering': { from: '#37474f', to: '#78909c', soft: '#edf1f3', text: '#37474f', icon: Atom },
   'Math and Logic': { from: '#283593', to: '#5c6bc0', soft: '#eceefb', text: '#283593', icon: Sigma },
+  // khóa Udemy (tập dữ liệu cân bằng): toàn bộ thuộc lĩnh vực Development
+  'Development': { from: '#5b21b6', to: '#a78bfa', soft: '#f3efff', text: '#5b21b6', icon: Code2 },
 }
 const FALLBACK: Omit<DomainTheme, 'name'> = { from: '#0047b3', to: '#1f66e5', soft: '#eef4ff', text: '#0047b3', icon: BookOpen }
 

@@ -104,6 +104,10 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--from-build", help="file trạng thái .pkl của build_hybrid --no-publish (kèm .json cùng tên)")
+    ap.add_argument("--ranker", help="logs/ranker_<ts>.json của build_ranker --save (tầng xếp hạng 2 + MMR); phải học "
+                                     "trên điểm của CÙNG lần build với --from-build")
+    ap.add_argument("--mmr", type=float, help="chỉ bật đa dạng hóa MMR với λ này (không kèm tầng 2) – λ chọn trên val "
+                                              "(build_ranker) và kiểm tra trên catalog mở rộng, xem docs/RANKER.md")
     a = ap.parse_args()
     s = get_settings()
     t0 = time.time()
@@ -210,6 +214,13 @@ def main() -> None:
     version = f"{C.MODEL_VERSION_PREFIX}-{datetime.now():%Y%m%d-%H%M%S}"
     out = s.artifacts_dir / "hybrid" / version
     out.mkdir(parents=True, exist_ok=True)
+    rk = None
+    if a.ranker:
+        rk = json.loads(Path(a.ranker).read_text(encoding="utf-8"))
+        if not build or rk["scores_file"].replace("_scores.npz", ".pkl") != Path(a.from_build).name:
+            raise SystemExit("--ranker phải học trên điểm của đúng lần build --from-build")
+        if rk["model"]["type"] == "hgb":
+            shutil.copy2(Path(a.ranker).with_suffix(".joblib"), out / rk["model"]["artifact"])
     if build:
         from scripts.publish_hybrid import train_production_cf
         cf_info = train_production_cf(build["X"], out)
@@ -249,24 +260,44 @@ def main() -> None:
         else:
             cfg["cf"] = {**cfg["cf"], "n_items": n_cf}
         cfg["profile_chunks"] = list(PCH)
+        metrics = build["report"] if build else src.metrics
+        cfg.pop("ranker", None)
+        cfg.pop("mmr", None)
+        if rk:
+            cfg["ranker"] = rk["model"]
+            cfg["ranker_selection"] = {"selected": rk["selected"], "params": rk["params"], "source": Path(a.ranker).name}
+            if rk.get("mmr"):
+                cfg["mmr"] = {"lambda": rk["mmr"]["selected_lambda"], "pool": rk["mmr"]["pool"]}
+            t = rk["test"]["ranker"]
+            metrics = json.loads(json.dumps(metrics))
+            metrics["methods"]["hybrid_ltr"] = {
+                "val_ndcg10": round(rk["selection_B"][rk["selected"]]["warm"], 4),
+                **{f"test_{k_}": round(v, 4) for k_, v in t.items()},
+                "by_group": {g: v["ranker"] for g, v in rk["test"]["by_group"].items()}}
+            metrics.setdefault("paired", []).append({"a": "hybrid_ltr", "b": "hybrid", "diff": rk["test"]["delta_ndcg10"],
+                                                     "ci95": rk["test"]["ci95"], "significant": rk["test"]["ci95"][0] > 0})
+            metrics["ranker"] = {k_: rk[k_] for k_ in ("selected", "test", "test_cold", "mmr") if k_ in rk}
+        if a.mmr is not None and not rk:
+            from recsys.hybrid.ranker import MMR_POOL
+            cfg["mmr"] = {"lambda": float(a.mmr), "pool": MMR_POOL}
         cfg["data_dir"] = str(s.data_dir)
         cfg["pair_fill"] = pair_fill
         cfg["catalog"] = {
             "n_items": n, "n_cf_items": n_cf, "extended_from": a.from_build or src.version,
             "extended_at": datetime.now().isoformat(),
-            "method": ("extend_hybrid_catalog --from-build: k1/b, gộp, hệ số hồi quy học lại trên val của data_Final "
+            "method": ("extend_hybrid_catalog --from-build: k1/b, gộp, hệ số hồi quy học lại trên val của tập huấn luyện "
                        "(build_hybrid), BPR/NCF huấn luyện lại; tính lại" if build else
                        "extend_hybrid_catalog: giữ k1/b, gộp, hệ số hồi quy, BPR/NCF của phiên bản nguồn; tính lại")
                       + " chunk, BM25 (IDF trên catalog mới), vector e5, giá trị fill",
             "cf_cold_items": "BPR-MF / NCF không có vector cho khóa ngoài n_cf_items → điểm NaN → z = 0 (trung lập); "
                              "ItemKNN / độ phổ biến tính trực tuyến từ bảng interactions",
-            "metrics_note": "metrics của lần huấn luyện / phiên bản nguồn – đo trên catalog 178 khóa (data_Final), chưa đo lại trên "
-                            f"catalog {n} khóa vì lượt học chỉ có trên 178 khóa cũ",
+            "metrics_note": f"metrics của lần huấn luyện / phiên bản nguồn – đo trên {n_cf} khóa có lượt học, chưa đo lại trên "
+                            f"catalog {n} khóa vì các khóa mở rộng chưa có lượt học",
             "vocab_size_source": src.vocab_size,
         }
         mv = M.RecModelVersion(version=version, method=src.method, embedding_model_id=em.id, bm25_k1=k1,
                                bm25_b=b, vocab_size=V, tokenizer=src.tokenizer, config=cfg,
-                               metrics=build["report"] if build else src.metrics,
+                               metrics=metrics,
                                artifact_dir=str(out.relative_to(s.artifacts_dir)), artifact_sha256=files, is_active=False)
         db.add(mv)
         db.flush()

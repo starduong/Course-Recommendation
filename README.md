@@ -7,7 +7,7 @@ Tài liệu giới thiệu toàn bộ hệ thống: [INTRO.md](INTRO.md) · phư
 > **Catalog 4.014 khóa (08/12/2026):** 178 khóa của `data_Final` + 3.836 khóa tiếng Anh phổ biến nhất (theo số review đã
 > crawl). `DATA_DIR=../../data_app_4k`. Lượt học vẫn chỉ có trên 178 khóa cũ → khóa mới được gợi ý nhờ từ vựng / ngữ nghĩa /
 > hồ sơ, điểm BPR/NCF trung lập. Cách làm, kết quả đo, ảnh hưởng lưu trữ: [docs/CATALOG_4K.md](docs/CATALOG_4K.md).
-> **08/12/2026:** ngành / nghề chỉ nhận giá trị trong danh mục; chunk nghề = mô tả O*NET; gợi ý có luật chuỗi, kỹ năng đầu vào, cấp độ – [docs/RECOMMENDATION_RULES.md](docs/RECOMMENDATION_RULES.md).
+> **08/12/2026:** tầng xếp hạng 2 (Learning-to-Rank) đã thử nhưng **không phục vụ** trên 4.014 khóa, MMR đang bật – [docs/RANKER.md](docs/RANKER.md). Ngành / nghề chỉ nhận giá trị trong danh mục; chunk nghề = mô tả O*NET; gợi ý có luật chuỗi, kỹ năng đầu vào, cấp độ – [docs/RECOMMENDATION_RULES.md](docs/RECOMMENDATION_RULES.md).
 
 ```mermaid
 flowchart LR

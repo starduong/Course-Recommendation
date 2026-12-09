@@ -8,6 +8,9 @@ Luồng cho MỘT người học (mọi khóa chưa học là ứng viên – x�
     + ô chunk hồ sơ × chunk ứng viên → z từng ô → Σ coef·z (hồi quy logistic) → z.
  4. Ngữ nghĩa: như 3 với cosine e5-base-v2.
  5. CombSUM: z(Σ z của 5 thành phần) cho lai; z(Σ 3 CF) cho mô hình CF.
+    Tầng xếp hạng thứ hai (chế độ lai, khi phiên bản có config["ranker"]): GBDT đơn điệu / logistic trên 5 điểm z +
+    đặc trưng ngữ cảnh người học × khóa (recsys/hybrid/ranker.py) → z; đa dạng hóa MMR (config["mmr"]) trước bước
+    cấp độ.
  6. Tái xếp hạng (luật sư phạm, config "tái xếp hạng"; yêu cầu 08/12/2026):
     a. loại khóa đã học, khóa đang ẩn, trùng tên;
     b. CHUỖI: khóa thứ n > 1 chỉ hợp lệ khi đã học khóa liền trước trong chuỗi → khóa bị chặn được thay bằng bước kế
@@ -46,6 +49,7 @@ import scipy.sparse as sp
 
 from . import cf as CF
 from . import config as C
+from . import ranker as RK
 from .core import agg, recency_weights, zt
 
 log = logging.getLogger(__name__)
@@ -81,6 +85,8 @@ class HybridBundle:
     tokenizer: dict
     embedding_model: str
     pair_fill: dict[str, dict[tuple[str, str], float]] = field(default_factory=dict)   # fam → (a, b) → giá trị fill
+    ranker: object | None = None             # tầng 2 (RK.TreeRanker / RK.LinearRanker) – None: CombSUM thuần
+    mmr: dict | None = None                  # {"lambda", "pool"} – đa dạng hóa, None: tắt
     # tính lúc nạp
     Q: dict[str, sp.csr_matrix] = field(default_factory=dict)
 
@@ -156,6 +162,8 @@ class CourseMeta:
     prereq_source: str | None
     level: str | None
     learners: int = 0
+    rating: float | None = None
+    rating_count: int | None = None
 
 
 @dataclass
@@ -191,6 +199,13 @@ class HybridEngine:
         self.req = [frozenset(_norm(x) for x in c.required if x.strip()) for c in self.cat]
         self.teach = [frozenset(_norm(x) for x in c.skills if x.strip()) for c in self.cat]
         self.level_rank = np.array([C.LEVEL_RANK.get((c.level or "").upper(), C.LEVEL_UNKNOWN_RANK) for c in self.cat])
+        # tầng 2 + đa dạng hóa: thuộc tính tĩnh của catalog, tính một lần
+        self.item_side = RK.ItemSide([c.skills for c in self.cat], [c.required for c in self.cat],
+                                     [c.subdomains for c in self.cat], [c.level for c in self.cat],
+                                     [c.series for c in self.cat], [c.series_order for c in self.cat],
+                                     [c.rating for c in self.cat], [c.rating_count for c in self.cat],
+                                     stats=(bundle.config.get("ranker") or {}).get("item_stats"))
+        self.div_vec = RK.item_vectors(bundle.E, bundle.HAS)
         self._fold_cache: OrderedDict[str, dict[str, np.ndarray]] = OrderedDict()
         self._lock = threading.Lock()
         log.info("Hybrid engine %s: %d khóa, %d thuật ngữ, %d ô từ vựng / %d ô ngữ nghĩa, CF người: %d",
@@ -314,6 +329,21 @@ class HybridEngine:
             return s
         return zt(tot, seen)[0]
 
+    def final_score(self, X: dict, mode: str, ctx: HybridContext) -> np.ndarray:
+        """Điểm cuối của một chế độ: lai + tầng 2 (nếu phiên bản có) hoặc CombSUM / thành phần đơn.
+        Tầng 2 chỉ áp cho người CÓ lịch sử học: tầng 2 học trên người val – ai cũng có lịch sử train; người mới (mọi
+        tín hiệu CF = 0) nằm ngoài phân phối huấn luyện → đặc trưng độ phổ biến lấn át (đo được: khóa ngôn ngữ phổ
+        biến lọt Top-10 của hồ sơ AI) → người mới dùng CombSUM tầng 1 (hồ sơ × khóa)."""
+        X["ranker_used"] = False
+        if mode != "hybrid" or self.B.ranker is None or not X["hidx"]:
+            return self.mode_score(X["Z"], X["seen"], mode, X["cf_cold"])
+        Z = {c: X["Z"][c][None] for c in C.COMPONENTS}
+        F = RK.features(Z, X["seen"], self.item_side, [{_norm(x) for x in ctx.current_skills}], cf_known=~X["cf_cold"])
+        X["ranker_features"] = F[0]
+        X["ranker_used"] = True
+        stage1 = self.mode_score(X["Z"], X["seen"], "hybrid", X["cf_cold"])
+        return zt(RK.tie_break(self.B.ranker.score(F)[0], stage1)[None], X["seen"])[0]
+
     # ================================================================== gợi ý
     def covered_skills(self, ctx: HybridContext, hidx) -> set[str]:
         """Kỹ năng hiện có (chuẩn hóa): Knowledge & Skills của hồ sơ ∪ kỹ năng đạt được của khóa đã học."""
@@ -362,7 +392,8 @@ class HybridEngine:
 
     def recommend(self, ctx: HybridContext, k: int = 10, mode: str = C.DEFAULT_MODE, insights: bool = False,
                   apply_prereq: bool = True, hidden: set[int] | None = None, explain_top: int | None = None,
-                  explain_idx: set[int] | None = None, level_order: bool = True, precomputed: dict | None = None) -> dict:
+                  explain_idx: set[int] | None = None, level_order: bool = True, precomputed: dict | None = None,
+                  diversify: bool = True) -> dict:
         """explain_top / explain_idx: chỉ dựng giải thích cho Top-`explain_top` và các khóa `explain_idx`; khóa khác chỉ
         có idx, rank, vị trí, điểm (k lớn – vd. thứ hạng đầy đủ trong manual test trên catalog 4.014 khóa).
         apply_prereq: luật chuỗi + kỹ năng tiên quyết; level_order: ưu tiên cấp độ thấp (mục 6 đầu tệp).
@@ -374,7 +405,7 @@ class HybridEngine:
         X = precomputed if precomputed is not None else self.compute(ctx)
         T["scoring_ms"] = (time.perf_counter() - t0) * 1000
         t1 = time.perf_counter()
-        s = self.mode_score(X["Z"], X["seen"], mode, X["cf_cold"])
+        s = self.final_score(X, mode, ctx)
         hist = set(X["hidx"])
         # thứ tự: điểm giảm dần; hòa điểm (vd. người mới chưa có dữ liệu) → khóa phổ biến hơn trước
         order = [int(i) for i in np.lexsort((-X["cfm"][1], -s)) if int(i) not in hist]
@@ -383,6 +414,8 @@ class HybridEngine:
         pos_of = {i: p for p, i in enumerate(order)}
         covered = self.covered_skills(ctx, X["hidx"])
         pool_size = min(m, k * max(1, C.LEVEL_POOL)) if level_order else k
+        use_mmr = diversify and mode == "hybrid" and bool(self.B.mmr) and self.B.mmr.get("lambda", 1) < 1
+        collect = max(pool_size, int(self.B.mmr.get("pool", 0))) if use_mmr else pool_size
         kept: list[tuple[int, int, dict | None]] = []          # (vị trí theo điểm, idx, thay cho khóa nào)
         filtered: list[dict] = []
         chosen: set[int] = set()
@@ -399,7 +432,7 @@ class HybridEngine:
             kept.append((pos_of[j], j, sub))
 
         for pos, i in enumerate(order):
-            full = len(kept) >= pool_size
+            full = len(kept) >= collect
             if full and not insights:
                 break
             if i in chosen:
@@ -432,6 +465,13 @@ class HybridEngine:
                                  "replaced_by": None if rep_ is None else self.cat[rep_].title})
         # cấp độ: khóa vượt trình độ hiện tại xếp sau (cấp càng cao càng sau); khóa không vượt trình độ cùng bậc 0;
         # trong một bậc giữ thứ tự chọn (điểm; khóa thay thế ở đúng chỗ khóa bị chặn)
+        if use_mmr:          # đa dạng hóa trên các khóa hợp lệ đã chọn (thứ tự chọn = độ liên quan)
+            slot = np.zeros(self.n, np.float32)
+            for r_, (_, i, _) in enumerate(kept):
+                slot[i] = len(kept) - r_
+            by_i = {t[1]: t for t in kept}
+            kept = [by_i[i] for i in RK.mmr([t[1] for t in kept], slot, self.div_vec, float(self.B.mmr["lambda"]),
+                                             pool_size)]
         pool = kept[:pool_size]
         user_level = self.user_level(X["hidx"])
         if level_order:
@@ -468,6 +508,10 @@ class HybridEngine:
             "timings": T, "cold_start": len(X["hidx"]) == 0, "has_profile_vector": has_profile,
             "has_profile": has_profile, "profile_chunks": [h for h in self.B.profile_keys if ctx.profile_chunks.get(h)],
             "ncf_available": X["cf_mode"] != "none", "cf_mode": X["cf_mode"],
+            "ranker": (self.B.config.get("ranker") or {}).get("type") if X.get("ranker_used") else None,
+            "diversity": {"mmr_lambda": self.B.mmr["lambda"], "pool": self.B.mmr["pool"],
+                          "ils": round(RK.intra_list_similarity([it["idx"] for it in items], self.div_vec), 4)}
+            if use_mmr else None,
         }
         if insights:
             out["insights"] = self._insights(ctx, X, s, mode, final, pool, filtered, k)

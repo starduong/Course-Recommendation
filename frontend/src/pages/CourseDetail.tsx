@@ -6,8 +6,8 @@ import type { ReactNode } from 'react'
 import { CourseThumb, DomainChip, PartnerMark } from '@/components/visual'
 import { api } from '@/api/endpoints'
 import { useCourseActions } from '@/hooks/useCourseActions'
-import { SaveButton, StatusBadge } from '@/components/CourseCard'
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, InfoTip, LevelBadge, Menu, Skeleton, clsx, fmt } from '@/components/ui'
+import { StatusBadge } from '@/components/CourseCard'
+import { Badge, Button, Card, CardHeader, ErrorState, InfoTip, LevelBadge, Menu, Skeleton, clsx, fmt } from '@/components/ui'
 
 export default function CourseDetail() {
   const id = Number(useParams().id)
@@ -41,7 +41,6 @@ export default function CourseDetail() {
             <Stars value={c.rating_user} onChange={(r) => update.mutate({ id: c.id, rating: r })} />
           </div>}
           {c.status === 'in_progress' && <Button size="lg" onClick={() => update.mutate({ id: c.id, status: 'completed' })} loading={update.isPending}><CheckCircle2 className="h-4 w-4" />Mark completed</Button>}
-          <SaveButton course={c} className="h-11 w-11 rounded-md border border-slate-200 bg-white" />
           {c.status && <Menu items={[{ label: 'Remove from history', icon: <Trash2 />, danger: true, onClick: () => remove.mutate(c.id) }]} />}
         </div>
         <p className="mt-3 text-[13px] tnum text-slate-600"><b className="font-bold text-ink">{fmt.compact(c.enrollment_count)}</b> already enrolled<span className="text-slate-400" title="Learners in dataset"> · {fmt.num(c.learners_in_data)} in dataset</span></p>
@@ -57,62 +56,61 @@ export default function CourseDetail() {
         <HeroStat icon={<Layers />} tone="text-violet-600 bg-violet-50" value={<span className="tnum">{c.n_modules} modules</span>} label={`${c.n_lessons} lessons`} />
       </div>
 
-      <div className="mt-10 grid gap-10 xl:grid-cols-[1fr_340px]">
-        <div className="min-w-0 space-y-10">
-          <section>
-            <h2 className="mb-4 text-xl font-bold text-ink">About</h2>
-            <p className="max-w-[70ch] whitespace-pre-line text-sm leading-relaxed text-slate-600">{c.description}</p>
+      <div className="mt-8 grid gap-6 lg:grid-cols-[1fr_320px] [&>*]:min-w-0">
+        <div className="space-y-6">
+          <Section title="About this course">
+            <p className="whitespace-pre-line text-[15px] leading-7 text-slate-600">{c.description || <span className="text-slate-400">No description.</span>}</p>
             {c.subdomain && (
-              <div className="mt-4 flex flex-wrap gap-1.5">
-                {c.subdomain?.split('; ').map((d) => <Badge key={d}>{d}</Badge>)}
+              <div className="mt-5 flex flex-wrap gap-1.5 border-t border-slate-100 pt-4">
+                {c.subdomain.split('; ').map((d) => <Badge key={d}>{d}</Badge>)}
               </div>
             )}
-          </section>
+          </Section>
 
           {objectives.length > 0 && (
-            <section>
-              <h2 className="mb-4 text-xl font-bold text-ink">What you’ll learn</h2>
-              <ul className={clsx("grid gap-x-6 gap-y-3 rounded-xl border border-slate-200 bg-white p-5", objectives.length > 1 && "sm:grid-cols-2")}>
+            <Section title="What you’ll learn">
+              <ul className={clsx('grid gap-x-8 gap-y-3', objectives.length > 1 && 'md:grid-cols-2')}>
                 {objectives.map((o, i) => <li key={i} className="flex gap-2.5 text-sm leading-relaxed text-slate-600"><Check className="mt-[3px] h-4 w-4 shrink-0 text-emerald-600" />{o}</li>)}
               </ul>
-            </section>
+            </Section>
           )}
 
           {c.skills.length > 0 && (
-            <section>
-              <h2 className="mb-4 text-xl font-bold text-ink">Skills Acquired</h2>
-              <div className="flex flex-wrap gap-1.5">
+            <Section title="Skills you’ll gain" meta={c.skills.length}>
+              <div className="flex flex-wrap gap-2">
                 {c.skills.map((s) => <Link key={s} to={`/courses?skill=${encodeURIComponent(s)}`} className="rounded-full bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-700 transition-colors hover:bg-brand-100">{s}</Link>)}
               </div>
-            </section>
+            </Section>
           )}
 
-          <section>
-            <h2 className="mb-4 flex items-baseline gap-2 text-xl font-bold text-ink">Syllabus<span className="text-xs font-normal tnum text-slate-400">{c.modules.length} modules</span></h2>
-            <Card className="divide-y divide-slate-100 overflow-hidden">
-              {c.modules.map((m, i) => (
-                <div key={i}>
-                  <button onClick={() => setOpenMod(openMod === i ? null : i)} aria-expanded={openMod === i}
-                    className="flex w-full items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors hover:bg-slate-50/80">
-                    <span className="flex min-w-0 items-center gap-3.5">
-                      <span className="w-5 shrink-0 font-mono text-xs tnum text-slate-400">{String(i + 1).padStart(2, '0')}</span>
-                      <span className="truncate text-sm font-medium text-slate-800">{m.title}</span>
-                    </span>
-                    <span className="flex shrink-0 items-center gap-2 text-xs tnum text-slate-400">{m.lessons.length} lessons<ChevronDown className={clsx('h-4 w-4 transition-transform', openMod === i && 'rotate-180')} /></span>
-                  </button>
-                  {openMod === i && (
-                    <div className="animate-fade-in px-5 pb-4 pl-[58px]">
-                      {m.description && <p className="mb-2 text-[13px] leading-relaxed text-slate-500">{m.description}</p>}
-                      <ul className="space-y-1.5">{m.lessons.map((l, j) => <li key={j} className="flex gap-2 text-[13px] text-slate-600"><span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-slate-300" />{l}</li>)}</ul>
-                    </div>
-                  )}
-                </div>
-              ))}
+          {c.modules.length > 0 && (
+            <Card className="overflow-hidden">
+              <CardHeader title="Syllabus" meta={`${c.modules.length} modules · ${c.n_lessons} lessons`} />
+              <div className="divide-y divide-slate-100">
+                {c.modules.map((m, i) => (
+                  <div key={i}>
+                    <button onClick={() => setOpenMod(openMod === i ? null : i)} aria-expanded={openMod === i}
+                      className="flex w-full items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors hover:bg-slate-50/80">
+                      <span className="flex min-w-0 items-center gap-3.5">
+                        <span className={clsx('flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-mono text-xs tnum', openMod === i ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-500')}>{i + 1}</span>
+                        <span className="truncate text-sm font-semibold text-slate-800">{m.title}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2 text-xs tnum text-slate-400">{m.lessons.length} lessons<ChevronDown className={clsx('h-4 w-4 transition-transform', openMod === i && 'rotate-180')} /></span>
+                    </button>
+                    {openMod === i && (
+                      <div className="animate-fade-in px-5 pb-4 pl-[62px]">
+                        {m.description && <p className="mb-2 text-[13px] leading-relaxed text-slate-500">{m.description}</p>}
+                        <ul className="space-y-1.5">{m.lessons.map((l, j) => <li key={j} className="flex gap-2 text-[13px] text-slate-600"><span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-slate-300" />{l}</li>)}</ul>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
             </Card>
-          </section>
+          )}
         </div>
 
-        <aside className="space-y-6">
+        <aside className="space-y-6 lg:sticky lg:top-32 lg:self-start">
           <Card>
             <CardHeader title="Requirements" />
             <div className="space-y-4 p-5 text-sm">
@@ -125,18 +123,30 @@ export default function CourseDetail() {
                 </div>
               )}
               {c.required_skills.length > 0 ? (
-                <div><p className="mb-2 text-xs text-slate-400">Prerequisite skills</p><div className="flex flex-wrap gap-1.5">{c.required_skills.map((s) => <Badge key={s} color="amber">{s}</Badge>)}</div></div>
-              ) : <p className="text-[13px] text-slate-500">{c.prerequisite_source === 'beginner_none' || c.prerequisite_source === 'explicit_none' ? 'No prior knowledge required.' : 'No prerequisite information.'}</p>}
-              {c.recommended_background && <div><p className="mb-1 text-xs text-slate-400">Recommended background</p><p className="text-[13px] leading-relaxed text-slate-600">{c.recommended_background}</p></div>}
-              {c.instructors && <div><p className="mb-1 text-xs text-slate-400">Instructors</p><p className="text-[13px] text-slate-600">{c.instructors.replaceAll(';', ',')}</p></div>}
+                <div><p className="mb-2 text-xs font-medium text-slate-400">Prerequisite skills</p><div className="flex flex-wrap gap-1.5">{c.required_skills.map((s) => <Badge key={s} color="amber">{s}</Badge>)}</div></div>
+              ) : <p className="flex items-center gap-2 text-[13px] text-slate-600"><Check className="h-4 w-4 text-emerald-600" />{c.prerequisite_source === 'beginner_none' || c.prerequisite_source === 'explicit_none' ? 'No prior knowledge required.' : 'No prerequisite information.'}</p>}
+              {c.recommended_background && <div><p className="mb-1 text-xs font-medium text-slate-400">Recommended background</p><p className="text-[13px] leading-relaxed text-slate-600">{c.recommended_background}</p></div>}
             </div>
           </Card>
+
+          {c.instructors && (
+            <Card>
+              <CardHeader title="Instructors" />
+              <ul className="space-y-3 p-5">
+                {c.instructors.split(';').map((n) => n.trim()).filter(Boolean).map((n) => (
+                  <li key={n} className="flex items-center gap-3 text-[13px] font-medium text-slate-700">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-500">{fmt.initial(n)}</span>{n}
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
 
           {c.series_courses.length > 0 && (
             <Card>
               <CardHeader title={c.series ?? 'Series'} meta={c.series_courses.length} />
               <ol className="p-2">{c.series_courses.map((s) => (
-                <li key={s.id}><Link to={`/courses/${s.id}`} className={clsx('flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] transition-colors', s.id === c.id ? 'bg-slate-100 font-medium text-slate-900' : 'text-slate-600 hover:bg-slate-50')}>
+                <li key={s.id}><Link to={`/courses/${s.id}`} className={clsx('flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] transition-colors', s.id === c.id ? 'bg-brand-50 font-semibold text-brand-800' : 'text-slate-600 hover:bg-slate-50')}>
                   <span className={clsx('flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-2xs tnum', s.status === 'completed' ? 'bg-emerald-500 text-white' : 'bg-white text-slate-500 ring-1 ring-slate-200')}>
                     {s.status === 'completed' ? <Check className="h-3 w-3" /> : s.series_order}
                   </span>
@@ -144,29 +154,18 @@ export default function CourseDetail() {
               ))}</ol>
             </Card>
           )}
-
-          <Card>
-            <div className="flex items-center gap-1.5 border-b border-slate-100 px-5">
-              <p className="flex h-12 items-center text-[13px] font-semibold text-slate-900">Similar courses</p>
-              <InfoTip className="ml-auto" align="end">Cosine similarity giữa embedding BGE-M3 của các khóa.</InfoTip>
-            </div>
-            <ul className="p-2">
-              {c.similar.length === 0 ? <li><EmptyState title="No data" /></li> : c.similar.map((s) => (
-                <RelatedRow key={s.course.id} id={s.course.id} title={s.course.title} value={s.cosine.toFixed(3)} />
-              ))}
-            </ul>
-          </Card>
         </aside>
       </div>
     </div>
   )
 }
 
-function RelatedRow({ id, title, value }: { id: number; title: string; value: string }) {
+function Section({ title, meta, children }: { title: string; meta?: ReactNode; children: ReactNode }) {
   return (
-    <li><Link to={`/courses/${id}`} className="flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-[13px] transition-colors hover:bg-slate-50">
-      <span className="line-clamp-1 text-slate-700">{title}</span><span className="shrink-0 font-mono text-xs tnum text-slate-400">{value}</span>
-    </Link></li>
+    <Card>
+      <CardHeader title={title} meta={meta} />
+      <div className="p-5 sm:p-6">{children}</div>
+    </Card>
   )
 }
 

@@ -343,6 +343,23 @@ def save_state(X: Experiment, path: Path) -> None:
         pickle.dump({k: getattr(X, k) for k in STATE_KEYS}, f)
 
 
+def save_scores(X: Experiment, path: Path) -> None:
+    """Điểm z (người × khóa) của từng thành phần trên val / test + người, đáp án, khóa đã học – đầu vào của tầng xếp
+    hạng thứ hai (scripts/build_ranker.py), không phải huấn luyện lại các thành phần."""
+    arr = {}
+    for key in (*C.COMPONENTS, "pop", "hybrid"):
+        arr[f"Zv_{key}"] = X.R[key]["Zv"].astype(np.float32)
+        arr[f"Zt_{key}"] = X.R[key]["Zt"].astype(np.float32)
+    for s_ in ("val", "test"):
+        arr[f"US_{s_}"] = X.US[s_]
+        arr[f"TGT_{s_}"] = X.TGT[s_]
+        arr[f"W_{s_}"] = X.W[s_]
+    arr["NEG"] = X.NEG
+    arr["users"] = X.users
+    arr["course_ids"] = X.k.courseId.astype(str).to_numpy(dtype="U")
+    np.savez_compressed(path, **arr)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=str(get_settings().data_dir))
@@ -370,6 +387,7 @@ def main() -> None:
     out = ROOT / "logs" / f"hybrid_eval_{datetime.now():%Y%m%d_%H%M%S}.json"
     out.write_text(json.dumps(rep, ensure_ascii=False, indent=1), encoding="utf-8")
     save_state(X, out.with_suffix(".pkl"))
+    save_scores(X, out.with_name(out.stem + "_scores.npz"))
     say(f"Báo cáo đánh giá: {out} (trạng thái: {out.with_suffix('.pkl').name})")
     for k, v in rep["methods"].items():
         say(f"  {k:<12} val {v['val_ndcg10']:.4f} | test nDCG@10 {v['test_nDCG@10']:.4f} HR@10 {v['test_HR@10']:.4f} "

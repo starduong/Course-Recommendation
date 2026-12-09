@@ -27,7 +27,7 @@ export default function Courses() {
 
   return (
     <div>
-      <PageHeader title="Explore courses" icon={<Compass />} description={list.data ? `${list.data.total} courses` : undefined}>
+      <PageHeader title="Explore courses" icon={<Compass />}>
         <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 scrollbar-none">
           {facets.data?.domains.map((d) => (
             <button key={d.value} onClick={() => upd({ domain: p.domain === d.value ? undefined : d.value })} aria-pressed={p.domain === d.value}
@@ -38,17 +38,22 @@ export default function Courses() {
           ))}
         </div>
       </PageHeader>
-      <div className="grid gap-8 lg:grid-cols-[232px_1fr]">
+      <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
         <div className="lg:hidden">
           <Button variant="outline" size="sm" onClick={() => setShowFilters(!showFilters)}><SlidersHorizontal className="h-3.5 w-3.5" />Filters{active.length > 0 && <span className="tnum text-slate-400">{active.length}</span>}</Button>
         </div>
-        <aside className={clsx('space-y-5 lg:sticky lg:top-[132px] lg:block lg:self-start', !showFilters && 'hidden')}>
+        <aside className={clsx('overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card lg:sticky lg:top-[132px] lg:block lg:self-start', !showFilters && 'hidden')}>
+          <div className="flex h-[52px] items-center justify-between border-b border-slate-100 px-5">
+            <h3 className="flex items-center gap-2 text-[15px] font-bold text-ink"><SlidersHorizontal className="h-4 w-4 text-brand-600" />Filters</h3>
+            {active.length > 0 && <button onClick={() => setSp({})} className="text-xs font-semibold text-brand-700 hover:underline">Reset</button>}
+          </div>
+          <div className="space-y-5 p-5">
           <form onSubmit={(e) => { e.preventDefault(); upd({ q }) }} className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input className={clsx(inputCls, 'pl-9')} placeholder="Title, skill, partner…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Filter by keyword" />
           </form>
           <div>
-            <p className="mb-2 text-xs font-medium text-slate-500">Level</p>
+            <p className="mb-2 text-xs font-semibold text-slate-600">Level</p>
             <div className="flex flex-wrap gap-1.5">
               {facets.data?.levels.map((l) => (
                 <button key={l.value} onClick={() => upd({ level: p.level === l.value ? undefined : l.value })} aria-pressed={p.level === l.value}
@@ -62,11 +67,13 @@ export default function Courses() {
           <FacetSelect label="Subdomain" value={p.subdomain} items={facets.data?.subdomains} onChange={(v) => upd({ subdomain: v })} />
           <FacetSelect label="Series" value={p.series} items={facets.data?.series} onChange={(v) => upd({ series: v })} />
           <FacetSelect label="Skills Acquired" value={p.skill} items={facets.data?.skills} onChange={(v) => upd({ skill: v })} />
+          </div>
         </aside>
 
         <div className="min-w-0">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-card">
             <div className="flex min-h-8 flex-wrap items-center gap-1.5">
+              <span className="mr-2 text-sm text-slate-600"><b className="font-bold tnum text-ink">{list.data ? list.data.total.toLocaleString() : '…'}</b> courses</span>
               {active.map((k) => (
                 <button key={k} onClick={() => upd({ [k]: undefined })} className="inline-flex h-7 items-center gap-1 rounded-full bg-brand-50 pl-2.5 pr-1.5 text-xs font-semibold text-brand-700 transition-colors hover:bg-brand-100">
                   {k === 'level' ? LEVEL_LABEL[p[k]] : p[k]}<X className="h-3 w-3 text-brand-400" />
@@ -74,9 +81,9 @@ export default function Courses() {
               ))}
               {active.length > 1 && <button onClick={() => setSp({})} className="px-1.5 text-xs font-medium text-slate-500 hover:text-slate-900">Clear all</button>}
             </div>
-            <select className={clsx(selectCls, '!h-8 !w-auto !py-0 text-[13px]')} value={p.sort ?? 'popular'} onChange={(e) => upd({ sort: e.target.value })} aria-label="Sort">
+            <label className="flex items-center gap-2 text-xs text-slate-500">Sort by<select className={clsx(selectCls, '!h-8 !w-auto !py-0 text-[13px]')} value={p.sort ?? 'popular'} onChange={(e) => upd({ sort: e.target.value })} aria-label="Sort">
               {SORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
+            </select></label>
           </div>
           {list.isLoading ? <CardSkeletonGrid /> : list.isError ? <ErrorState error={list.error} onRetry={() => list.refetch()} /> :
             list.data!.items.length === 0 ? <EmptyState title="No matching courses" description="Remove some filters or try another keyword." action={<Button variant="outline" size="sm" onClick={() => setSp({})}>Clear filters</Button>} /> : (
@@ -94,7 +101,7 @@ export default function Courses() {
 function FacetSelect({ label, value, items, onChange }: { label: string; value?: string; items?: { value: string; count: number }[]; onChange: (v?: string) => void }) {
   return (
     <label className="block">
-      <span className="mb-2 block text-xs font-medium text-slate-500">{label}</span>
+      <span className="mb-2 block text-xs font-semibold text-slate-600">{label}</span>
       <select className={selectCls} value={value ?? ''} onChange={(e) => onChange(e.target.value || undefined)}>
         <option value="">All</option>
         {items?.map((i) => <option key={i.value} value={i.value}>{i.value} ({i.count})</option>)}

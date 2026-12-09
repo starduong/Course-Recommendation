@@ -29,8 +29,14 @@ def resolve_mode(mode: str | None) -> str:
 
 
 def _metrics(db: Session) -> tuple[str | None, dict]:
+    """Số liệu của từng chế độ ĐANG PHỤC VỤ: chế độ lai có tầng xếp hạng 2 → dùng số liệu hybrid_ltr."""
     mv = db.scalar(select(M.RecModelVersion).where(M.RecModelVersion.is_active))
-    return (mv.version, mv.metrics.get("methods", {})) if mv else (None, {})
+    if mv is None:
+        return None, {}
+    m = dict(mv.metrics.get("methods", {}))
+    if "hybrid_ltr" in m and (mv.config or {}).get("ranker"):
+        m["hybrid"] = m["hybrid_ltr"]
+    return mv.version, m
 
 
 def modes(db: Session) -> list[dict]:
@@ -126,6 +132,7 @@ def compare(db: Session, user: M.User, k: int = 10) -> dict:
 
 
 BENCH_ROWS = [  # (khóa trong báo cáo, tên hiển thị, nhóm)
+    ("hybrid_ltr", "Hybrid + Learning-to-Rank (monotone GBDT)", "Hybrid"),
     ("hybrid", "Hybrid CombSUM · CF + Lexical + Semantic", "Hybrid"),
     ("cf_lexical", "Hybrid CombSUM · CF + Lexical", "Hybrid"),
     ("cf_semantic", "Hybrid CombSUM · CF + Semantic", "Hybrid"),
@@ -151,10 +158,12 @@ def benchmark(db: Session) -> dict:
                      "MRR": r.get("test_MRR"), "by_group": r.get("by_group", {}),
                      "notebook_coursera": HC.NOTEBOOK_COURSERA.get(key)})
     cat = (mv.config or {}).get("catalog", {}) if mv else {}
-    src = f"scripts/build_hybrid.py trên data_Final (Coursera, 178 khóa) – phiên bản {mv.version if mv else '–'}"
+    n_cf = cat.get("n_cf_items") or (mv.config or {}).get("cf", {}).get("n_items") if mv else None
+    src = (f"scripts/build_hybrid.py trên tập dữ liệu đánh giá ({n_cf or '?'} khóa có lượt học) – phiên bản "
+           f"{mv.version if mv else '–'}")
     if cat.get("extended_from"):
-        src += (f"; số liệu đo trên phiên bản {cat['extended_from']} (178 khóa) – catalog hiện tại {cat['n_items']:,} khóa "
-                "chưa đo lại vì lượt học chỉ có trên 178 khóa cũ")
+        src += (f"; số liệu đo trên {n_cf} khóa có lượt học ({cat['extended_from']}) – catalog hiện tại {cat['n_items']:,} "
+                "khóa chưa đo lại vì khóa mở rộng chưa có lượt học")
     return {"source": src,
             "notebook_source": HC.NOTEBOOK_SOURCE, "model_version": mv.version if mv else None,
             "protocol": "Xếp hạng mọi khóa chưa học; đáp án = khóa test của từng người; cấu hình / hệ số chọn trên val",

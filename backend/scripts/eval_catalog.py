@@ -84,7 +84,7 @@ def main() -> None:
         X = eng.compute(ctx)
         unseen = ~X["seen"][0]
         for m in C.MODES:
-            s = eng.mode_score(X["Z"], X["seen"], m, X.get("cf_cold"))
+            s = eng.final_score(X, m, ctx)              # chế độ lai: gồm tầng xếp hạng 2 nếu phiên bản có
             ts = s[r.vi]
             x = s[unseen]
             ranks[m].append(float((x > ts).sum() + ((x == ts).sum() - 1) / 2 + 1))

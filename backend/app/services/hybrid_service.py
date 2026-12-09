@@ -121,10 +121,17 @@ def load_bundle(db: Session) -> HybridBundle:
     ncf.load_state_dict(torch.load(adir / "ncf.pt", map_location="cpu", weights_only=True))
     pair_fill = {fam: {tuple(key.split("|")): float(v) for key, v in d.items()}
                  for fam, d in (mv.config.get("pair_fill") or {}).items()}
+    from recsys.hybrid.ranker import load_ranker
+    ranker = load_ranker(mv.config.get("ranker"), adir)
+    if ranker is not None and not mv.config["ranker"].get("item_stats"):
+        log.warning("Phiên bản %s có tầng xếp hạng 2 nhưng thiếu item_stats (hằng số chuẩn hóa lúc học) – tắt tầng 2 "
+                    "để tránh lệch đặc trưng giữa huấn luyện và phục vụ", mv.version)
+        ranker = None
     return HybridBundle(version=mv.version, method=mv.method, metrics=mv.metrics, config=mv.config,
                         course_ids=[k for _, k, _ in courses], chunk_text=text, HAS=HAS, E=E, D=D, vocab=vocab,
                         k1=mv.bm25_k1, b=mv.bm25_b, features=feats, bpr=bpr.eval(), ncf=ncf.eval(), cf_users=users,
-                        tokenizer=mv.tokenizer, embedding_model=em.name, pair_fill=pair_fill)
+                        tokenizer=mv.tokenizer, embedding_model=em.name, pair_fill=pair_fill, ranker=ranker,
+                        mmr=mv.config.get("mmr"))
 
 
 def cf_matrices(db: Session, n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -151,11 +158,13 @@ def interactions_stamp(db: Session) -> tuple:
 def catalog(db: Session) -> list[CourseMeta]:
     c = M.Course
     rows = db.execute(select(c.vector_index, c.course_key, c.title, c.skills_text, c.required_skills_text, c.domain,
-                             c.subdomain, c.series, c.series_order, c.prerequisite_source, c.level, c.learners_in_data))
+                             c.subdomain, c.series, c.series_order, c.prerequisite_source, c.level, c.learners_in_data,
+                             c.rating, c.rating_count))
     return [CourseMeta(idx=r.vector_index, course_id=r.course_key, title=r.title, skills=split_list(r.skills_text),
                        required=split_list(r.required_skills_text), domains=split_list(r.domain),
                        subdomains=split_list(r.subdomain), series=r.series, series_order=r.series_order,
-                       prereq_source=r.prerequisite_source, level=r.level, learners=r.learners_in_data)
+                       prereq_source=r.prerequisite_source, level=r.level, learners=r.learners_in_data,
+                       rating=r.rating, rating_count=r.rating_count)
             for r in rows]
 
 

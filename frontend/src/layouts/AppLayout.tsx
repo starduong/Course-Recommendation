@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
-  Bookmark, BrainCircuit, Compass, History, LayoutDashboard, LogOut, Menu as MenuIcon, Search, Shield, Sparkles, UserRound, X,
+  BrainCircuit, Compass, History, LogOut, Menu as MenuIcon, Search, Shield, Sparkles, UserRound, X,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
@@ -21,10 +21,8 @@ export function Logo({ light, collapsed }: { light?: boolean; collapsed?: boolea
 type NavItem = { to: string; label: string; icon: LucideIcon }
 
 const BASE_NAV: NavItem[] = [
-  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/recommendations', label: 'Recommendations', icon: Sparkles },
   { to: '/courses', label: 'Courses', icon: Compass },
-  { to: '/saved', label: 'Saved', icon: Bookmark },
   { to: '/history', label: 'Learning History', icon: History },
   { to: '/profile', label: 'User Profile', icon: UserRound },
   { to: '/insights', label: 'Pipeline Insights', icon: BrainCircuit },
@@ -41,7 +39,8 @@ export function AppLayout() {
   const ok = health.data?.status === 'ok' && health.data.encoder.ready
   const healthText = health.isError ? 'Server unreachable' : ok ? 'AI engine ready' : 'Loading models…'
 
-  const items: NavItem[] = [...BASE_NAV, ...(user?.role === 'admin' ? [{ to: '/admin', label: 'Admin', icon: Shield }] : [])]
+  const isAdmin = user?.role === 'admin'
+  const items: NavItem[] = isAdmin ? [{ to: '/admin', label: 'Admin', icon: Shield }] : BASE_NAV
   const initial = fmt.initial(user?.full_name)
   const doLogout = () => { logout(); nav('/') }
 
@@ -66,16 +65,17 @@ export function AppLayout() {
             {open ? <X className="h-5 w-5" /> : <MenuIcon className="h-5 w-5" />}
           </button>
           <Logo />
-          <Link to="/courses" className="ml-2 hidden h-10 shrink-0 items-center rounded-md bg-brand-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-brand-700 md:inline-flex">Explore</Link>
-          <div className="hidden max-w-xl flex-1 md:block">{searchForm}</div>
+          {!isAdmin && <Link to="/courses" className="ml-2 hidden h-10 shrink-0 items-center rounded-md bg-brand-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-brand-700 md:inline-flex">Explore</Link>}
+          {!isAdmin && <div className="hidden max-w-xl flex-1 md:block">{searchForm}</div>}
           <div className="ml-auto flex items-center gap-2">
             <span className="hidden items-center gap-1.5 rounded-full bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-600 xl:inline-flex" title={healthText}>
               <span className={clsx('h-2 w-2 rounded-full', health.isError ? 'bg-rose-500' : ok ? 'bg-emerald-500' : 'animate-pulse bg-amber-400')} />{healthText}
             </span>
-            <Link to="/saved" aria-label="Saved" title="Saved" className="hidden rounded-full p-2 text-slate-600 transition-colors hover:bg-brand-50 hover:text-brand-700 sm:block"><Bookmark className="h-5 w-5" /></Link>
             <Menu align="right" items={[
-              { label: 'User Profile', icon: <UserRound />, onClick: () => nav('/profile') },
-              { label: 'Learning History', icon: <History />, onClick: () => nav('/history') },
+              ...(isAdmin ? [] : [
+                { label: 'User Profile', icon: <UserRound />, onClick: () => nav('/profile') },
+                { label: 'Learning History', icon: <History />, onClick: () => nav('/history') },
+              ]),
               { label: 'Log out', icon: <LogOut />, onClick: doLogout, danger: true },
             ]} trigger={
               <button className="flex items-center gap-2.5 rounded-full py-1 pl-1 pr-1 transition-colors hover:bg-slate-100 sm:pr-3" aria-label="Account menu">
@@ -104,7 +104,7 @@ export function AppLayout() {
           <div className="absolute inset-0 bg-slate-900/30" onClick={() => setOpen(false)} />
           <aside className="absolute inset-y-0 left-0 flex w-72 animate-fade-in flex-col bg-white shadow-lift">
             <div className="flex h-16 items-center px-5"><Logo /></div>
-            <div className="px-4 pb-3 md:hidden">{searchForm}</div>
+            {!isAdmin && <div className="px-4 pb-3 md:hidden">{searchForm}</div>}
             <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 pb-4" aria-label="Main">
               {items.map(({ to, label, icon: I }) => (
                 <NavLink key={to} to={to}
@@ -123,7 +123,7 @@ export function AppLayout() {
 
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8"><Outlet /></main>
       <footer className="border-t border-slate-200 bg-white py-6 text-center text-xs text-slate-500">
-        CourseRec AI · Semantic Course Recommendation System
+        CourseRec AI · Course Recommendation System
       </footer>
     </div>
   )
@@ -141,7 +141,7 @@ export function PublicHeader() {
           </nav>
         </div>
         <div className="flex items-center gap-2">
-          {user ? <Link to="/dashboard" className="inline-flex h-10 items-center rounded-md bg-brand-600 px-4 text-sm font-semibold text-white hover:bg-brand-700">Open app</Link> : (<>
+          {user ? <Link to={user.role === 'admin' ? '/admin' : '/recommendations'} className="inline-flex h-10 items-center rounded-md bg-brand-600 px-4 text-sm font-semibold text-white hover:bg-brand-700">Open app</Link> : (<>
             <Link to="/login" className="inline-flex h-10 items-center whitespace-nowrap rounded-md px-3 text-sm sm:px-4 font-semibold text-brand-700 hover:bg-brand-50">Log in</Link>
             <Link to="/register" className="inline-flex h-10 items-center whitespace-nowrap rounded-md bg-brand-600 px-3 text-sm sm:px-4 font-semibold text-white hover:bg-brand-700">Join for free</Link>
           </>)}

@@ -279,6 +279,9 @@ export interface RecResponse {
   n_history: number
   n_filtered_prereq: number
   rerank: RerankInfo
+  /** Tầng xếp hạng 2 đã áp (hgb = GBDT đơn điệu; null: CombSUM tầng 1 – chế độ khác hoặc người chưa có lịch sử). */
+  ranker: 'hgb' | 'logistic' | null
+  diversity: { mmr_lambda: number; pool: number; ils: number } | null
   weights: Partial<Record<ComponentKey, number>>
   active_components: ComponentKey[]
   timings: Record<string, number>

@@ -119,7 +119,7 @@ def test_modes_and_combsum_consistency(eng):
 @needs_db
 def test_cold_start_without_profile_falls_back_to_popularity(eng):
     from recsys.hybrid.engine import HybridContext
-    res = eng.recommend(HybridContext(), k=5, apply_prereq=False, level_order=False)
+    res = eng.recommend(HybridContext(), k=5, apply_prereq=False, level_order=False, diversify=False)
     top = [it["idx"] for it in res["items"]]
     assert top == sorted(top, key=lambda i: -eng.pop[i])[:5] and res["cold_start"] and not res["has_profile"]
     # có luật: người mới (chưa có kỹ năng) chỉ nhận khóa không yêu cầu kỹ năng đầu vào, không phải khóa giữa chuỗi
@@ -266,3 +266,51 @@ def test_only_one_active_version():
     from app.db import models as M
     with SessionLocal() as db:
         assert len(db.scalars(select(M.RecModelVersion).where(M.RecModelVersion.is_active)).all()) == 1
+
+
+# ====================================================================== tầng xếp hạng 2 (recsys/hybrid/ranker.py)
+@needs_db
+def test_ranker_features_match_training(eng):
+    """Đặc trưng tĩnh của 178 khóa lúc phục vụ (DB, catalog 4.014) = lúc học (CSV data_Final, catalog 178)."""
+    if eng.B.ranker is None:
+        pytest.skip("phiên bản không có tầng 2")
+    from pathlib import Path
+    from scripts.build_ranker import item_side
+    n = eng.B.n_cf
+    tr = item_side(eng.B.course_ids[:n], Path(__file__).resolve().parents[3] / "data_Final")
+    it = eng.item_side
+    assert np.allclose(it.pop_prior[:n], tr.pop_prior, atol=1e-5)
+    assert np.allclose(it.rating_prior[:n], tr.rating_prior, atol=1e-5)
+    assert np.array_equal(it.level[:n], tr.level) and np.array_equal(it.nT[:n], tr.nT) and np.array_equal(it.nR[:n], tr.nR)
+    assert np.array_equal(it.pred[:n], tr.pred)
+
+
+@needs_db
+def test_ranker_is_monotone(eng):
+    """Ràng buộc đơn điệu: tăng điểm z thành phần / mức đáp ứng tiên quyết không bao giờ làm điểm giảm; bị chặn
+    chuỗi / vượt trình độ không bao giờ làm điểm tăng."""
+    from recsys.hybrid import ranker as RK
+    if eng.B.ranker is None:
+        pytest.skip("phiên bản không có tầng 2")
+    g = np.random.default_rng(0)
+    F = g.normal(size=(1, 500, len(RK.FEATURES))).astype(np.float32)
+    base = eng.B.ranker.score(F)
+    for f, sign in RK.MONOTONE.items():
+        if sign == 0 or f not in eng.B.ranker.features:
+            continue
+        G = F.copy()
+        G[..., RK.FEATURES.index(f)] += 1.0
+        d = (eng.B.ranker.score(G) - base) * sign
+        assert d.min() >= -1e-6, f
+
+
+@needs_db
+def test_cold_user_uses_stage1(eng):
+    """Người chưa có lịch sử nằm ngoài phân phối huấn luyện tầng 2 → dùng CombSUM tầng 1."""
+    from recsys.hybrid.engine import HybridContext
+    res = eng.recommend(HybridContext(profile_chunks={"interests": "Machine Learning; Data Analysis"}), k=5)
+    assert res["ranker"] is None
+    if eng.B.ranker is not None:
+        keys = eng.B.course_ids
+        res = eng.recommend(HybridContext(history=[(keys[0], "2024-01-01")], cache_key="pytest-ltr"), k=5)
+        assert res["ranker"] is not None

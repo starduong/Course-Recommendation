@@ -1,31 +1,9 @@
 import { Link } from 'react-router-dom'
-import { Bookmark, CheckCircle2, PlayCircle, Star } from 'lucide-react'
+import { CheckCircle2, PlayCircle, Star } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { CourseCard as Course } from '@/types'
 import { Badge, LevelBadge, clsx, fmt } from './ui'
 import { CourseThumb, PartnerMark, domainTheme } from './visual'
-import { useAuth } from '@/hooks/useAuth'
-import { useCourseActions } from '@/hooks/useCourseActions'
-
-export function SaveButton({ course, className }: { course: Course; className?: string }) {
-  const { user } = useAuth()
-  const { toggleSave } = useCourseActions()
-  if (!user) return null
-  const label = course.is_saved ? 'Remove from Saved' : 'Save course'
-  return (
-    <button
-      title={label}
-      aria-label={label}
-      aria-pressed={course.is_saved}
-      onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleSave.mutate({ id: course.id, saved: course.is_saved }) }}
-      disabled={toggleSave.isPending}
-      className={clsx('inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-slate-100 disabled:opacity-50',
-        course.is_saved ? 'text-brand-600' : 'text-slate-400 hover:text-slate-700', className)}
-    >
-      <Bookmark className={clsx('h-4 w-4', course.is_saved && 'fill-current')} />
-    </button>
-  )
-}
 
 export function StatusBadge({ status }: { status: Course['status'] }) {
   if (status === 'completed') return <Badge color="green"><CheckCircle2 />Completed</Badge>
@@ -52,7 +30,6 @@ export function CourseCard({ course, top, footer, compact }: { course: Course; t
       className="group flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lift">
       <CourseThumb domain={course.domain} title={course.title} seed={course.id} className="h-32 shrink-0">
         <div className="absolute left-3 top-3 flex items-center gap-1.5">{top}<StatusBadge status={course.status} /></div>
-        <div className="absolute right-2 top-2 rounded-full bg-white/90 shadow-sm"><SaveButton course={course} className="hover:bg-white" /></div>
         <span className="absolute bottom-3 right-3 rounded-full bg-black/25 px-2 py-0.5 text-2xs font-semibold text-white backdrop-blur-sm">{domainTheme(course.domain).name}</span>
       </CourseThumb>
       <div className="flex flex-1 flex-col p-4">

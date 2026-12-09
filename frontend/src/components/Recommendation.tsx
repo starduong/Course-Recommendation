@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertCircle, ArrowRightLeft, Briefcase, ChevronDown } from 'lucide-react'
+import { AlertCircle, ChevronDown } from 'lucide-react'
 import type { ReactNode } from 'react'
-import type { ComponentKey, ComponentScore, MethodGroup, RecItem, RecMode, RecSubstitute } from '@/types'
+import type { ComponentKey, ComponentScore, MethodGroup, RecItem, RecMode } from '@/types'
 import { Badge, InfoTip, clsx, fmt } from './ui'
-import { CourseMeta, SaveButton, StatusBadge } from './CourseCard'
+import { CourseMeta, StatusBadge } from './CourseCard'
 import { CourseThumb, PartnerMark } from './visual'
 
 /**
@@ -91,41 +91,10 @@ export function EvidenceList({ item }: { item: RecItem }) {
   )
 }
 
-export function MatchRing({ value, size = 48 }: { value: number; size?: number }) {
-  const stroke = size >= 44 ? 4 : 3
-  const r = (size - stroke * 2) / 2, c = 2 * Math.PI * r
-  return (
-    <div className="relative shrink-0" style={{ width: size, height: size }} title="Match: percentile rank among candidate courses" aria-label={`Match ${Math.round(value)}`}>
-      <svg width={size} height={size} className="-rotate-90">
-        <circle cx={size / 2} cy={size / 2} r={r} stroke="#eef0f3" strokeWidth={stroke} fill="none" />
-        <circle cx={size / 2} cy={size / 2} r={r} stroke={value >= 90 ? '#10b981' : '#0056d2'} strokeWidth={stroke} fill="none" strokeLinecap="round"
-          strokeDasharray={c} strokeDashoffset={c * (1 - value / 100)} className="transition-all duration-700" />
-      </svg>
-      <span className={clsx('absolute inset-0 flex items-center justify-center font-semibold tnum text-slate-900', size >= 44 ? 'text-[13px]' : 'text-xs')}>{Math.round(value)}</span>
-    </div>
-  )
-}
-
-const CAREER_EN: Record<string, string> = { Cao: 'High', 'Trung bình': 'Medium', 'Thấp': 'Low' }
-
 /**
  * Thẻ gợi ý: 2 bằng chứng mạnh nhất của engine ngay trên thẻ; mục "Why this course" mở ra đóng góp từng mô hình
  * (theo 3 họ CF / từ vựng / ngữ nghĩa) và toàn bộ bằng chứng (cặp chunk, từ khóa chung, cosine, % chuyển tiếp…).
  */
-/** Ghi chú khi khóa được đưa vào thay cho một khóa bị luật tiên quyết / chuỗi chặn. */
-function SubstituteNote({ s }: { s: RecSubstitute }) {
-  return (
-    <p className="mt-2.5 flex items-start gap-1.5 rounded-md bg-sky-50 px-2.5 py-1.5 text-xs text-sky-800" title={s.reason}>
-      <ArrowRightLeft className="mt-px h-3.5 w-3.5 shrink-0" />
-      <span>
-        {s.kind === 'chain'
-          ? <>Học trước khóa này: đây là bước kế tiếp của chuỗi chứa “{s.title}” (bạn chưa học khóa trước của nó).</>
-          : <>Khóa bắc cầu cho “{s.title}”: dạy {s.skills_covered.length ? s.skills_covered.join(', ') : 'kỹ năng'} mà khóa đó yêu cầu và bạn chưa có.</>}
-      </span>
-    </p>
-  )
-}
-
 export function RecommendationCard({ item, showTech = true }: { item: RecItem; showTech?: boolean }) {
   const [open, setOpen] = useState(false)
   const c = item.course
@@ -135,30 +104,25 @@ export function RecommendationCard({ item, showTech = true }: { item: RecItem; s
       <div className="flex gap-4 p-4 sm:gap-5">
         <Link to={`/courses/${c.id}`} className="hidden shrink-0 sm:block" tabIndex={-1} aria-hidden>
           <CourseThumb domain={c.domain} title={c.title} seed={c.id} className="h-[104px] w-36 rounded-lg">
-            <span className="absolute left-2 top-2 flex h-7 min-w-7 items-center justify-center rounded-full bg-white px-1.5 text-xs font-bold tnum text-ink shadow-sm">#{item.rank}</span>
           </CourseThumb>
         </Link>
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
               <p className="mb-1 flex min-w-0 items-center gap-2 text-xs font-medium text-slate-600"><PartnerMark name={c.partner} className="h-5 w-5 text-[9px]" /><span className="truncate">{c.partner}{c.series && <span className="text-slate-400"> · {c.series} {c.series_order}</span>}</span></p>
-              <Link to={`/courses/${c.id}`} className="text-base font-bold leading-snug text-ink hover:text-brand-700 hover:underline"><span className="mr-1.5 text-slate-400 sm:hidden">#{item.rank}</span>{c.title}</Link>
+              <Link to={`/courses/${c.id}`} className="text-base font-bold leading-snug text-ink hover:text-brand-700 hover:underline">{c.title}</Link>
               <CourseMeta course={c} className="mt-1.5" />
             </div>
             <div className="flex shrink-0 items-start gap-1">
-              <MatchRing value={item.match_percentile} />
-              <SaveButton course={c} />
+              <span className="flex h-12 w-12 items-center justify-center rounded-full border-[3px] border-emerald-500 bg-white text-[15px] font-extrabold tnum text-emerald-700" title={`Rank #${item.rank}`} aria-label={`Rank ${item.rank}`}>
+                #{item.rank}
+              </span>
             </div>
           </div>
 
-          {item.substitute_for && <SubstituteNote s={item.substitute_for} />}
-          <TopSignals item={item} />
 
           <div className="mt-4 flex flex-wrap items-center gap-1.5">
             <StatusBadge status={c.status} />
-            {career && (
-              <Badge color={career.level === 'Cao' ? 'green' : 'slate'}><Briefcase />Career fit · {CAREER_EN[career.level] ?? career.level}</Badge>
-            )}
             {item.missing_prerequisite_skills.length > 0 && (
               <span title={item.missing_prerequisite_skills.join(', ')}><Badge color="amber"><AlertCircle />{item.missing_prerequisite_skills.length} prerequisite skill{item.missing_prerequisite_skills.length > 1 && 's'}</Badge></span>
             )}
@@ -211,21 +175,6 @@ export function RecommendationCard({ item, showTech = true }: { item: RecItem; s
         </div>
       )}
     </article>
-  )
-}
-
-/** 2 bằng chứng mạnh nhất của engine (cùng số liệu đã dùng để xếp hạng) – đầy đủ ở mục "Why this course". */
-function TopSignals({ item }: { item: RecItem }) {
-  const top = item.reasons.slice(0, 2)
-  if (!top.length) return null
-  return (
-    <ul className="mt-3 space-y-1">
-      {top.map((r, i) => (
-        <li key={i} className="flex items-start gap-2.5 text-[13px] leading-relaxed text-slate-700">
-          <CompDot c={r.component} className="mt-[7px]" /><span>{r.text}</span>
-        </li>
-      ))}
-    </ul>
   )
 }
 

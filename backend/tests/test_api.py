@@ -262,7 +262,7 @@ def test_not_learned_course_returns_to_candidates(client):
 def test_model_names_are_standard_english(client):
     b = client.get("/api/recommendations/benchmark").json()
     keys = [m["key"] for m in b["methods"]]
-    assert keys[0] == "hybrid" and {"cf", "lexical", "semantic", "itemknn", "bpr", "ncf"} <= set(keys) and "markov" not in keys
+    assert keys[0] in ("hybrid_ltr", "hybrid") and "hybrid" in keys and {"cf", "lexical", "semantic", "itemknn", "bpr", "ncf"} <= set(keys) and "markov" not in keys
     assert all(0 < m["nDCG@10"] < 1 for m in b["methods"]) and b["model_version"]
     labels = {c: v["label"] for p in client.get("/api/recommendations/presets").json() for c, v in p["components"].items()}
     assert labels == {"itemknn": "ItemKNN", "bpr": "BPR-MF", "ncf": "NCF (NeuMF)",

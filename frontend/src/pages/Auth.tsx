@@ -37,7 +37,7 @@ export function Login() {
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const demo = useQuery({ queryKey: ['demo-accounts'], queryFn: api.demoAccounts, retry: false })
-  const go = (u: { role: string }) => nav(loc.state?.from ?? (u.role === 'admin' ? '/admin' : '/dashboard'), { replace: true })
+  const go = (u: { role: string }) => nav(loc.state?.from ?? (u.role === 'admin' ? '/admin' : '/recommendations'), { replace: true })
 
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setErr(null); setBusy(true)

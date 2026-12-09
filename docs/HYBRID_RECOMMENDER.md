@@ -45,6 +45,7 @@ Mỗi chế độ là một tab trên trang *Recommended for you*. Tab *Compare 
    - loại khóa đã học, khóa đang ẩn, khóa trùng tên;
    - **chuỗi:** khóa thứ n > 1 chỉ được gợi ý khi đã học khóa liền trước; khóa bị chặn được thay bằng bước kế tiếp của chuỗi;
    - **kỹ năng đầu vào:** kỹ năng hiện có phải phủ đủ `yeu_cau_dau_vao`; khóa bị chặn được thay bằng khóa bắc cầu dạy kỹ năng còn thiếu;
+   - **đa dạng hóa MMR** trên 30 khóa hợp lệ đầu, λ = 0,5 ([RANKER.md](RANKER.md));
    - **cấp độ:** trong 2×k khóa hợp lệ điểm cao nhất, khóa vượt trình độ hiện tại (cấp độ cao nhất đã học) xếp sau; người mới: Beginner trước.
 7. **Giải thích:** xem mục 3.
 
