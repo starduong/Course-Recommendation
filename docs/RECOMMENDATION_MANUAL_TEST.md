@@ -3,7 +3,7 @@
 > **Cập nhật 07/12/2026.** Phần mô tả / số liệu về engine Baseline (*ensemble 'lai tat ca'*: BM25, BGE, User Profile,
 > NCF, **Markov Order-1**, MostPop) và chức năng **Semantic Search** (trang `/search`) trong tài liệu này là **lịch sử**
 > (Semantic Search đã gỡ khỏi ứng dụng). Ứng dụng hiện phục vụ
-> **Lai CombSUM · CF (ItemKNN, BPR-MF, NCF) + từ vựng + ngữ nghĩa** – thuật toán Markov đã **gỡ khỏi ứng dụng**.
+> **Công thức λ · Markov + BGE-M3 + BM25** (mục 3b, `BaoCao54_Final_can_bang.ipynb`), NCF là chế độ CF riêng (từ 13/12/2026, phiên bản `hybrid-lambda-20261213-125022`). Số liệu và mô tả engine bên dưới có thể thuộc phương pháp cũ.
 > Xem [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) và [VECTOR_DB.md](VECTOR_DB.md).
 
 
@@ -135,9 +135,8 @@ TEST_USER_3_COURSE_ID=108
 
 - `TEST_USER_n_ID` là `users.id`; `TEST_USER_n_COURSE_ID` là `courses.id`.
 - `.env.example` có cùng các khóa với giá trị trống. `.env` và `backend/backups/` nằm trong `.gitignore`.
-- Mã nguồn không hardcode ID nào. `Settings.manual_test_cases` đọc các biến này và được dùng bởi:
-  - `GET /api/admin/manual-test`;
-  - `python -m scripts.manual_rec_test report`.
+- Mã nguồn không hardcode ID nào. `Settings.manual_test_cases` đọc các biến này và được dùng bởi
+  `python -m scripts.manual_rec_test report`.
 
 ## 6. Hướng dẫn kiểm tra thủ công
 
@@ -145,22 +144,21 @@ TEST_USER_3_COURSE_ID=108
 
 Nhấp đúp `D:\DATN\app\run.bat`. Trình duyệt tự mở `http://localhost:5173` khi AI engine sẵn sàng.
 
-### 6.2 Xem nhanh cả 3 case (admin)
+### 6.2 Xem nhanh cả 3 case
 
-1. Đăng nhập `ADMIN_EMAIL` / `ADMIN_PASSWORD` (trong `backend/.env`).
-2. Vào **Admin → System → Manual Recommendation Test**.
-3. Bảng hiển thị từng case:
-   - user, khóa học, trạng thái hiện tại (Not Learned);
-   - In Top-10?, Rank;
-   - các model đang có tín hiệu.
-4. Nút **Re-run** chạy lại gợi ý. Thao tác này chỉ đọc dữ liệu, không ghi log.
+```powershell
+cd backend
+.venv\Scripts\python -m scripts.manual_rec_test report
+```
+
+Mỗi case in ra: user, khóa học, trạng thái hiện tại (Not Learned), có trong Top-10 không, hạng (trước / sau tái xếp
+hạng) và lý do bị lọc nếu có. Lệnh này chỉ đọc dữ liệu, không ghi log.
 
 ### 6.3 Kiểm tra từng tài khoản
 
 1. Đăng xuất, rồi đăng nhập bằng email trong bảng mục 1, mật khẩu là `DEMO_PASSWORD` trong `backend/.env`.
-2. **User Profile → Completed Courses** (bước 6):
-   - Khóa kiểm thử hiển thị nhãn vàng **Not Learned**.
-   - Dòng "Your learning history (n learned)" giảm đi 1.
+2. **Learning History** (bước 6; mục Learning history đã chuyển khỏi trang User Profile ngày 13/12/2026):
+   - Khóa kiểm thử hiển thị nhãn **Not Learned**.
 3. **User Profile → Knowledge & Skills** (bước 4):
    - Kỹ năng chỉ được tổng hợp từ các khóa còn ở trạng thái đã học.
    - Kỹ năng chỉ có ở khóa kiểm thử sẽ không còn xuất hiện.
@@ -168,8 +166,8 @@ Nhấp đúp `D:\DATN\app\run.bat`. Trình duyệt tự mở `http://localhost:5
 5. **Recommended Courses**:
    - Tìm khóa kiểm thử trong danh sách Top-10.
    - Đối chiếu thứ hạng với cột Rank ở mục 1 (thẻ có số `#rank`).
-   - Mở **Why is this course recommended?** để xem đóng góp từng model.
-6. Có thể mở **Technical Demo** để xem khóa ở bảng Ensemble (z-score từng model) và biểu đồ đóng góp.
+   - Mở **Why this course** để xem câu giải thích của engine.
+6. Có thể mở tab **Compare** để xem khóa trong bảng *λ formula · z-score blend* (z từng mô hình, điểm Hybrid, hạng #r hoặc lý do bị loại).
 
 ### 6.4 Kiểm tra bằng dòng lệnh
 

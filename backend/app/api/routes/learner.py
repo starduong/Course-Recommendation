@@ -25,7 +25,7 @@ def put_profile(data: ProfileIn, user: M.User = Depends(current_user), db: Sessi
     return profile_service.update(db, user, data)
 
 
-@router.get("/profile/representation", summary="Biểu diễn ngữ nghĩa của hồ sơ (vector BGE-M3, khóa gần nhất)")
+@router.get("/profile/representation", summary="Biểu diễn ngữ nghĩa của hồ sơ (chunk BGE-M3, khóa gần nhất)")
 def representation(user: M.User = Depends(current_user), db: Session = Depends(get_db)):
     return profile_service.representation(db, user)
 

@@ -29,7 +29,7 @@ def facets(db: Session = Depends(get_db)):
     return course_service.facets(db)
 
 
-@router.get("/courses/{course_id}", summary="Chi tiết khóa học + khóa tương đồng (BGE-M3) + khóa học tiếp theo")
+@router.get("/courses/{course_id}", summary="Chi tiết khóa học + khóa tương đồng (BGE-M3)")
 def course_detail(course_id: int, user: M.User | None = Depends(optional_user), db: Session = Depends(get_db)):
     return course_service.detail(db, course_id, user)
 
@@ -39,18 +39,28 @@ def profile_options(db: Session = Depends(get_db)):
     return course_service.options(db)
 
 
-@router.get("/meta/taxonomy/isced", summary="Danh mục ISCED-F 2013 chọn được (109 mã detailed, bỏ 9999)")
-def isced_all(db: Session = Depends(get_db)):
-    return taxonomy_service.list_isced(db)
+@router.get("/meta/taxonomy/cip", summary="Danh mục CIP 2020 chọn được (2.143 mã 6 chữ số; family=11 → một nhóm)")
+def cip_all(family: str | None = Query(None, pattern=r"^\d{2}$"), db: Session = Depends(get_db)):
+    return taxonomy_service.list_cip(db, family)
 
 
-@router.get("/meta/taxonomy/isced/search", summary="Ứng viên ISCED cho chữ người học gõ (quy ước → trùng tên → bảng tra → chữ → bge-m3)")
-def isced_search(q: str = Query(..., min_length=1, max_length=200), k: int = Query(10, ge=1, le=30),
+@router.get("/meta/taxonomy/cip/families", summary="Các nhóm CIP 2020 (2 chữ số) kèm số mã chọn được")
+def cip_families(db: Session = Depends(get_db)):
+    return taxonomy_service.list_cip_families(db)
+
+
+@router.get("/meta/taxonomy/cip/search", summary="Ứng viên CIP 2020 cho chữ người học gõ (mã → quy ước → trùng tên → bảng tra → chữ → bge-m3)")
+def cip_search(q: str = Query(..., min_length=1, max_length=200), k: int = Query(10, ge=1, le=30),
                  semantic: bool = True, db: Session = Depends(get_db)):
     return taxonomy_service.search_fields(db, q, k, semantic)
 
 
-@router.get("/meta/taxonomy/soc-majors", summary="23 nhóm nghề lớn SOC 2018")
+@router.get("/meta/taxonomy/onet", summary="Danh mục 1.016 nghề O*NET-SOC 2019 (major=15-0000 → một nhóm)")
+def onet_all(major: str | None = Query(None, pattern=r"^\d{2}-0000$"), db: Session = Depends(get_db)):
+    return taxonomy_service.list_onet(db, major)
+
+
+@router.get("/meta/taxonomy/soc-majors", summary="23 nhóm nghề lớn SOC 2018, kèm số nghề O*NET mỗi nhóm")
 def soc_majors(db: Session = Depends(get_db)):
     return taxonomy_service.list_majors(db)
 
@@ -61,23 +71,17 @@ def onet_search(q: str = Query(..., min_length=1, max_length=200), k: int = Quer
     return taxonomy_service.search_careers(db, q, k, semantic)
 
 
-Mode = Literal["hybrid", "cf", "lexical", "semantic"]
+Mode = Literal["hybrid", "markov", "lexical", "semantic"]
 
 
-@router.get("/recommendations", summary="Gợi ý khóa học: Lai CombSUM · CF + từ vựng + ngữ nghĩa (mode=hybrid) hoặc 1 trong 3 mô hình")
+@router.get("/recommendations", summary="Gợi ý khóa học: công thức λ · Markov + BGE-M3 + BM25 (mode=hybrid) hoặc 1 trong 3 thành phần (markov, lexical, semantic)")
 def recommendations(k: int = Query(10, ge=1, le=50), mode: Mode | None = None,
                     preset: str | None = Query(None, description="tên cũ của mode (lai_tat_ca = hybrid)"),
                     user: M.User = Depends(current_user), db: Session = Depends(get_db)):
     return recommendation_service.recommend(db, user, k=k, mode=mode or preset)
 
 
-@router.get("/recommendations/insights", summary="Toàn bộ pipeline gợi ý cho trang Technical Demo")
-def insights(k: int = Query(10, ge=1, le=50), mode: Mode | None = None, preset: str | None = None,
-             user: M.User = Depends(current_user), db: Session = Depends(get_db)):
-    return recommendation_service.recommend(db, user, k=k, mode=mode or preset, insights=True)
-
-
-@router.get("/recommendations/compare", summary="4 danh sách cạnh nhau: lai, CF, từ vựng, ngữ nghĩa (không lưu)")
+@router.get("/recommendations/compare", summary="Compare: các chế độ cạnh nhau (lai, Markov, từ vựng, ngữ nghĩa) + bảng công thức λ của Hybrid (không lưu)")
 def compare(k: int = Query(10, ge=1, le=20), user: M.User = Depends(current_user), db: Session = Depends(get_db)):
     return recommendation_service.compare(db, user, k)
 
@@ -90,8 +94,3 @@ def presets(db: Session = Depends(get_db)):
 @router.get("/recommendations/runs", summary="Các lần gợi ý gần đây của tôi")
 def runs(user: M.User = Depends(current_user), db: Session = Depends(get_db)):
     return recommendation_service.history_runs(db, user.id)
-
-
-@router.get("/recommendations/benchmark", summary="Kết quả đánh giá từng phương pháp (dữ liệu ứng dụng + tham chiếu notebook)")
-def benchmark(db: Session = Depends(get_db)):
-    return recommendation_service.benchmark(db)

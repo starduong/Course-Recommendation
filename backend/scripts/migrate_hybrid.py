@@ -1,8 +1,11 @@
-"""Migration: lược đồ lưu trữ vector cho mô hình Lai CombSUM · CF + từ vựng + ngữ nghĩa (docs/VECTOR_DB.md).
+"""Migration: lược đồ lưu trữ vector cho mô hình lai λ · Markov + từ vựng BM25 + ngữ nghĩa BGE-M3 (docs/VECTOR_DB.md).
 
     python -m scripts.migrate_hybrid status
-    python -m scripts.migrate_hybrid apply      # tạo bảng + trigger kiểm tra số chiều + chỉ mục (không đụng bảng cũ)
-    python -m scripts.migrate_hybrid rollback   # gỡ các bảng mới (bảng course_embeddings bge-m3 cũ giữ nguyên)
+    python -m scripts.migrate_hybrid apply      # tạo bảng + trigger kiểm tra số chiều + chỉ mục
+    python -m scripts.migrate_hybrid rollback   # gỡ các bảng của mô hình lai
+
+Không tạo chỉ mục ANN (HNSW) cho vector chunk: engine nạp toàn bộ vector vào bộ nhớ và tính chính xác bằng NumPy, không
+truy vấn láng giềng gần trong PostgreSQL (chỉ mục ix_cce_hnsw_m2, 152 MB, 0 lượt dùng – gỡ 17/12/2026).
 
 Sau `apply`, chạy `python -m scripts.build_hybrid` để huấn luyện và nạp dữ liệu vào các bảng.
 """
@@ -40,14 +43,6 @@ def state() -> dict:
             "SELECT indexname FROM pg_indexes WHERE tablename IN ('course_chunk_embeddings','course_chunks',"
             "'learner_profile_chunk_embeddings','course_chunk_lexical','fusion_weights') ORDER BY 1"))]
     return out
-
-
-def ensure_ann_index(conn, model_id: int, dim: int) -> str:
-    """Chỉ mục HNSW cosine cho vector của MỘT mô hình (biểu thức ép kiểu → dùng được với cột không cố định chiều)."""
-    name = f"ix_cce_hnsw_m{model_id}"
-    conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON course_chunk_embeddings USING hnsw "
-                      f"((vector::vector({dim})) vector_cosine_ops) WHERE model_id = {model_id}"))
-    return name
 
 
 def apply() -> None:

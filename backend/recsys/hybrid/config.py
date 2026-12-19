@@ -1,20 +1,18 @@
-"""Cấu hình phương pháp **Lai CombSUM · CF + từ vựng + ngữ nghĩa** (DaiDien_MoHinh.ipynb, tập `coursera`).
+"""Cấu hình phương pháp lai **công thức λ · Markov + BGE-M3 + BM25** (BaoCao54_Final_can_bang.ipynb, mục 3b).
 
-Mọi hằng số chép từ ô 2 của notebook. Các giá trị CHỌN TRÊN VAL (k1/b của BM25 chunk, cách gộp tổng/max từng cặp,
-hệ số hồi quy logistic, cấu hình BPR/NCF) KHÔNG đặt tay ở đây – scripts/build_hybrid.py học lại trên tập val của dữ
-liệu ứng dụng (data_Final) theo đúng quy trình notebook và ghi vào database / artifacts.
+    điểm(u, i) = λ_u · Markov(u, i) + (1 − λ_u) · [β · ngữ nghĩa(u, i) + (1 − β) · BM25(u, i)],   λ_u = n_u / (n_u + μ)
 
-Thành phần lai trên tập coursera (output ô 16): từ vựng = "BM25 · 36 ô + hồ sơ", ngữ nghĩa = "e5-base-v2 · 36 ô + hồ sơ".
-KHÁC notebook (theo yêu cầu 07/12/2026): BỎ Markov bậc 1 (Chuyển tiếp) khỏi CF → CF = ItemKNN + BPR-MF + NCF;
-lai = 5 thành phần. Số liệu notebook có Markov chỉ còn làm tham chiếu cho các thành phần không đổi.
+Hằng số chép từ ô 2 của notebook. Giá trị CHỌN TRÊN VAL (k1/b của BM25 chunk, cách gộp tổng/max từng ô, mô hình XGBoost
+ghép 54 ô, μ, β, cấu hình NCF) KHÔNG đặt tay ở đây – scripts/build_hybrid.py học lại trên dữ liệu của notebook
+(data_Final_can_bang) theo đúng quy trình và ghi vào database / artifacts.
+
+Các chế độ phục vụ: hybrid (công thức λ), cf (NCF – chế độ riêng, không thuộc công thức), markov, lexical (BM25 · 54 ô
+XGBoost), semantic (BGE-M3 · 54 ô XGBoost).
 """
 from __future__ import annotations
 
 SEED = 0
-VAL_USERS = 5000          # mọi người nhóm nhỏ + 5.000 người nhóm chính chọn theo mã băm userId
-LR_NEG = 30               # số khóa âm / người val khi học hồi quy logistic
-LR_C = 1.0
-LR_MAX_ITER = 3000
+VAL_USERS = 5000          # uv: 5.000 người val để học (XGBoost); uw: 5.000 người val KHÁC để chọn (μ, β, mô hình)
 Z_CLIP = 10.0             # zt: kẹp z trong [-10, 10]; khóa đã học = -10
 
 # ---- chunk khóa học (ô 4: CH) – mỗi key một chunk, chỉ giữ GIÁ TRỊ (không ghép tên key vào văn bản)
@@ -31,14 +29,14 @@ COURSE_KEYS = tuple(k for k, _, _ in COURSE_CHUNKS)
 LIST_CHUNKS = {"skills", "prereq"}   # danh sách 'a; b' → 'a, b' (hàm lst)
 
 # ---- chunk hồ sơ (ô 4: PCH) – chỉ trường có trong dữ liệu
-# KHÁC notebook (yêu cầu 08/12/2026): văn bản chunk "career" đưa vào BM25 / e5 là MÔ TẢ NGHỀ O*NET của mã nghề đã chọn
+# KHÁC notebook (yêu cầu 08/12/2026): văn bản chunk "career" đưa vào BM25 / BGE-M3 là MÔ TẢ NGHỀ O*NET của mã nghề đã chọn
 # (không phải tên nghề) – tên chỉ để hiển thị. Notebook có 2 chunk (tên nghề + mô tả nghề "career_desc"); nay chỉ còn
 # 1 chunk nghề nên bỏ "career_desc" (trùng nội dung). Chỉ nhóm nghề lớn (SOC major, không có mô tả O*NET) → tên nhóm.
 # Văn bản dựng ở MỘT chỗ (core.profile_chunks) cho cả huấn luyện (build_hybrid) và phục vụ (hybrid_service).
-PROFILE_CHUNKS: tuple[tuple[str, str, str], ...] = (
+PROFILE_CHUNKS: tuple[tuple[str, str, str], ...] = (       # thứ tự như notebook BaoCao54: Ngành, Sở thích, Nghề
     ("field", "Ngành", "ngành học"),
-    ("career", "Mục tiêu nghề (mô tả O*NET)", "mục tiêu nghề nghiệp (mô tả nghề O*NET)"),
     ("interests", "Sở thích", "sở thích"),
+    ("career", "Mục tiêu nghề (mô tả O*NET)", "mục tiêu nghề nghiệp (mô tả nghề O*NET)"),
 )
 PROFILE_KEYS = tuple(k for k, _, _ in PROFILE_CHUNKS)
 # khóa chunk hồ sơ của các phiên bản mô hình cũ (để nạp / giải thích được khi quay lại phiên bản trước)
@@ -51,70 +49,84 @@ LABEL_VI = {k: vi for k, _, vi in COURSE_CHUNKS + PROFILE_CHUNKS} | {k: v[1] for
 TOK_CH = dict(stop_words="english", min_df=2, max_df=0.5, ngram_range=(1, 2))
 BM25_GRID = [(k1, b) for k1 in (0.9, 1.2, 1.6) for b in (0.4, 0.75, 1.0)]
 
-# ---- ngữ nghĩa: e5-base-v2 (thành phần ngữ nghĩa được chọn trên val ở tập coursera)
-SEM_MODEL = "intfloat/e5-base-v2"
-SEM_PREFIX = "query: "    # PREFIX của notebook cho e5 (áp cho MỌI văn bản: khóa và hồ sơ)
-SEM_MAX_LEN = 512
-SEM_DIM = 768
+# ---- ngữ nghĩa: BAAI/bge-m3 dense (BaoCao54_Final_can_bang.ipynb: mô hình ngữ nghĩa tốt nhất sau XGBoost, chọn trên val)
+SEM_MODEL = "BAAI/bge-m3"
+SEM_PREFIX = ""           # notebook chỉ thêm tiền tố cho e5; bge-m3 không có tiền tố
+SEM_MAX_LEN = 2048        # m3_encode(L=2048)
+SEM_DIM = 1024
 
-# ---- CF (ô 2)
-NCF_GRID = [dict(f=32, wd=0.0), dict(f=64, wd=0.0), dict(f=32, wd=1e-5), dict(f=64, wd=1e-5)]
-NCF_NEG, NCF_LR, NCF_BS, NCF_EPOCHS, NCF_PATIENCE = 4, 1e-3, 2048, 30, 3
+# ---- CF học máy (ô 2, ô 21): NCF (NeuMF) – chế độ CF riêng. Mô hình phục vụ: bản huấn luyện trên Kaggle cho 4.114 khóa
+NCF_NEG = 4                     # khóa âm / lượt khi fold-in NeuMF (BCE)
 FOLDIN_STEPS, FOLDIN_LR = 200, 0.05     # ước lượng vector người học mới (không có trong mô hình) – xem cf.fold_in
 
-# ---- thành phần của lai (ô 4: CF4 + [LEX, SEM]) – CombSUM: cộng điểm z, trọng số bằng nhau
-CF_COMPONENTS = ("itemknn", "bpr", "ncf")
-COMPONENTS = (*CF_COMPONENTS, "lexical", "semantic")
-GROUP = {"itemknn": "cf", "bpr": "cf", "ncf": "cf", "lexical": "lexical", "semantic": "semantic"}
+# ---- thành phần
+CONTENT = ("lexical", "semantic")
+HYBRID_COMPONENTS = ("markov", "semantic", "lexical")          # công thức λ
+COMPONENTS = HYBRID_COMPONENTS          # chế độ CF (NCF) đã gỡ khỏi ứng dụng (18/12/2026)
+CF_COMPONENTS: tuple[str, ...] = ()
+GROUP = {"markov": "sequence", "ncf": "cf", "lexical": "lexical", "semantic": "semantic"}
 COMPONENT_LABELS = {
-    "itemknn": "ItemKNN", "bpr": "BPR-MF", "ncf": "NCF (NeuMF)",
-    "lexical": "BM25 · 36 chunk pairs + profile", "semantic": "e5-base-v2 · 36 chunk pairs + profile",
+    "markov": "Markov (order-1)", "ncf": "NCF (NeuMF)",
+    "lexical": "BM25 · 54 cells · XGBoost", "semantic": "BGE-M3 · 54 cells · XGBoost",
 }
 NOTEBOOK_NAMES = {
-    "itemknn": "ItemKNN", "bpr": "BPR-MF", "ncf": "NCF (NeuMF)",
-    "lexical": "BM25 · 36 ô + hồ sơ", "semantic": "e5-base-v2 · 36 ô + hồ sơ",
+    "markov": "Markov", "ncf": "NCF (NeuMF)", "lexical": "BM25 · 54 ô · XGBoost", "semantic": "BGE-M3 · 54 ô · XGBoost",
 }
 
-# ---- 4 chế độ phục vụ: lai + 3 mô hình đi kèm
+# ---- nhãn ô CF theo hàm mất mát của mô hình NCF đang phục vụ (config["cf"]["ncf"]["loss"])
+CF_LOSS_LABELS = {
+    "ncf": {"bce": "NCF (NeuMF)", "ssm": "NCF (NeuMF, sampled softmax)"},
+}
+
+
+def apply_cf_labels(cf_cfg: dict | None) -> None:
+    """Gọi khi nạp phiên bản mô hình: cập nhật nhãn hiển thị của ô ncf và nhãn chế độ CF."""
+    loss = ((cf_cfg or {}).get("ncf") or {}).get("loss", "bce")
+    COMPONENT_LABELS["ncf"] = CF_LOSS_LABELS["ncf"].get(loss, CF_LOSS_LABELS["ncf"]["bce"])
+
+
+# ---- 4 chế độ phục vụ (chế độ CF · NCF đã gỡ 18/12/2026)
 MODES = {
-    "hybrid": {"label": "Hybrid CombSUM · CF + Lexical + Semantic", "notebook_name": "Lai CombSUM · CF + từ vựng + ngữ nghĩa (không Markov)",
-               "components": COMPONENTS},
-    "cf": {"label": "Collaborative Filtering (CombSUM of ItemKNN, BPR-MF, NCF)", "notebook_name": "Lai CombSUM · CF (không Markov)",
-           "components": CF_COMPONENTS},
-    "lexical": {"label": "Lexical · BM25 36 chunk pairs + profile", "notebook_name": "BM25 · 36 ô + hồ sơ",
+    "hybrid": {"label": "Hybrid λ · Markov + BGE-M3 + BM25", "notebook_name": "Công thức λ (mục 3b)",
+               "components": HYBRID_COMPONENTS},
+    "markov": {"label": "Markov · order-1 transitions", "notebook_name": "Markov", "components": ("markov",)},
+    "lexical": {"label": "Lexical · BM25 54 cells (XGBoost)", "notebook_name": "BM25 · 54 ô · XGBoost",
                 "components": ("lexical",)},
-    "semantic": {"label": "Semantic · e5-base-v2 36 chunk pairs + profile", "notebook_name": "e5-base-v2 · 36 ô + hồ sơ",
+    "semantic": {"label": "Semantic · BGE-M3 54 cells (XGBoost)", "notebook_name": "BGE-M3 · 54 ô · XGBoost",
                  "components": ("semantic",)},
 }
 DEFAULT_MODE = "hybrid"
 
-# Kết quả THAM CHIẾU của notebook (tập coursera, test, 15.062 người, 150 khóa) – đọc từ output ô 6.
-# Chỉ giữ phương pháp CÙNG cấu hình với ứng dụng: lai / CF của notebook có Markov nên không còn so trực tiếp được.
-NOTEBOOK_COURSERA = {
-    "lexical": {"val_ndcg10": 0.6044, "test_ndcg10": 0.5837, "test_hr10": 0.8255, "test_mrr": 0.5110},
-    "semantic": {"val_ndcg10": 0.6129, "test_ndcg10": 0.5918, "test_hr10": 0.8210, "test_mrr": 0.5234},
-    "itemknn": {"val_ndcg10": 0.6245, "test_ndcg10": 0.6150, "test_hr10": 0.8253, "test_mrr": 0.5515},
-    "bpr": {"val_ndcg10": 0.5763, "test_ndcg10": 0.5539, "test_hr10": 0.7826, "test_mrr": 0.4872},
-    "ncf": {"val_ndcg10": 0.5312, "test_ndcg10": 0.5266, "test_hr10": 0.7619, "test_mrr": 0.4591},
+# Kết quả THAM CHIẾU in ra trong output của notebook (Colab, GPU) – test nDCG@10, cùng dữ liệu 20.544 người / 278 khóa.
+NOTEBOOK_REFERENCE = {
+    "lexical": {"test_ndcg10": 0.4980}, "semantic": {"test_ndcg10": 0.5052},
+    "formula": {"mu": 50, "beta": 0.5},
 }
-NOTEBOOK_SOURCE = "DaiDien_MoHinh.ipynb – tập coursera (ô 6: bảng kết quả, ô 16: thành phần lai)"
+NOTEBOOK_SOURCE = "BaoCao54_Final_can_bang.ipynb – ô 17 (XGBoost 54 ô), ô 21 (lọc cộng tác), ô 25 (công thức λ, mục 3b)"
 
-MODEL_VERSION_PREFIX = "hybrid-combsum"
+MODEL_VERSION_PREFIX = "hybrid-lambda"
 
-# ---- tái xếp hạng sau mô hình (engine.recommend) – luật sư phạm, KHÔNG phải tham số học (yêu cầu 08/12/2026)
-# 1) Chuỗi: khóa thứ n (> 1) của một chuỗi chỉ được gợi ý khi đã học khóa liền trước trong chuỗi; khóa bị chặn được thay
-#    bằng "bước kế tiếp" của chuỗi (khóa có thứ tự nhỏ nhất chưa học).
-# 2) Kỹ năng tiên quyết: khóa có yeu_cau_dau_vao chỉ được gợi ý khi kỹ năng hiện có (Knowledge & Skills = kỹ năng đạt
-#    được của các khóa đã học) phủ ≥ PREREQ_MIN_COVERAGE số kỹ năng yêu cầu (1.0 = đủ tất cả). Khóa bị chặn được thay
-#    bằng khóa "bắc cầu" (dạy kỹ năng còn thiếu). Khóa thay thế (cả bước kế tiếp của chuỗi) phải nằm trong
-#    SUBSTITUTE_WINDOW vị trí đầu của thứ tự điểm – giữ độ liên quan với người học.
-# 3) Cấp độ: lấy LEVEL_POOL × k khóa hợp lệ điểm cao nhất; khóa có cấp độ CAO HƠN trình độ hiện tại (cấp độ cao nhất
-#    trong các khóa đã học; người mới = 0) xếp sau, cấp độ càng cao càng sau; khóa không vượt trình độ cùng một bậc
-#    (giữ thứ tự điểm) → cắt k. Người mới: Beginner → Mixed → Intermediate → Advanced.
-#    LEVEL_POOL = 1 → chỉ sắp lại thứ tự hiển thị của đúng Top-k theo điểm.
+# ---- bằng chứng "Why this course": từ khuôn mẫu của nền tảng / văn phong mô tả khóa học. CHỈ lọc khi HIỂN THỊ thuật ngữ
+# chung (điểm BM25 không đổi) – thuật ngữ nào chứa một trong các từ này bị bỏ qua, lấy thuật ngữ kế tiếp có nghĩa hơn.
+EVIDENCE_STOPWORDS = frozenset("""
+    learn learning learned learner learners ll ve course courses lesson lessons lecture lectures module modules week weeks
+    video videos quiz quizzes reading readings assignment assignments discussion discussions forum office hours chapter
+    chapters practice practical use using used uses like understand understanding introduction intro introduce
+    introduces overview basic basics fundamental fundamentals concept concepts topic topics student students instructor
+    professor dr welcome final end start new way ways help helps make makes able skill skills knowledge include
+    includes including cover covers covered wide work working get gets take taking know need based provide provides
+    congratulations certificate certificates professional hands earn job jobs ready real world experience gain apply
+    applying task tasks case cases meaning various different important key specific first second also next google ibm
+    want wants contains contain section sections better explore create write chuck part parts short view class
+    large develop developing findings techniques methods trend various oriented
+""".split())
+EVIDENCE_MAX_SOURCES = 2        # Markov: số khóa nguồn tối đa nêu cho một gợi ý
+EVIDENCE_MIN_SHARE = 0.25       # nguồn/ô thứ 2 chỉ nêu khi chiếm ≥ 25% tín hiệu của thành phần (Markov: điểm; BM25/BGE-M3: SHAP dương)
+
+# ---- lọc sau mô hình (engine.recommend) – luật sư phạm, KHÔNG phải tham số học (yêu cầu 08/12, 13/12/2026)
+# Luật chỉ LOẠI khóa không đủ điều kiện; thứ tự hiển thị = điểm của chế độ đang chọn, giảm dần (không có khóa thay thế,
+# MMR hay sắp theo cấp độ – đã bỏ 13/12/2026).
+# 1) Chuỗi: khóa thứ n (> 1) của một chuỗi chỉ được gợi ý khi đã học khóa liền trước trong chuỗi.
+# 2) Kỹ năng đầu vào: khóa có yeu_cau_dau_vao chỉ được gợi ý khi kỹ năng hiện có (kỹ năng đạt được của các khóa đã
+#    học) phủ ≥ PREREQ_MIN_COVERAGE số kỹ năng yêu cầu (1.0 = đủ tất cả). Áp dụng cả với khóa trong chuỗi.
 PREREQ_MIN_COVERAGE = 1.0
-SUBSTITUTE_WINDOW = 200
-LEVEL_POOL = 2
-LEVEL_RANK = {"BEGINNER": 1, "MIXED": 2, "INTERMEDIATE": 3, "ADVANCED": 4}
-LEVEL_UNKNOWN_RANK = 2          # khóa không ghi cấp độ: xếp như MIXED (không ưu tiên, không phạt)
-LEVEL_LABEL = {"BEGINNER": "Beginner", "MIXED": "Mixed", "INTERMEDIATE": "Intermediate", "ADVANCED": "Advanced"}

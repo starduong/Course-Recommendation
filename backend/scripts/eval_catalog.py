@@ -5,8 +5,9 @@
 
 Giao thức (đơn giản hóa từ build_hybrid, chỉ để SO SÁNH TƯƠNG ĐỐI hai catalog trên CÙNG người, CÙNG cách tính):
   - người: N người test chọn theo mã băm userId (cố định); lịch sử = lượt train + val; đáp án = khóa test;
-  - ItemKNN / độ phổ biến: tính từ lượt train + val (không lộ đáp án);
-  - BPR-MF / NCF: vector người của mô hình phục vụ (huấn luyện trên TOÀN BỘ lượt học → lạc quan) – như nhau ở 2 lần đo;
+  - độ phổ biến (phá hòa điểm): tính từ lượt train + val (không lộ đáp án);
+  - Markov: đếm lượt chuyển từ lượt train + val (không lộ đáp án);
+  - NCF (chế độ cf): vector người của mô hình phục vụ (huấn luyện trên TOÀN BỘ lượt học → lạc quan) – như nhau ở 2 lần đo;
   - hạng của đáp án trong mọi khóa chưa học (hòa điểm → hạng giữa), không lọc tiên quyết;
   - đáp án luôn là khóa cũ (lượt học chỉ có trên 178 khóa) → con số "after" đo việc 3.836 khóa mới chen vào Top-K.
 Số tuyệt đối KHÔNG thay cho bảng kết quả của build_hybrid (docs/HYBRID_RECOMMENDER.md).
@@ -36,10 +37,10 @@ from sqlalchemy import select  # noqa: E402
 from app.db import models as M  # noqa: E402
 from app.db.session import SessionLocal  # noqa: E402
 from app.services import hybrid_service as HS  # noqa: E402
-from recsys.hybrid import cf as CF  # noqa: E402
 from recsys.hybrid import config as C  # noqa: E402
 from recsys.hybrid.core import bootstrap_ci, metrics, nd  # noqa: E402
 from recsys.hybrid.engine import HybridContext, HybridEngine  # noqa: E402
+from recsys.hybrid.markov import MarkovModel  # noqa: E402
 
 log = logging.getLogger("eval_catalog")
 
@@ -62,8 +63,10 @@ def main() -> None:
     df = pd.DataFrame(rows, columns=["uid", "duid", "ck", "vi", "date", "split", "iid"])
     hist = df[df.split.isin(["train", "val"])]
     h = pd.DataFrame({"i": hist.vi.values, "u": pd.factorize(hist.uid)[0]})
-    S, pop, co = CF.itemknn_pop(h, int(h.u.max()) + 1, B.n_items)
-    eng = HybridEngine(B, cat, S, pop, co)
+    pop = np.log1p(np.bincount(h.i.values, minlength=B.n_items)).astype(np.float32)
+    mk = MarkovModel.from_history(pd.DataFrame({"u": hist.uid.values, "i": hist.vi.values, "ngay": hist.date.values,
+                                                "ord": hist.iid.values}), B.n_items)
+    eng = HybridEngine(B, cat, pop, mk)
     test = df[df.split == "test"].drop_duplicates("uid")
     bam = lambda u: int(hashlib.md5(f"{C.SEED}:{int(u)}".encode()).hexdigest()[:12], 16)  # noqa: E731
     test = test.assign(h=test.duid.map(bam)).sort_values("h").head(a.users)
@@ -74,17 +77,17 @@ def main() -> None:
             texts, _ = HS.profile_chunk_texts(db, p)
             profiles[u] = texts
     ranks = {m: [] for m in C.MODES}
-    VARIANTS = {"prereq+level": (True, True), "prereq": (True, False), "level": (False, True)}
+    VARIANTS = {"prereq": True}
     top10 = {v: [] for v in VARIANTS}
     blocked = {"chain": 0, "skills": 0, "none": 0}
     for r in test.itertuples():
         g = hist_by.get(r.uid)
         ctx = HybridContext(history=[(ck, str(d)) for ck, d in zip(g.ck, g.date)] if g is not None else [],
                             profile_chunks=profiles[r.uid], dataset_user_id=int(r.duid), cache_key=f"e{r.uid}")
-        X = eng.compute(ctx)
+        X = eng.compute(ctx, need_ncf=True)
         unseen = ~X["seen"][0]
         for m in C.MODES:
-            s = eng.final_score(X, m, ctx)              # chế độ lai: gồm tầng xếp hạng 2 nếu phiên bản có
+            s = eng.mode_score(X, m)
             ts = s[r.vi]
             x = s[unseen]
             ranks[m].append(float((x > ts).sum() + ((x == ts).sum() - 1) / 2 + 1))
@@ -92,11 +95,11 @@ def main() -> None:
             hidx = X["hidx"]
             g = eng.gate(int(r.vi), set(hidx), eng.covered_skills(ctx, hidx), None, True)
             blocked[g["kind"] if g else "none"] += 1
-            for v, (pr, lv) in VARIANTS.items():
-                res = eng.recommend(ctx, k=10, mode="hybrid", apply_prereq=pr, level_order=lv, explain_top=0, precomputed=X)
+            for v, pr in VARIANTS.items():
+                res = eng.recommend(ctx, k=10, mode="hybrid", apply_prereq=pr, explain_top=0, precomputed=X)
                 top10[v].append(next((it["rank"] for it in res["items"] if it["idx"] == int(r.vi)), 0))
     out = {"tag": a.tag, "version": B.version, "n_items": B.n_items, "n_users": len(test),
-           "note": "lịch sử = train+val; ItemKNN từ train+val; BPR/NCF = mô hình phục vụ (lạc quan); không lọc tiên quyết",
+           "note": "lịch sử = train+val; độ phổ biến + Markov từ train+val; NCF = mô hình phục vụ (lạc quan); không lọc tiên quyết",
            "methods": {}, "seconds": round(time.time() - t0)}
     for m, rk in ranks.items():
         rk = np.array(rk)

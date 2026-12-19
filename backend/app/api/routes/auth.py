@@ -50,21 +50,34 @@ def login(data: LoginIn, db: Session = Depends(get_db)):
     return _token(db, u)
 
 
-@router.get("/demo-accounts", summary="Danh sách tài khoản demo (người học thật của bộ dữ liệu)")
+# 3 người học dùng khi demo (docs/DEMO.md, Phần 2): hồ sơ khớp lịch sử học, 3 lĩnh vực khác nhau, ẩn khóa cuối → đoán
+# lại đúng ở #1. Khóa theo email (= dataset_user_id) để không phụ thuộc id tự tăng khi nạp lại dữ liệu.
+DEMO_ACCOUNTS = (
+    ("learner217905228@dataset.local", "Data Science"),
+    ("learner217905611@dataset.local", "UX / Graphic Design"),
+    ("learner217907663@dataset.local", "IT Support"),
+)
+
+
+@router.get("/demo-accounts", summary="3 tài khoản demo (người học thật của bộ dữ liệu, docs/DEMO.md Phần 2)")
 def demo_accounts(db: Session = Depends(get_db)):
-    """Chọn các người học có hồ sơ đầy đủ 3 trường và lịch sử dài để minh họa luồng CF + CBF."""
+    emails = [e for e, _ in DEMO_ACCOUNTS]
     n = (select(M.Interaction.user_id, func.count().label("n")).where(M.Interaction.status.in_(M.LEARNED_STATUSES))
          .group_by(M.Interaction.user_id).subquery())
     rows = db.execute(select(M.User, M.LearnerProfile, n.c.n).join(M.LearnerProfile, M.LearnerProfile.user_id == M.User.id)
-                      .join(n, n.c.user_id == M.User.id)
-                      .where(M.User.is_dataset_user, M.User.is_active, M.LearnerProfile.field_of_study.is_not(None),
-                             M.LearnerProfile.career_goal.is_not(None), M.LearnerProfile.interests.is_not(None),
-                             n.c.n.between(4, 12))
-                      .order_by(n.c.n.desc(), M.User.id).limit(8)).all()
+                      .outerjoin(n, n.c.user_id == M.User.id)
+                      .where(M.User.email.in_(emails), M.User.is_dataset_user, M.User.is_active)).all()
+    by_email = {u.email: (u, p, k) for u, p, k in rows}
+    accounts = []
+    for email, label in DEMO_ACCOUNTS:
+        if email not in by_email:
+            continue
+        u, p, k = by_email[email]
+        accounts.append({"user_id": u.id, "email": u.email, "full_name": u.full_name, "label": label,
+                         "field_of_study": p.field_of_study, "career_goal": p.career_goal, "interests": p.interests,
+                         "n_history": int(k or 0)})
     return {"password_hint": "Mật khẩu demo được cấu hình bằng DEMO_PASSWORD trong .env",
-            "demo_login_enabled": get_settings().env == "development",
-            "accounts": [{"user_id": u.id, "email": u.email, "full_name": u.full_name, "field_of_study": p.field_of_study,
-                          "career_goal": p.career_goal, "interests": p.interests, "n_history": int(k)} for u, p, k in rows]}
+            "demo_login_enabled": get_settings().env == "development", "accounts": accounts}
 
 
 @router.post("/demo-login", response_model=TokenOut, summary="Đăng nhập nhanh bằng tài khoản demo (chỉ môi trường development)")

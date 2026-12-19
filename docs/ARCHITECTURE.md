@@ -3,7 +3,7 @@
 > **Cập nhật 07/12/2026.** Phần mô tả / số liệu về engine Baseline (*ensemble 'lai tat ca'*: BM25, BGE, User Profile,
 > NCF, **Markov Order-1**, MostPop) và chức năng **Semantic Search** (trang `/search`) trong tài liệu này là **lịch sử**
 > (Semantic Search đã gỡ khỏi ứng dụng). Ứng dụng hiện phục vụ
-> **Lai CombSUM · CF (ItemKNN, BPR-MF, NCF) + từ vựng + ngữ nghĩa** – thuật toán Markov đã **gỡ khỏi ứng dụng**.
+> **Công thức λ · Markov + BGE-M3 + BM25** (mục 3b, `BaoCao54_Final_can_bang.ipynb`), NCF là chế độ CF riêng (từ 13/12/2026, phiên bản `hybrid-lambda-20261213-125022`). Số liệu và mô tả engine bên dưới có thể thuộc phương pháp cũ.
 > Xem [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) và [VECTOR_DB.md](VECTOR_DB.md).
 
 
@@ -32,22 +32,21 @@ flowchart LR
   end
   subgraph AI["recsys · AI Recommendation Engine"]
     RT --> ENC["TextEncoder<br/>BGE-M3"]
-    RT --> ENG[RecommenderEngine]
-    ENG --> ART[("artifacts<br/>E · G_bm25 · P · pop · NCF")]
+    S --> ENG["HybridEngine<br/>λ · Markov + BGE-M3 + BM25"]
+    ENG --> ART[("artifacts/hybrid/&lt;version&gt;<br/>XGBoost · NCF (sha256)")]
   end
   subgraph DBS["Database"]
-    DB[("PostgreSQL 17 + pgvector<br/>courserec")]
+    DB[("PostgreSQL 17 + pgvector<br/>courserec · chunk vector · sparsevec")]
   end
   subgraph OFF["Offline · scripts/"]
-    DF[("data_Final")] --> BA[build_artifacts]
-    DF --> IM[import_data]
-    VP[verify_notebook_parity]
+    DF[("data_app_4k")] --> IM[import_data]
+    IM --> BH["migrate_hybrid · build_hybrid<br/>extend_hybrid_catalog · publish_cf_kaggle"]
     MT[manual_rec_test]
   end
   ORM --> DB
-  BA --> ART
-  IM --> DB
-  ART --> VP
+  ENG --> DB
+  BH --> ART
+  BH --> DB
   MT --> DB
 
   classDef fe fill:#DBEAFE,stroke:#2563EB,color:#0F172A
@@ -59,7 +58,7 @@ flowchart LR
   class R,S,RT,ORM be
   class ENC,ENG,ART ai
   class DB,DF db
-  class BA,IM,VP,MT off
+  class IM,BH,MT off
   style FE fill:#F8FAFC,stroke:#93C5FD,color:#0F172A
   style BE fill:#F8FAFC,stroke:#86EFAC,color:#0F172A
   style AI fill:#F8FAFC,stroke:#C4B5FD,color:#0F172A
@@ -73,8 +72,10 @@ flowchart LR
   - Ba nơi dùng chung đúng một đoạn mã engine: API, script kiểm chứng notebook và unit test. Nhờ đó, kết quả trên web là kết quả của chính pipeline đã đánh giá.
 - **Route không chứa logic gợi ý.** Route gọi `services/*`. Service lấy dữ liệu từ DB, gọi engine, lưu log và trả về.
 - **Mô hình chỉ nạp một lần.**
-  - `AIRuntime` nạp artifacts và BGE-M3 trong một luồng nền khi server khởi động.
-  - Việc mã hóa được khóa (lock) để an toàn khi có nhiều luồng.
+  - `hybrid_runtime` (`app/services/hybrid_service.py`) nạp **phiên bản `is_active`** của mô hình lai khi server khởi động, trong một luồng nền:
+    - từ DB: vector chunk BGE-M3, sparsevec BM25, từ điển, 54 ô `fusion_weights`;
+    - từ `artifacts/hybrid/<version>`: XGBoost và NCF, kèm kiểm tra sha256.
+  - Chunk hồ sơ được mã hóa bằng `recsys/hybrid/encoder.py`; `AIRuntime` chỉ giữ bộ mã hóa BGE-M3 cho tra cứu ngành / nghề gần nghĩa. Hai bộ dùng chung một mô hình trong tiến trình, và việc mã hóa được khóa (lock) để an toàn khi có nhiều luồng.
 
 ## 2. Các phương pháp Recommendation
 
@@ -96,7 +97,7 @@ Bảng dưới là tên hiển thị trên giao diện.
 | Random | Baseline | Không (chỉ đối chứng) | – | – / *Ngau nhien* |
 
 - Tên hiển thị nằm trong [`backend/recsys/config.py`](../backend/recsys/config.py), ở `COMPONENT_LABELS` và `COMPONENT_GROUP`.
-- Kết quả test của cả 9 phương pháp được chép từ ô 17 của notebook vào [`recsys/presets.py`](../backend/recsys/presets.py) (`BENCHMARK`). Bảng này hiển thị ở cuối trang **Technical Demo**.
+- Kết quả test của cả 9 phương pháp được chép từ ô 17 của notebook vào [`recsys/presets.py`](../backend/recsys/presets.py) (`BENCHMARK`).
 - Việc đổi nhãn **không** thay đổi trọng số hay cách tính. Test `test_display_labels_and_groups` kiểm tra điều này.
 
 ## 3. Luồng gợi ý cá nhân hóa
@@ -168,7 +169,7 @@ sequenceDiagram
 5. Đếm số khóa cung cấp mỗi kỹ năng.
 6. Đếm riêng các khóa có `ky_nang_dat_duoc` null hoặc rỗng; các khóa này không sinh kỹ năng.
 
-Hệ thống không còn nhận kỹ năng tự khai báo ("Current Skills"), trình độ học vấn, mục tiêu học tập hay Skills to Develop. Cột DB vẫn được giữ (xem [DATABASE.md](DATABASE.md)).
+Hệ thống không còn nhận kỹ năng tự khai báo ("Current Skills"), trình độ học vấn, mục tiêu học tập hay Skills to Develop. Các cột DB tương ứng đã gỡ ngày 17/12/2026 (xem [DATABASE.md](DATABASE.md)).
 
 **Trạng thái lượt học** (`interactions.status`):
 
@@ -195,7 +196,7 @@ Hằng số `LEARNED_STATUSES` nằm trong [`app/db/models.py`](../backend/app/d
 | Prerequisite skills | `yeu_cau_dau_vao` chưa có trong Knowledge & Skills. Chỉ cảnh báo, không loại khóa |
 
 - Chỉ hiển thị lý do của model có đóng góp dương.
-- Đóng góp của mỗi mô hình là z-score của nó (CombSUM, trọng số 1); điểm cuối = z(Σ z).
+- Đóng góp của mỗi thành phần = trọng số (λ_u, (1−λ_u)·β, (1−λ_u)·(1−β)) × z; tổng các đóng góp = điểm cuối ([WHY_THIS_COURSE.md](WHY_THIS_COURSE.md)).
 - "Match" (0–100) là **percentile xếp hạng**, không phải xác suất.
 
 - Tầng giải thích rule-based + AI (Gemini) đã gỡ ngày 07/12/2026; lời giải thích là bằng chứng của engine lai
@@ -207,22 +208,20 @@ Hằng số `LEARNED_STATUSES` nằm trong [`app/db/models.py`](../backend/app/d
 |---|---|---|
 | Đầu vào | Một truy vấn ngôn ngữ tự nhiên (đa ngôn ngữ) | User Profile + lịch sử + hành vi cộng đồng |
 | Điểm | cosine(BGE-M3(truy vấn), course vector), tính trong PostgreSQL bằng pgvector `<=>` | Σ w·z của 6 model (numpy) |
-| Đối chứng | BM25 trên cùng truy vấn (chế độ "Compare") | Các cấu hình hybrid khác của notebook (trang Technical Demo) |
+| Đối chứng | BM25 trên cùng truy vấn (chế độ "Compare") | Các chế độ của tab Compare |
 
 ## 7. Lưu trữ vector
 
-- Database là **PostgreSQL 17 + pgvector 0.8.7**. Mọi vector (embedding khóa học, User Profile, Career Goal) lưu bằng kiểu `vector(1024)`, đã chuẩn hóa L2:
-  - `course_embeddings.vector`;
-  - `learner_profiles.profile_vector`, `learner_profiles.career_vector`.
-- **Truy hồi vector chạy trong PostgreSQL** bằng toán tử cosine `<=>` của pgvector ([`app/db/vector_store.py`](../backend/app/db/vector_store.py)): `similarity = 1 − (vector <=> q)`. Ba nơi dùng:
-  - Semantic Search (kèm bộ lọc level / domain / khóa đã học viết bằng SQL);
-  - "Nearest courses" của User Profile;
-  - Similar Courses ở trang chi tiết khóa.
-- Tìm kiếm là **exact** (quét 4.014 vector, vài ms), cho Top-K giống hệt `E · q`. Hệ thống không tạo chỉ mục HNSW / IVFFlat, vì với vài nghìn dòng quét chính xác vẫn nhanh mà chỉ mục có thể làm lệch Top-K. Khi catalog lớn có thể thêm `CREATE INDEX … USING hnsw (vector vector_cosine_ops)`.
-- **Ensemble gợi ý vẫn tính bằng numpy** trên ma trận artifacts: z-score cần điểm của *mọi* khóa chưa học, và giữ đúng công thức notebook.
-  - Ma trận `E` của engine và cột `course_embeddings.vector` phải trùng nhau: test `test_pgvector_vectors_and_search_match_numpy` kiểm tra max |Δ| = 0.
-  - Admin → System cũng hiển thị kết quả kiểm tra này.
-- Engine từ chối nạp nếu artifacts bị thay đổi (`test_artifact_tamper_detected`).
+> Cập nhật 17/12/2026, sau khi tối ưu lược đồ ([DATABASE.md](DATABASE.md), mục 6).
+
+- Database là **PostgreSQL 17 + pgvector 0.8.7**. Vector đã chuẩn hóa L2 và lưu **theo chunk**:
+  - `course_chunk_embeddings` (6 chunk khóa) và `learner_profile_chunk_embeddings` (3 chunk hồ sơ `field` / `career` / `interests`): BGE-M3, 1.024 chiều;
+  - `course_chunk_lexical`: vector thưa BM25 (`sparsevec`) theo từng phiên bản mô hình.
+- **Điểm gợi ý tính bằng NumPy trong bộ nhớ.** Engine nạp toàn bộ vector của phiên bản `is_active` một lần, vì z-score cần điểm của *mọi* khóa chưa học, và giữ đúng công thức notebook.
+- **PostgreSQL chỉ dùng `<=>` cho danh mục:** gợi ý ngành / nghề gần nghĩa khi gõ, quét chính xác `cip_programs` / `onet_occupations` (vài nghìn dòng).
+- **Không có chỉ mục HNSW / IVFFlat**, vì không truy vấn láng giềng gần nào chạy trên bảng vector chunk. Chỉ mục HNSW cũ (152 MB, 0 lượt dùng) đã gỡ ngày 17/12/2026.
+- Bảng vector toàn văn `course_embeddings` (mục "khóa tương tự", giao diện không hiển thị), `app/db/vector_store.py` và các cột vector hồ sơ nguyên khối đã gỡ cùng ngày.
+- Engine từ chối nạp nếu artifact XGBoost / NCF không khớp sha256 ghi trong `rec_model_versions.artifact_sha256`.
 
 ## 8. Bảo mật và vận hành
 

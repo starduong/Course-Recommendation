@@ -1,21 +1,23 @@
-"""Ràng buộc Ngành học → ISCED-F 2013 và Mục tiêu nghề nghiệp → O*NET-SOC 2019 (docs/TAXONOMY.md).
+"""Ràng buộc Ngành học → CIP 2020 và Mục tiêu nghề nghiệp → O*NET-SOC 2019 (docs/TAXONOMY.md).
 
-Quy trình giống notebook `phan_tich_nganh_muctieunghenghiep.ipynb` (grouping/cach_gom_nhom_nganh_muctieu.md),
-chỉ khác bước cuối: thay vì Qwen3 làm "người phân xử", NGƯỜI HỌC tự chọn một mã trong danh sách ứng viên.
+Ngành dùng CIP 2020 (NCES) như notebook BaoCao54_Final_can_bang (nganh_cip.json + CIPCode2020.csv): chunk "field" của
+mô hình = định nghĩa CIP của mã ("mô tả thay tên"), giống chunk "career" = mô tả nghề O*NET. Người học tự chọn một mã
+trong danh sách ứng viên (không có LLM phân xử).
 
     Ngành                                          Mục tiêu nghề
     1. nganh_key: chữ thường, & → and, viết tắt,   1. goal_key: chữ thường, dồn khoảng trắng
        bỏ tiền tố bằng cấp
     2. Khớp tất định (không cần AI):               2. Khớp tất định:
-       quy ước dự án (QUY_TAC_NGANH) → trùng tên      trùng tên nghề O*NET → trùng đúng một chức danh
-       ISCED → bảng tra Kaggle                        thay thế → bảng tra Kaggle
-    3. Gợi ý theo chữ (tên / phạm vi ISCED)        3. Gợi ý theo chữ (tên nghề, chức danh thay thế)
+       mã → quy ước dự án (QUY_TAC_NGANH) → bảng      mã → bảng tra notebook (mo_ta_nghe.json) → trùng
+       tra notebook (nganh_cip.json) → trùng tên CIP   tên nghề → trùng đúng một chức danh thay thế
+    3. Gợi ý theo chữ (tên / series / định nghĩa)  3. Gợi ý theo chữ (tên nghề, chức danh thay thế)
     4. Gợi ý ngữ nghĩa bge-m3 top-6 (pgvector)     4. Gợi ý ngữ nghĩa bge-m3 top-12 = max(tên+mô tả, tên)
-    5. Người học chọn 1 mã (9999 không chọn được)  5. Người học chọn 1 nghề, hoặc chỉ 1 nhóm SOC major
+    5. Người học chọn 1 mã 6 chữ số (mã Reserved /  5. Người học chọn 1 trong 1.016 nghề (23 nhóm SOC
+       đã dời / đã xóa ở bản 2020 không chọn được)     major chỉ để duyệt, không lưu riêng)
 
 Mọi mã lưu vào hồ sơ đều là khóa ngoại tới bảng danh mục → không thể lưu mã ngoài danh mục. Chữ tự do chỉ được nhận
-khi khớp tất định đúng một mục (trùng tên / mã / chức danh / bảng tra); chữ cũ chưa có mã không được giữ lại khi lưu
-(08/12/2026) và không được đưa vào mô hình gợi ý (hybrid_service._chunks_of).
+khi khớp tất định đúng một mục (trùng tên / mã / chức danh / bảng tra). Văn bản hồ sơ luôn là tên chuẩn của mã (CHECK
+ck_profile_field_coded / ck_profile_career_onet); giá trị không có mã không thành chunk mô hình (hybrid_service._chunks_of).
 """
 from __future__ import annotations
 
@@ -35,8 +37,7 @@ from app.db import models as M
 
 log = logging.getLogger(__name__)
 
-UNKNOWN_ISCED = "9999"
-TOPK_ISCED = 6      # như notebook
+TOPK_CIP = 6        # như bước gợi ý ngành của notebook gom nhóm
 TOPK_ONET = 12      # như notebook
 
 # ---------------------------------------------------------------- chuẩn hóa chữ (giữ nguyên notebook, cell 16)
@@ -83,28 +84,33 @@ def goal_key(raw: str | None) -> str | None:
     return s or str(raw).strip().lower() or None
 
 
-# ---------------------------------------------------------------- quy ước ngành của dự án (notebook, cell 27)
+# ---------------------------------------------------------------- quy ước ngành của dự án → CIP 2020
+# Khóa trùng bảng tra notebook (nganh_cip.json) dùng ĐÚNG mã của notebook; các khóa còn lại chọn theo tên CIP 2020.
 QUY_TAC_NGANH = {
-    "computer science": "0613", "software engineering": "0613", "computer science and engineering": "0613",
-    "computer applications": "0613", "programming": "0613",
-    "information technology": "0619",
-    "cybersecurity": "0612", "cyber security": "0612", "information security": "0612", "networking": "0612",
-    "data science": "0688", "data analytics": "0688", "data analysis": "0688", "information systems": "0688",
-    "management information systems": "0688", "bioinformatics": "0688",
-    "electronics": "0714", "electronics and communication engineering": "0714", "telecommunications": "0714",
-    "electrical engineering": "0713", "electrical and electronics engineering": "0713",
-    "mechanical engineering": "0715", "civil engineering": "0732", "chemical engineering": "0711",
-    "industrial engineering": "0719", "aerospace engineering": "0716", "architecture": "0731",
-    "mathematics": "0541", "applied mathematics": "0541", "calculus": "0541", "linear algebra": "0541", "algebra": "0541",
-    "statistics": "0542",
-    "physics": "0533", "chemistry": "0531", "biology": "0511", "microbiology": "0511", "biochemistry": "0512",
-    "biotechnology": "0512", "environmental science": "0521",
-    "business administration": "0413", "management": "0413", "business management": "0413", "human resources": "0413",
-    "accounting": "0411", "finance": "0412", "banking": "0412", "marketing": "0414", "economics": "0311",
-    "psychology": "0313", "sociology": "0314", "political science": "0312", "law": "0421",
-    "linguistics": "0232", "english literature": "0232", "journalism": "0321",
-    "medicine": "0912", "nursing": "0913", "pharmacy": "0916", "public health": "0919",
-    "graphic design": "0212",
+    "computer science": "11.0701", "computer science and engineering": "11.0701", "software engineering": "14.0903",
+    "computer applications": "11.0201", "programming": "11.0201", "python": "11.0201", "web development": "11.0801",
+    "information technology": "11.0103", "computer networks": "11.0103", "networking": "11.0901",
+    "cybersecurity": "11.1003", "cyber security": "11.1003", "information security": "11.1003",
+    "artificial intelligence": "11.0102", "machine learning": "11.0102",
+    "data science": "30.7001", "data analytics": "30.7001", "data analysis": "30.7101", "information systems": "11.0401",
+    "management information systems": "52.1201", "bioinformatics": "26.1103",
+    "electronics": "14.1001", "electronics and communication engineering": "14.1001", "telecommunications": "14.1004",
+    "electrical engineering": "14.1001", "electrical and electronics engineering": "14.1001",
+    "mechanical engineering": "14.1901", "civil engineering": "14.0801", "chemical engineering": "14.0701",
+    "industrial engineering": "14.3501", "aerospace engineering": "14.0201", "architecture": "04.0201",
+    "engineering": "14.0101",
+    "mathematics": "27.0101", "applied mathematics": "27.0301", "calculus": "27.0101", "linear algebra": "27.0101",
+    "algebra": "27.0101", "statistics": "27.0501",
+    "physics": "40.0801", "chemistry": "40.0501", "biology": "26.0101", "microbiology": "26.0101", "biochemistry": "26.0202",
+    "biotechnology": "26.1201", "environmental science": "03.0104", "neuroscience": "26.1501", "human physiology": "26.0901",
+    "business administration": "52.0201", "business": "52.0201", "management": "52.0201", "business management": "52.0201",
+    "human resources": "52.1001", "accounting": "52.0301", "finance": "52.0801", "banking": "52.0803",
+    "marketing": "52.1401", "economics": "45.0601", "psychology": "42.0101", "sociology": "45.1101",
+    "political science": "45.1001", "law": "22.0101",
+    "linguistics": "16.0102", "english literature": "23.0101", "journalism": "09.0401", "education": "13.0101",
+    "korean": "16.0303",
+    "medicine": "51.1201", "nursing": "51.3801", "pharmacy": "51.2001", "public health": "51.2201",
+    "graphic design": "50.0409",
 }
 
 # 23 nhóm nghề lớn SOC 2018 (notebook, cell 14)
@@ -134,9 +140,9 @@ SOC_MAJOR = {
     "55": "Military Specific Occupations",
 }
 
-# Văn bản đưa vào bge-m3 – giữ đúng mẫu của notebook (cell 30)
-def isced_doc(name: str, narrow: str, broad: str, hint: str | None) -> str:
-    return f"{name}. Field of education: {narrow}; {broad}. Includes: {hint or ''}."
+# Văn bản đưa vào bge-m3 để gợi ý gần nghĩa (cùng mẫu "tên. Field of education: …" của notebook gom nhóm)
+def cip_doc(title: str, series: str, family: str, definition: str | None) -> str:
+    return f"{title}. Field of education: {series}; {family}. {definition or ''}".strip()
 
 
 def field_query(text: str) -> str:
@@ -148,21 +154,21 @@ def career_query(text: str) -> str:
 
 
 MATCH_LABELS = {
-    "rule": "Quy ước dự án", "exact_name": "Trùng tên ISCED", "exact_title": "Trùng tên nghề O*NET",
+    "rule": "Quy ước dự án", "exact_name": "Trùng tên CIP", "exact_title": "Trùng tên nghề O*NET",
     "alt_title": "Trùng chức danh thay thế", "dataset_map": "Bảng tra từ dữ liệu", "code": "Nhập đúng mã",
-    "lexical": "Khớp theo chữ", "semantic": "Gần nghĩa (bge-m3)", "soc_major": "Chỉ nhóm nghề lớn",
+    "lexical": "Khớp theo chữ", "semantic": "Gần nghĩa (bge-m3)",
     "browse": "Chọn từ danh mục", "user_pick": "Người học chọn",
 }
-CLIENT_MATCH_HINTS = {"lexical", "semantic", "browse", "soc_major"}
+CLIENT_MATCH_HINTS = {"lexical", "semantic", "browse"}
 
-_CODE_ISCED = re.compile(r"^\d{4}$")
+_CODE_CIP = re.compile(r"^(\d{2})\.?(\d{4})$")
 _CODE_ONET = re.compile(r"^\d{2}-\d{4}(\.\d{2})?$")
 
 
 @dataclass
 class Match:
     method: str
-    isced_code: str | None = None
+    cip_code: str | None = None
     onet_code: str | None = None
     soc_major: str | None = None
     needs_review: bool = False
@@ -175,12 +181,34 @@ def _rows(db: Session, *cols) -> list[SimpleNamespace]:
     return [SimpleNamespace(**r._asdict()) for r in db.execute(select(*cols))]
 
 
+def _cip_keys(rows) -> dict[str, str]:
+    """Khóa tên → mã cho các mã chọn được: tên đầy đủ; tên bỏ ", General"; từng vế của tên có "/" (vd. "Registered
+    Nursing/Registered Nurse"). Khóa phụ chỉ giữ khi trỏ tới ĐÚNG MỘT mã; tên đầy đủ luôn được ưu tiên."""
+    full: dict[str, str] = {}
+    extra: dict[str, set[str]] = {}
+    for r in rows:
+        if not r.selectable:
+            continue
+        full.setdefault(nganh_key(r.title), r.code)
+        base = re.sub(r",\s*general$", "", r.title.strip(), flags=re.I)
+        for v in {base, *base.split("/")}:
+            k = nganh_key(v)
+            if k and len(k) > 2:
+                extra.setdefault(k, set()).add(r.code)
+    out = {k: next(iter(c)) for k, c in extra.items() if len(c) == 1}
+    out.update(full)
+    return out
+
+
 class _Index:
     def __init__(self, db: Session):
-        I, O, A = M.IscedField, M.OnetOccupation, M.TaxonomyAlias
-        self.isced = {r.code: r for r in _rows(db, I.code, I.name, I.narrow_code, I.narrow_name, I.broad_code,
-                                                I.broad_name, I.scope_hint, I.selectable)}
-        self.isced_by_key = {nganh_key(r.name): r.code for r in self.isced.values() if r.selectable}
+        I, O, A = M.CipProgram, M.OnetOccupation, M.TaxonomyAlias
+        self.cip = {r.code: r for r in _rows(db, I.code, I.title, I.definition, I.series_code, I.series_title,
+                                              I.family_code, I.family_title, I.selectable)}
+        self.cip_by_key = _cip_keys(self.cip.values())
+        # khóa chữ tính sẵn cho gợi ý theo chữ: (mã, tên, series, định nghĩa)
+        self.cip_lex = [(r.code, nganh_key(r.title) or "", nganh_key(r.series_title) or "", nganh_key(r.definition) or "")
+                        for r in self.cip.values() if r.selectable]
         self.majors = {r.code: r.name for r in _rows(db, M.SocMajorGroup.code, M.SocMajorGroup.name)}
         self.onet = {r.code: r for r in _rows(db, O.code, O.title, O.description, O.soc_major)}
         self.onet_by_key = {goal_key(r.title): r.code for r in self.onet.values()}
@@ -191,7 +219,7 @@ class _Index:
             self.alt_by_key.setdefault(key, set()).add(code)
         self.field_alias: dict[str, SimpleNamespace] = {}
         self.career_alias: dict[str, SimpleNamespace] = {}
-        for a in _rows(db, A.kind, A.key, A.raw_example, A.isced_code, A.onet_code, A.soc_major, A.needs_review):
+        for a in _rows(db, A.kind, A.key, A.raw_example, A.cip_code, A.onet_code, A.method, A.needs_review):
             (self.field_alias if a.kind == "field" else self.career_alias)[a.key] = a
         self.n_alt_vectors = db.scalar(select(func.count()).select_from(M.OnetAltTitle)
                                        .where(M.OnetAltTitle.vector.is_not(None))) or 0
@@ -199,7 +227,7 @@ class _Index:
 
     @property
     def ready(self) -> bool:
-        return bool(self.isced) and bool(self.onet)
+        return bool(self.cip) and bool(self.onet)
 
 
 _lock = threading.Lock()
@@ -214,10 +242,10 @@ def index(db: Session) -> _Index:
                 ix = _Index(db)
                 if not ix.ready:
                     raise AppError(503, "taxonomy_missing",
-                                   "Chưa nạp danh mục ISCED / O*NET. Chạy: python -m scripts.migrate_taxonomy apply")
+                                   "Chưa nạp danh mục CIP / O*NET. Chạy: python -m scripts.migrate_taxonomy apply")
                 _index = ix
-                log.info("Taxonomy: %d ISCED, %d O*NET, %d chức danh thay thế, %d alias, vector=%s",
-                         len(ix.isced), len(ix.onet), len(ix.alt), len(ix.field_alias) + len(ix.career_alias), ix.has_vectors)
+                log.info("Taxonomy: %d CIP, %d O*NET, %d chức danh thay thế, %d alias, vector=%s",
+                         len(ix.cip), len(ix.onet), len(ix.alt), len(ix.field_alias) + len(ix.career_alias), ix.has_vectors)
     return _index
 
 
@@ -228,12 +256,15 @@ def reset_index() -> None:
 
 
 # ---------------------------------------------------------------- mô tả 1 mã
-def isced_out(ix: _Index, code: str | None) -> dict | None:
-    r = ix.isced.get(code) if code else None
+def cip_out(ix: _Index, code: str | None, definition: bool = True) -> dict | None:
+    r = ix.cip.get(code) if code else None
     if r is None:
         return None
-    return {"code": r.code, "name": r.name, "narrow_code": r.narrow_code, "narrow_name": r.narrow_name,
-            "broad_code": r.broad_code, "broad_name": r.broad_name}
+    out = {"code": r.code, "title": r.title, "series_code": r.series_code, "series_title": r.series_title,
+           "family_code": r.family_code, "family_title": r.family_title}
+    if definition:
+        out["definition"] = r.definition
+    return out
 
 
 def onet_out(ix: _Index, code: str | None) -> dict | None:
@@ -253,16 +284,21 @@ def resolve_field(ix: _Index, text: str | None) -> Match | None:
     if not text or not text.strip():
         return None
     t = text.strip()
-    if _CODE_ISCED.match(t) and t in ix.isced and ix.isced[t].selectable:
-        return Match("code", isced_code=t)
+    mc = _CODE_CIP.match(t)
+    if mc:
+        code = f"{mc.group(1)}.{mc.group(2)}"
+        if code in ix.cip and ix.cip[code].selectable:
+            return Match("code", cip_code=code)
     k = nganh_key(t)
     if k in QUY_TAC_NGANH:
-        return Match("rule", isced_code=QUY_TAC_NGANH[k])
-    if k in ix.isced_by_key:
-        return Match("exact_name", isced_code=ix.isced_by_key[k])
+        return Match("rule", cip_code=QUY_TAC_NGANH[k])
+    # bảng tra notebook đứng trước trùng tên CIP: tên ngành của dataset phải ra đúng mã notebook đã dùng
+    # (vd. "English as a second language": notebook 23.0101, trùng tên CIP lại là 16.1701)
     a = ix.field_alias.get(k)
-    if a is not None and a.isced_code and a.isced_code != UNKNOWN_ISCED:
-        return Match("dataset_map", isced_code=a.isced_code, needs_review=a.needs_review, via=a.raw_example)
+    if a is not None and a.cip_code and a.cip_code in ix.cip and ix.cip[a.cip_code].selectable:
+        return Match("dataset_map", cip_code=a.cip_code, needs_review=a.needs_review, via=a.raw_example)
+    if k in ix.cip_by_key:
+        return Match("exact_name", cip_code=ix.cip_by_key[k])
     return None
 
 
@@ -275,6 +311,11 @@ def resolve_career(ix: _Index, text: str | None) -> Match | None:
         if code in ix.onet:
             return Match("code", onet_code=code, soc_major=ix.onet[code].soc_major)
     k = goal_key(t)
+    a = ix.career_alias.get(k)
+    ok = a is not None and a.onet_code in ix.onet
+    # bảng tra notebook (mo_ta_nghe.json) đứng trước trùng tên: mục tiêu của dataset phải ra đúng nghề notebook đã dùng
+    if ok and a.method == "notebook" and ix.onet_by_key.get(k) != a.onet_code:   # cùng mã với trùng tên → nhãn trùng tên
+        return Match("dataset_map", onet_code=a.onet_code, soc_major=ix.onet[a.onet_code].soc_major, via=a.raw_example)
     if k in ix.onet_by_key:
         c = ix.onet_by_key[k]
         return Match("exact_title", onet_code=c, soc_major=ix.onet[c].soc_major)
@@ -282,10 +323,6 @@ def resolve_career(ix: _Index, text: str | None) -> Match | None:
     if len(codes) == 1:                                  # chỉ nhận khi chức danh thuộc ĐÚNG MỘT nghề
         c = next(iter(codes))
         return Match("alt_title", onet_code=c, soc_major=ix.onet[c].soc_major, via=t)
-    a = ix.career_alias.get(k)
-    if a is not None and (a.onet_code or a.soc_major):
-        major = ix.onet[a.onet_code].soc_major if a.onet_code else a.soc_major
-        return Match("dataset_map", onet_code=a.onet_code, soc_major=major, needs_review=a.needs_review, via=a.raw_example)
     return None
 
 
@@ -326,25 +363,22 @@ def search_fields(db: Session, q: str, k: int = 10, semantic: bool = True) -> di
     out: dict[str, dict] = {}
 
     def add(code: str, match: str, score: float, via: str | None = None, review: bool = False):
-        if code in out or code not in ix.isced or not ix.isced[code].selectable:
+        if code in out or code not in ix.cip or not ix.cip[code].selectable:
             return
-        out[code] = {**isced_out(ix, code), "match": match, "match_label": MATCH_LABELS[match],
+        out[code] = {**cip_out(ix, code), "match": match, "match_label": MATCH_LABELS[match],
                      "score": round(float(score), 3), "via": via, "needs_review": review}
 
     if not q:
         return {"query": q, "items": [], "semantic_used": False}
     m = resolve_field(ix, q)
     if m:
-        add(m.isced_code, m.method, 1.0, m.via, m.needs_review)
+        add(m.cip_code, m.method, 1.0, m.via, m.needs_review)
     qk, qt = nganh_key(q) or "", _tokens(nganh_key(q) or "")
     lex = []
-    for r in ix.isced.values():
-        if not r.selectable:
-            continue
-        s = max(_lex_score(qt, qk, nganh_key(r.name) or ""), 0.9 * _lex_score(qt, qk, nganh_key(r.narrow_name) or ""),
-                0.7 * _lex_score(qt, qk, (r.scope_hint or "").lower()))
+    for code, tk, sk, dk in ix.cip_lex:
+        s = max(_lex_score(qt, qk, tk), 0.9 * _lex_score(qt, qk, sk), 0.7 * _lex_score(qt, qk, dk))
         if s > 0:
-            lex.append((s, r.code))
+            lex.append((s, code))
     for s, c in sorted(lex, key=lambda x: (-x[0], x[1]))[:k]:
         add(c, "lexical", s)
     used = False
@@ -352,19 +386,18 @@ def search_fields(db: Session, q: str, k: int = 10, semantic: bool = True) -> di
         v = _encode(field_query(q))
         if v is not None:
             used = True
-            dist = M.IscedField.vector.cosine_distance(v)
-            rows = db.execute(select(M.IscedField.code, (1 - dist).label("s"))
-                              .where(M.IscedField.selectable.is_(True)).order_by(dist).limit(TOPK_ISCED)).all()
+            dist = M.CipProgram.vector.cosine_distance(v)
+            rows = db.execute(select(M.CipProgram.code, (1 - dist).label("s"))
+                              .where(M.CipProgram.selectable.is_(True)).order_by(dist).limit(TOPK_CIP)).all()
             for c, s in rows:
                 add(c, "semantic", s)
-    return {"query": q, "items": list(out.values())[: max(k, TOPK_ISCED + 1)], "semantic_used": used}
+    return {"query": q, "items": list(out.values())[: max(k, TOPK_CIP + 1)], "semantic_used": used}
 
 
 def search_careers(db: Session, q: str, k: int = 12, semantic: bool = True) -> dict:
     ix = index(db)
     q = (q or "").strip()[:200]
     out: dict[str, dict] = {}
-    majors: dict[str, dict] = {}
 
     def add(code: str, match: str, score: float, via: str | None = None, review: bool = False):
         if code in out or code not in ix.onet:
@@ -373,13 +406,10 @@ def search_careers(db: Session, q: str, k: int = 12, semantic: bool = True) -> d
                      "score": round(float(score), 3), "via": via, "needs_review": review}
 
     if not q:
-        return {"query": q, "items": [], "soc_majors": [], "semantic_used": False}
+        return {"query": q, "items": [], "semantic_used": False}
     m = resolve_career(ix, q)
-    if m and m.onet_code:
+    if m:
         add(m.onet_code, m.method, 1.0, m.via, m.needs_review)
-    elif m and m.soc_major:
-        majors[m.soc_major] = {**major_out(ix, m.soc_major), "match": m.method, "match_label": MATCH_LABELS[m.method],
-                               "needs_review": m.needs_review}
     qk, qt = goal_key(q) or "", _tokens(goal_key(q) or "")
     best: dict[str, tuple[float, str | None]] = {}
     for c, r in ix.onet.items():
@@ -411,24 +441,43 @@ def search_careers(db: Session, q: str, k: int = 12, semantic: bool = True) -> d
                 rows = sorted(agg.items(), key=lambda x: -x[1])[:TOPK_ONET]
             for c, s in rows:
                 add(c, "semantic", s)
-    for it in list(out.values())[:5]:          # nhóm nghề lớn của các ứng viên đầu – để chọn khi không có nghề khớp
-        mj = it["soc_major"]
-        if mj not in majors:
-            majors[mj] = {**major_out(ix, mj), "match": "soc_major", "match_label": MATCH_LABELS["soc_major"],
-                          "needs_review": False}
-    return {"query": q, "items": list(out.values())[: max(k, TOPK_ONET + 1)], "soc_majors": list(majors.values()),
-            "semantic_used": used}
+    return {"query": q, "items": list(out.values())[: max(k, TOPK_ONET + 1)], "semantic_used": used}
 
 
-def list_isced(db: Session) -> list[dict]:
-    """Toàn bộ mã chọn được (109 = 110 − 9999), theo thứ bậc broad → narrow → detailed."""
+def list_cip(db: Session, family: str | None = None) -> list[dict]:
+    """Mã chọn được (2.143), theo thứ bậc family → series → program; không kèm định nghĩa để danh sách nhẹ.
+    family = "11" → chỉ một nhóm."""
     ix = index(db)
-    return [isced_out(ix, c) for c in sorted(ix.isced) if ix.isced[c].selectable]
+    return [cip_out(ix, c, definition=False) for c in sorted(ix.cip)
+            if ix.cip[c].selectable and (family is None or ix.cip[c].family_code == family)]
+
+
+def list_cip_families(db: Session) -> list[dict]:
+    """Các nhóm CIP 2 chữ số có ít nhất một mã chọn được, kèm số mã."""
+    ix = index(db)
+    fam: dict[str, dict] = {}
+    for r in ix.cip.values():
+        if r.selectable:
+            f = fam.setdefault(r.family_code, {"code": r.family_code, "title": r.family_title, "n_programs": 0})
+            f["n_programs"] += 1
+    return [fam[k] for k in sorted(fam)]
 
 
 def list_majors(db: Session) -> list[dict]:
+    """23 nhóm nghề lớn SOC, kèm số nghề O*NET trong nhóm (dùng làm bước 1 khi duyệt 1.016 nghề)."""
     ix = index(db)
-    return [major_out(ix, c) for c in sorted(ix.majors)]
+    n: dict[str, int] = {}
+    for r in ix.onet.values():
+        n[r.soc_major] = n.get(r.soc_major, 0) + 1
+    return [{**major_out(ix, c), "n_occupations": n.get(c, 0)} for c in sorted(ix.majors)]
+
+
+def list_onet(db: Session, major: str | None = None) -> list[dict]:
+    """Danh mục 1.016 nghề O*NET-SOC 2019 (không kèm mô tả để danh sách nhẹ); major = "15-0000" → một nhóm."""
+    ix = index(db)
+    return [{"code": r.code, "title": r.title, "soc_major": r.soc_major, "soc_major_name": ix.majors.get(r.soc_major),
+             "description": None}
+            for c, r in sorted(ix.onet.items()) if major is None or r.soc_major == major]
 
 
 # ---------------------------------------------------------------- áp vào hồ sơ khi lưu
@@ -439,32 +488,33 @@ def _bad(field: str, message: str, candidates: list | None = None) -> AppError:
 def apply_field(db: Session, p: M.LearnerProfile, code: str | None, text: str | None, raw_input: str | None,
                 hint: str | None) -> None:
     """Gán ngành: ưu tiên mã người học đã chọn; chỉ có chữ → phải khớp tất định MỘT mục của danh mục, nếu không thì báo
-    lỗi kèm ứng viên. Chữ cũ chưa có mã (legacy_text) KHÔNG được giữ lại khi lưu – phải chọn lại hoặc để trống."""
+    lỗi kèm ứng viên. field_of_study luôn = tên CIP của mã (DB: CHECK ck_profile_field_coded)."""
     ix = index(db)
     code = (code or "").strip() or None
     text = (text or "").strip() or None
     raw_input = (raw_input or "").strip()[:255] or None
     if code is None and text is None:
-        p.field_isced_code = p.field_of_study = p.field_input = p.field_match = None
+        p.field_cip_code = p.field_of_study = p.field_input = p.field_match = None
         return
     if code is None:
-        if text == p.field_of_study and p.field_isced_code:
-            return                       # không sửa, đã thuộc danh mục → giữ nguyên (tài khoản dataset giữ chữ gốc)
+        if text == p.field_of_study and p.field_cip_code:
+            return                       # không sửa, đã thuộc danh mục → giữ nguyên
         m = resolve_field(ix, text)
         if m is None:
-            raise _bad("field_of_study", f"Ngành “{text}” không thuộc danh mục ISCED-F 2013. Hãy chọn một ngành trong danh "
+            raise _bad("field_of_study", f"Ngành “{text}” không thuộc danh mục CIP 2020. Hãy chọn một ngành trong danh "
                        "sách gợi ý (hoặc để trống).", search_fields(db, text, 8)["items"])
-        code, raw_input, hint = m.isced_code, raw_input or text, m.method
-    r = ix.isced.get(code)
+        code, raw_input, hint = m.cip_code, raw_input or text, m.method
+    r = ix.cip.get(code)
     if r is None:
-        raise _bad("field_isced_code", f"Mã ISCED {code} không có trong danh mục ISCED-F 2013.")
+        raise _bad("field_cip_code", f"Mã {code} không có trong danh mục CIP 2020.")
     if not r.selectable:
-        raise _bad("field_isced_code", "Mã 9999 (Field unknown) không được chọn – để trống nếu chưa rõ ngành.")
-    if code == p.field_isced_code and raw_input is None:
-        return                           # không đổi → giữ nguyên văn bản (tài khoản dataset giữ chữ gốc)
+        raise _bad("field_cip_code", f"Mã {code} ({r.title}) không được chọn: mã giữ chỗ hoặc đã dời / xóa ở CIP 2020.")
+    if code == p.field_cip_code and raw_input is None:
+        p.field_of_study = r.title       # không đổi mã → chỉ bảo đảm văn bản = tên CIP chuẩn
+        return
     m = resolve_field(ix, raw_input) if raw_input else None
-    p.field_isced_code, p.field_of_study, p.field_input = code, r.name, raw_input
-    p.field_match = m.method if m and m.isced_code == code else (hint if hint in CLIENT_MATCH_HINTS | set(MATCH_LABELS) else "user_pick")
+    p.field_cip_code, p.field_of_study, p.field_input = code, r.title, raw_input
+    p.field_match = m.method if m and m.cip_code == code else (hint if hint in CLIENT_MATCH_HINTS | set(MATCH_LABELS) else "user_pick")
 
 
 def apply_career(db: Session, p: M.LearnerProfile, code: str | None, major: str | None, text: str | None,
@@ -477,37 +527,31 @@ def apply_career(db: Session, p: M.LearnerProfile, code: str | None, major: str 
     if code is None and major is None and text is None:
         p.career_onet_code = p.career_soc_major = p.career_goal = p.career_input = p.career_match = None
         return
-    if code is None and major is None:
-        if text == p.career_goal and (p.career_onet_code or p.career_soc_major):
+    if code is None and major is not None:
+        raise _bad("career_onet_code", "Mục tiêu nghề phải là 1 trong 1.016 nghề O*NET-SOC 2019; nhóm nghề lớn SOC "
+                   "chỉ dùng để duyệt, không lưu riêng. Hãy chọn một nghề cụ thể.")
+    if code is None:
+        if text == p.career_goal and p.career_onet_code:
             return                       # không sửa, đã thuộc danh mục → giữ nguyên
         m = resolve_career(ix, text)
         if m is None:
             res = search_careers(db, text, 8)
-            raise _bad("career_goal", f"Mục tiêu “{text}” không thuộc danh mục O*NET-SOC 2019. Hãy chọn một nghề (hoặc "
-                       "một nhóm nghề) trong danh sách gợi ý (hoặc để trống).", res["items"])
-        code, major, raw_input, hint = m.onet_code, m.soc_major, raw_input or text, m.method
-    if code is not None:
-        r = ix.onet.get(code)
-        if r is None:
-            raise _bad("career_onet_code", f"Mã {code} không có trong O*NET-SOC 2019.")
-        if major is not None and major != r.soc_major:
-            raise _bad("career_soc_major", f"Nghề {code} thuộc nhóm {r.soc_major}, không phải {major}.")
-        new = (code, r.soc_major, r.title)
-    else:
-        if major not in ix.majors:
-            raise _bad("career_soc_major", f"Nhóm nghề {major} không có trong 23 nhóm SOC major.")
-        new = (None, major, ix.majors[major])
-    if (new[0], new[1]) == (p.career_onet_code, p.career_soc_major) and raw_input is None:
+            raise _bad("career_goal", f"Mục tiêu “{text}” không thuộc danh mục O*NET-SOC 2019. Hãy chọn một nghề "
+                       "trong danh sách gợi ý (hoặc để trống).", res["items"])
+        code, raw_input, hint = m.onet_code, raw_input or text, m.method
+    r = ix.onet.get(code)
+    if r is None:
+        raise _bad("career_onet_code", f"Mã {code} không có trong O*NET-SOC 2019.")
+    if major is not None and major != r.soc_major:
+        raise _bad("career_soc_major", f"Nghề {code} thuộc nhóm {r.soc_major}, không phải {major}.")
+    if code == p.career_onet_code and raw_input is None:
+        p.career_soc_major, p.career_goal = r.soc_major, r.title   # không đổi mã → chỉ bảo đảm tên chuẩn
         return
     m = resolve_career(ix, raw_input) if raw_input else None
-    p.career_onet_code, p.career_soc_major, p.career_goal = new
+    p.career_onet_code, p.career_soc_major, p.career_goal = code, r.soc_major, r.title
     p.career_input = raw_input
-    if m and (m.onet_code, m.soc_major) == (new[0], new[1]):
-        p.career_match = m.method
-    elif new[0] is None:
-        p.career_match = "soc_major"
-    else:
-        p.career_match = hint if hint in CLIENT_MATCH_HINTS | set(MATCH_LABELS) else "user_pick"
+    p.career_match = m.method if m and m.onet_code == code else (
+        hint if hint in CLIENT_MATCH_HINTS | set(MATCH_LABELS) else "user_pick")
 
 
 def profile_view(db: Session, p: M.LearnerProfile) -> dict:
@@ -516,11 +560,11 @@ def profile_view(db: Session, p: M.LearnerProfile) -> dict:
         ix = index(db)
     except AppError:
         return {"available": False}
-    field_state = "ok" if p.field_isced_code else ("legacy_text" if p.field_of_study else "empty")
-    career_state = ("ok" if (p.career_onet_code or p.career_soc_major) else ("legacy_text" if p.career_goal else "empty"))
+    field_state = "ok" if p.field_cip_code else "empty"          # chữ luôn đi kèm mã (CHECK *_coded)
+    career_state = "ok" if p.career_onet_code else "empty"
     return {
         "available": True,
-        "field_isced": isced_out(ix, p.field_isced_code),
+        "field_cip": cip_out(ix, p.field_cip_code),
         "field_input": p.field_input, "field_match": p.field_match,
         "field_match_label": MATCH_LABELS.get(p.field_match or "", None),
         "field_state": field_state,

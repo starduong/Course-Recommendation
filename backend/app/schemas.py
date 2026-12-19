@@ -71,14 +71,14 @@ class PasswordChangeIn(BaseModel):
 # ---------------------------------------------------------------- profile
 class ProfileIn(BaseModel):
     """Ngành / mục tiêu nghề bị ràng buộc theo danh mục (docs/TAXONOMY.md):
-    - gửi mã đã chọn: field_isced_code (ISCED-F 2013, 4 số, ≠ 9999), career_onet_code (O*NET-SOC 2019) hoặc chỉ
+    - gửi mã đã chọn: field_cip_code (CIP 2020, dạng 11.0701, mã chọn được), career_onet_code (O*NET-SOC 2019) hoặc chỉ
       career_soc_major (nhóm nghề lớn); field_of_study / career_goal được máy chủ đặt bằng TÊN CHUẨN của mã;
     - chỉ gửi chữ (field_of_study / career_goal): chấp nhận khi khớp tất định (quy ước, trùng tên, bảng tra),
       ngược lại trả 422 `taxonomy_unresolved` kèm danh sách ứng viên;
-    - chữ cũ ngoài danh mục (legacy_text) không được giữ: gửi lại đúng chữ đó cũng trả 422 – phải chọn lại hoặc để trống.
+    - field_of_study / career_goal luôn là tên chuẩn của mã (CHECK ck_profile_field_coded / ck_profile_career_coded).
     """
     field_of_study: str | None = Field(default=None, max_length=255)
-    field_isced_code: str | None = Field(default=None, pattern=r"^\d{4}$")
+    field_cip_code: str | None = Field(default=None, pattern=r"^\d{2}\.\d{4}$")
     field_input: str | None = Field(default=None, max_length=255)        # chữ người học gõ trước khi chọn
     field_match: str | None = Field(default=None, max_length=20)         # lexical | semantic | browse (gợi ý của client)
     interests: list[str] = Field(default_factory=list, max_length=30)
@@ -87,7 +87,6 @@ class ProfileIn(BaseModel):
     career_soc_major: str | None = Field(default=None, pattern=r"^\d{2}-0000$")
     career_input: str | None = Field(default=None, max_length=255)
     career_match: str | None = Field(default=None, max_length=20)
-    learning_history_note: str | None = Field(default=None, max_length=4000)
     onboarding_completed: bool | None = None
 
     @field_validator("interests")
@@ -107,7 +106,6 @@ class ProfileOut(BaseModel):
     taxonomy: dict
     interests: list[str]
     career_goal: str | None
-    learning_history_note: str | None
     knowledge: dict
     onboarding_completed: bool
     profile_text: str | None
@@ -161,7 +159,6 @@ class CourseDetail(CourseCard):
     rating_user: int | None = None
     predecessor: CourseCard | None = None
     series_courses: list[CourseCard] = []
-    similar: list[dict] = []
 
 
 class Page(BaseModel):

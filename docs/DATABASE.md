@@ -1,145 +1,93 @@
 # Thiết kế cơ sở dữ liệu – `courserec` (PostgreSQL 17 + pgvector)
 
-- DDL đầy đủ: [`../database/schema.sql`](../database/schema.sql). File này được sinh từ `backend/app/db/models.py` bằng lệnh `python -m scripts.init_db`.
-- Hệ quản trị: PostgreSQL 17.10 (service `postgresql-x64-17`, port 5432), extension **pgvector 0.8.7** (`CREATE EXTENSION vector`, do `init_db` bật).
-- Kết nối: SQLAlchemy 2 + driver **psycopg 3** (`postgresql+psycopg://`); kiểu `Vector` từ gói `pgvector`.
-- Kiểu dữ liệu:
-  - Văn bản ngắn dùng `VARCHAR(n)`, văn bản dài dùng `TEXT` (UTF-8, hỗ trợ tiếng Việt).
-  - Thời gian dùng `TIMESTAMP` theo UTC (`timezone('UTC', now())`).
-  - **Vector dùng `vector(1024)`** của pgvector.
+- **DDL đầy đủ:** [`../database/schema.sql`](../database/schema.sql). File này được sinh tự động từ `backend/app/db/models.py`, bằng `python -m scripts.init_db` hoặc `migrate_db_optimize apply`.
+- **Hệ quản trị:** PostgreSQL 17.10 (service `postgresql-x64-17`, port 5432), extension **pgvector 0.8.7**.
+- **Kết nối:** SQLAlchemy 2 + psycopg 3 (`postgresql+psycopg://`). Kiểu `Vector` / `SPARSEVEC` / `HALFVEC` lấy từ gói `pgvector`.
+- **Quy ước kiểu dữ liệu:**
+  - `VARCHAR(n)` cho văn bản ngắn, `TEXT` cho văn bản dài (UTF-8).
+  - `TIMESTAMP` theo UTC (`timezone('UTC', now())`).
+  - `JSONB` cho cấu hình / số liệu / nhật ký có cấu trúc.
+  - Vector dense dùng `vector`, vector thưa dùng `sparsevec`.
+- **Quy mô (17/12/2026):** **25 bảng**, **370 MB**. Trước lần tối ưu ngày 17/12/2026 là 28 bảng, 922 MB (mục 6).
+
+## 1. Sơ đồ quan hệ
+
+Có 4 nhóm bảng: người học, khóa học, danh mục chuẩn và mô hình lai. Các bảng nhật ký xem ở mục 2.
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontSize": "13px", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "lineColor": "#64748B", "textColor": "#0F172A", "tertiaryColor": "#FFFFFF", "edgeLabelBackground": "#FFFFFF", "attributeBackgroundColorOdd": "#FFFFFF", "attributeBackgroundColorEven": "#F1F5F9"}}}%%
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "13px", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "lineColor": "#64748B"}}}%%
 erDiagram
-  users ||--o| learner_profiles : ""
-  users ||--o{ profile_skills : ""
-  users ||--o{ interactions : ""
+  users ||--o| learner_profiles : "1 hồ sơ"
+  users ||--o{ interactions : "lịch sử học"
   users ||--o{ saved_courses : ""
-  users ||--o{ activity_logs : ""
-  users ||--o{ recommendation_runs : ""
-  recommendation_runs ||--|{ recommendation_items : ""
+  users ||--o{ learner_profile_chunks : "≤ 3 chunk"
+  learner_profile_chunks ||--o{ learner_profile_chunk_embeddings : "vector / mô hình"
   courses ||--o{ interactions : ""
   courses ||--o{ saved_courses : ""
   courses ||--o{ course_skills : ""
   skills ||--o{ course_skills : ""
   courses ||--o{ course_categories : ""
-  courses ||--o{ course_embeddings : ""
-  courses ||--o{ recommendation_items : ""
-
-  users {
-    int id PK
-    varchar email UK
-    varchar role
-    bit is_active
-    bit is_dataset_user
-    bigint dataset_user_id
-  }
-  learner_profiles {
-    int user_id PK,FK
-    varchar field_of_study
-    varchar interests
-    varchar career_goal
-    text learning_history_note
-    text profile_text
-    vector profile_vector
-    vector career_vector
-  }
-  profile_skills {
-    int id PK
-    int user_id FK
-    varchar kind
-    varchar skill_name
-  }
-  courses {
-    int id PK
-    varchar course_key UK
-    int vector_index UK
-    varchar title
-    text skills_text
-    varchar level
-    varchar series
-    int series_order
-    varchar prerequisite_source
-    bit is_active
-  }
-  skills {
-    int id PK
-    varchar name UK
-  }
-  course_skills {
-    int course_id PK,FK
-    int skill_id PK,FK
-    varchar kind PK
-  }
-  course_categories {
-    int course_id PK,FK
-    varchar kind PK
-    varchar name PK
-  }
-  course_embeddings {
-    int course_id PK,FK
-    varchar model_name PK
-    vector vector
-    varchar artifact_sha256
-  }
-  interactions {
-    int id PK
-    int user_id FK
-    int course_id FK
-    varchar status
-    int rating
-    date interaction_date
-    varchar source
-    varchar dataset_split
-  }
-  saved_courses {
-    int user_id PK,FK
-    int course_id PK,FK
-  }
-  activity_logs {
-    bigint id PK
-    int user_id FK
-    varchar event_type
-    int course_id FK
-  }
-  recommendation_runs {
-    bigint id PK
-    int user_id FK
-    varchar preset
-    varchar weights
-    float latency_ms
-  }
-  recommendation_items {
-    bigint run_id PK,FK
-    int rank PK
-    int course_id FK
-    float score
-    varchar components
-  }
-  model_registry {
-    int id PK
-    varchar name
-    varchar version
-    varchar sha256
-  }
+  courses ||--o{ course_chunks : "≤ 6 chunk"
+  course_chunks ||--o{ course_chunk_embeddings : "vector / mô hình"
+  course_chunks ||--o{ course_chunk_lexical : "sparsevec / phiên bản"
+  embedding_models ||--o{ course_chunk_embeddings : ""
+  embedding_models ||--o{ learner_profile_chunk_embeddings : ""
+  embedding_models ||--o{ rec_model_versions : ""
+  rec_model_versions ||--o{ course_chunk_lexical : ""
+  rec_model_versions ||--o{ lexical_terms : "từ điển BM25"
+  rec_model_versions ||--o{ fusion_weights : "54 ô"
+  learner_profiles }o--o| cip_programs : "field_cip_code"
+  learner_profiles }o--o| onet_occupations : "career_onet_code"
+  onet_occupations }o--|| soc_major_groups : ""
+  onet_occupations ||--o{ onet_alt_titles : ""
 ```
 
-## Các bảng chính
+## 2. Các bảng
 
-| Bảng | Vai trò | Ghi chú |
-|---|---|---|
-| `users` | Tài khoản | 14.237 người học của bộ dữ liệu (`is_dataset_user = 1`, `dataset_user_id` = userId gốc, dùng cho NCF), cộng người đăng ký trên web và admin |
-| `learner_profiles` | User Profile và **biểu diễn ngữ nghĩa** | `field_of_study`, `interests`, `career_goal` là 3 trường dùng cho User Profile embedding. `profile_text` là văn bản đã mã hóa; `profile_vector` là `vector(1024)`; `career_vector` dùng cho phần giải thích. Vector được mã hóa lại khi 3 trường này đổi. `learning_history_note` là ghi chú tùy chọn |
-| `profile_skills` | **Ngừng dùng** | Trước đây lưu kỹ năng tự khai báo (`current`) và Skills to Develop (`desired`). Giữ bảng, API/UI không còn đọc/ghi |
-| `courses` | 4.014 khóa từ `khoa_hoc.csv` của `DATA_DIR` (178 khóa data_Final + 3.836 khóa mới, [CATALOG_4K.md](CATALOG_4K.md)) | `vector_index` là hàng trong ma trận embedding; `course_key` = `courseId` gốc; **`skills_text` = `ky_nang_dat_duoc`** (nguồn của Knowledge & Skills); `required_skills_text` = `yeu_cau_dau_vao` |
-| `skills`, `course_skills` | Kỹ năng đạt được / yêu cầu | 1.001 kỹ năng, 3.325 liên kết (`kind ∈ {gained, required}`) |
-| `course_categories` | Lĩnh vực / lĩnh vực con | Phục vụ lọc nhanh có index |
-| `course_embeddings` | Embedding khóa học | `vector` là **`vector(1024)`** (pgvector), dùng cho truy hồi `<=>`. `artifact_sha256` liên kết với `manifest.json`; nội dung trùng tuyệt đối ma trận `E` của engine |
-| `interactions` | **Lịch sử học**, đầu vào của gợi ý | 76.381 lượt từ bộ dữ liệu (`source = dataset`, giữ `dataset_split`) cộng các lượt tạo trên web. Unique (user, course). Ý nghĩa `status` xem bên dưới |
-| `saved_courses` | Khóa đã lưu | Không ảnh hưởng điểm gợi ý (giống notebook) |
-| `activity_logs` | Nhật ký tương tác | Có sự kiện `mark_not_learned` khi một lượt học bị chuyển sang Not Learned |
-| `recommendation_runs/items` | Mỗi lần gợi ý | Lưu trọng số và **đóng góp từng model** của mỗi khóa. Giải thích Top-K là câu mẫu theo quy tắc, tính lại khi đọc nên không lưu |
-| `model_registry` | Phiên bản artifacts | sha256 của từng file |
+Số dòng và dung lượng đo ngày 17/12/2026, sau VACUUM FULL. Dung lượng đã gồm chỉ mục và TOAST.
+
+**Người học và hoạt động**
+
+| Bảng | Dòng | Dung lượng | Vai trò |
+|---|---:|---:|---|
+| `users` | 20.546 | 5,8 MB | Tài khoản: 20.544 người học của bộ dữ liệu (`is_dataset_user`, `dataset_user_id` = userId gốc), người đăng ký trên web, admin |
+| `learner_profiles` | 20.546 | 2,8 MB | Hồ sơ: ngành (`field_cip_code` → CIP 2020), mục tiêu nghề (`career_onet_code` → O\*NET-SOC), sở thích; `*_input` / `*_match` = chữ đã gõ và cách ra mã |
+| `interactions` | 119.135 | 17 MB | **Lịch sử học**, đầu vào của gợi ý và ma trận Markov. Unique (user, course) |
+| `saved_courses` | 0 | – | Khóa đã lưu (nút Lưu trên giao diện); không ảnh hưởng điểm gợi ý |
+| `activity_logs` | 887 | 0,3 MB | Nhật ký sự kiện (đăng nhập, xem khóa, gợi ý, cập nhật hồ sơ…) |
+| `recommendation_runs` / `recommendation_items` | 411 / 3.505 | 1 MB | Mỗi lần gợi ý: chế độ, **trọng số (JSONB)**, độ trễ; từng khóa với điểm và **đóng góp từng thành phần (JSONB)** |
+
+**Khóa học**
+
+| Bảng | Dòng | Dung lượng | Vai trò |
+|---|---:|---:|---|
+| `courses` | 4.114 | 16 MB | Catalog. `vector_index` = thứ tự dòng của `khoa_hoc.csv` = hàng trong ma trận của mô hình lai; `skills_text` = kỹ năng đạt được (nguồn của Knowledge & Skills); `required_skills_text` = yêu cầu đầu vào |
+| `skills`, `course_skills` | 2.464 / 71.863 | 6,6 MB | Kỹ năng chuẩn hóa và liên kết khóa – kỹ năng (`kind` ∈ gained, required) – phục vụ bộ lọc |
+| `course_categories` | 12.970 | 1,5 MB | Lĩnh vực / lĩnh vực con (`kind` ∈ domain, subdomain) – phục vụ bộ lọc |
+
+**Danh mục chuẩn** (chi tiết: [TAXONOMY.md](TAXONOMY.md))
+
+| Bảng | Dòng | Dung lượng | Vai trò |
+|---|---:|---:|---|
+| `cip_programs` | 2.325 | 13 MB | CIP 2020 (định nghĩa ngành = chunk `field`); `vector` BGE-M3 để gợi ý gần nghĩa khi gõ |
+| `soc_major_groups` | 23 | – | 23 nhóm nghề lớn SOC 2018 |
+| `onet_occupations` | 1.016 | 11 MB | Nghề O\*NET-SOC (mô tả nghề = chunk `career`); `vector_doc`, `vector_title` |
+| `onet_alt_titles` | 58.575 | 12 MB | Chức danh thay thế để tra nghề; `vector` (halfvec) tùy chọn, chỉ có khi chạy `migrate_taxonomy --alt-vectors` |
+| `taxonomy_aliases` | 162 | – | Bảng tra tất định "chữ đã chuẩn hóa → mã" |
+
+**Mô hình lai** (chi tiết: [VECTOR_DB.md](VECTOR_DB.md), [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md))
+
+| Bảng | Dòng | Dung lượng | Vai trò |
+|---|---:|---:|---|
+| `embedding_models` | 1 | – | Danh mục mô hình mã hóa (`BAAI/bge-m3`, 1.024 chiều) |
+| `rec_model_versions` | 1 | – | Phiên bản mô hình đang phục vụ: μ, β, BM25, đường dẫn + sha256 artifact, kết quả đánh giá (JSONB). Chỉ một bản `is_active` (chỉ mục duy nhất có điều kiện) |
+| `course_chunks` | 20.931 | 18 MB | Văn bản 6 chunk của khóa (chỉ chunk khác rỗng) |
+| `course_chunk_embeddings` | 20.931 | 113 MB | Vector BGE-M3 của chunk khóa |
+| `course_chunk_lexical` | 20.931 | 18 MB | Vector thưa BM25 (`sparsevec`) của chunk, theo phiên bản |
+| `lexical_terms` | 210.215 | 24 MB | Từ điển BM25 của phiên bản (term_id = chiều của sparsevec) |
+| `fusion_weights` | 108 | – | Độ quan trọng của 54 ô × 2 họ (BM25, BGE-M3) trong XGBoost |
+| `learner_profile_chunks` | 17.952 | 5 MB | Văn bản chunk hồ sơ (`field`, `career`, `interests`) |
+| `learner_profile_chunk_embeddings` | 17.952 | 98 MB | Vector BGE-M3 của chunk hồ sơ |
 
 ### `interactions.status`
 
@@ -147,139 +95,122 @@ erDiagram
 |---|---|---|
 | `completed` | Đã hoàn thành | Có |
 | `in_progress` | Đang học | Có |
-| `not_learned` | **Chưa học**. Bản ghi được giữ để truy vết, có thể khôi phục | Không |
+| `not_learned` | **Chưa học**: bản ghi được giữ để truy vết và có thể khôi phục | Không |
 
-- Định nghĩa "đã học" nằm ở hằng số `LEARNED_STATUSES` trong `app/db/models.py`.
-- Mọi truy vấn lịch sử đều lọc theo hằng số này: `profile_service.history`, `profile_service.knowledge_skills`, `common.user_course_state`, dashboard, danh sách tài khoản demo.
-- Cột `status` là `VARCHAR(12)` không có CHECK constraint, nên giá trị `not_learned` không cần migration.
+"Đã học" được định nghĩa bằng hằng số `LEARNED_STATUSES` trong `app/db/models.py`, và mọi truy vấn lịch sử đều lọc theo hằng số này.
 
-### Knowledge & Skills (không lưu bảng riêng)
+Các cột khác của bảng:
 
-Knowledge & Skills được **tính khi đọc**, từ `courses.skills_text` (= `ky_nang_dat_duoc`) của các khóa có lượt học thuộc `LEARNED_STATUSES`:
+- `source`: `dataset` (bộ dữ liệu) hoặc `web` (người dùng tạo trên web).
+- `dataset_split`: `train` / `val` / `test` (97.719 lượt của tập đánh giá), `cf` (21.413 lượt bổ sung từ dữ liệu CF, `migrate_cf_history`), hoặc NULL với lượt tạo trên web.
+- `rating`: 0–5, trong đó 0 nghĩa là lượt của bộ dữ liệu không có đánh giá sao.
 
-1. Tách theo `;`.
-2. Chuẩn hóa từng nhãn.
-3. Gộp trùng không phân biệt hoa thường.
-4. Đếm số khóa cung cấp mỗi kỹ năng.
+### Dữ liệu tính khi đọc (không lưu)
 
-Vì tính khi đọc, khi danh sách khóa đã học thay đổi, kết quả phản ánh ngay ở request tiếp theo mà không cần đồng bộ dữ liệu.
+- **Knowledge & Skills:** hợp các `courses.skills_text` của khóa đã học. Chuỗi được tách theo `;`, chuẩn hóa nhãn, gộp các nhãn trùng (không phân biệt hoa thường), rồi đếm số khóa cung cấp mỗi kỹ năng.
+- **Câu tóm tắt hồ sơ** (`profile_text` trong API): ghép từ ngành, sở thích và mục tiêu nghề (`recsys.components.profile_text`).
+- **Trạng thái vector hồ sơ** (`has_vector`, `vector_model`, `vector_updated_at` trong API): đọc từ `learner_profile_chunk_embeddings`.
 
-### Các cột ngừng sử dụng (giữ lại, không xóa)
+## 3. Ràng buộc toàn vẹn
 
-| Cột | Lý do ngừng | Dữ liệu hiện có |
-|---|---|---|
-| `learner_profiles.education_level` | Đã bỏ "Current Education Level" khỏi User Profile | 0 dòng có giá trị (kiểm tra ngày 15/11/2026) |
-| `learner_profiles.learning_goals` | Đã bỏ "Learning Goals" khỏi User Profile | 0 dòng |
-| `learner_profiles.current_knowledge` | Knowledge & Skills nay tổng hợp từ khóa đã học | 0 dòng |
-| Bảng `profile_skills` (cả `current` và `desired`) | Kỹ năng tự khai báo thay bằng Knowledge & Skills; Skills to Develop đã bỏ khỏi User Profile và phần giải thích gợi ý | 0 dòng (kiểm tra ngày 16/11/2026) |
-
-API không còn đọc hay ghi các cột này. Cột được giữ để không phải chạy migration phá hủy trên database đang dùng.
-
-### Ngành / mục tiêu nghề theo danh mục chuẩn (07/12/2026)
-
-`learner_profiles.field_isced_code` → `isced_fields` (ISCED-F 2013, không cho `9999`); `career_onet_code` → `onet_occupations`
-(O*NET-SOC 2019); `career_soc_major` → `soc_major_groups`; kèm `field_input` / `career_input` (chữ người học gõ) và
-`field_match` / `career_match` (cách ra mã). Bảng danh mục: `isced_fields`, `soc_major_groups`, `onet_occupations`,
-`onet_alt_titles`, `taxonomy_aliases`. Chi tiết, migration và rollback: [TAXONOMY.md](TAXONOMY.md).
-
-## Index
-
-| Index | Phục vụ truy vấn |
+| Loại | Ràng buộc |
 |---|---|
-| `ix_users_dataset_user_id`, `ix_users_role` | Đăng nhập demo, quản trị |
-| `uq_interaction_user_course`, `ix_interactions_course` | Lấy lịch sử của một người, thống kê theo khóa |
-| `ix_courses_level`, `ix_courses_series` | Lọc khóa học, tra cứu khóa liền trước trong chuỗi |
+| Khóa ngoại | Mọi quan hệ ở mục 1. Bảng con của `users`, `courses` (chunk, kỹ năng, lĩnh vực) và `rec_model_versions` dùng `ON DELETE CASCADE`. Riêng `interactions.course_id` không cascade: không xóa được khóa học đã có lịch sử |
+| Duy nhất | `users.email`; `courses.course_key`, `slug`, `vector_index`; (user, course) của `interactions`; (course, chunk_key) của `course_chunks`; (phiên bản, term) của `lexical_terms`; một phiên bản `is_active` |
+| CHECK – giá trị liệt kê | `interactions`: `status`, `source`, `dataset_split`, `rating` 0–5; `users.role` ∈ user, admin; `course_skills.kind`; `course_categories.kind`; `taxonomy_aliases.kind`; `course_chunks.chunk_key` (6 khóa); `learner_profile_chunks.chunk_key` ∈ field, career, interests; `fusion_weights` (họ, phía truy vấn, chunk, cách gộp) |
+| CHECK – hồ sơ | Mã CIP đúng định dạng; tên ngành / nghề luôn đi kèm mã; nhóm SOC khớp mã nghề (5 ràng buộc `ck_profile_*`, [TAXONOMY.md](TAXONOMY.md)) |
+| CHECK – nội dung | Chunk khóa / hồ sơ không rỗng |
+| Trigger | `trg_cce_dim`, `trg_lpce_dim`: vector phải đúng số chiều của mô hình. `trg_ccl_dim`: sparsevec phải đúng kích thước từ điển của phiên bản (`app/db/ddl_extras.py`) |
+
+## 4. Chỉ mục
+
+PostgreSQL không tự tạo chỉ mục cho cột khóa ngoại, nên mọi cột khóa ngoại đều có chỉ mục khai báo trong `models.py` (`FK_INDEXES`).
+
+| Chỉ mục | Phục vụ |
+|---|---|
+| `uq_interaction_user_course`, `ix_interactions_course` | Lịch sử của một người; đếm Markov / số người học theo khóa |
+| `ix_courses_level`, `ix_courses_series` | Lọc theo cấp độ; tra khóa liền trước trong chuỗi |
 | `ix_course_skills_skill`, `ix_course_categories_name` | Lọc theo kỹ năng / lĩnh vực |
-| `ix_activity_user_time`, `ix_activity_type_time`, `ix_search_user_time`, `ix_recruns_user_time` | Nhật ký theo thời gian |
+| `uq_course_chunk`, khóa chính của `*_chunk_embeddings`, `course_chunk_lexical` | Nạp chunk và vector của mô hình lai |
+| `ix_onet_alt_titles_key`, `uq_taxonomy_alias` | Tra nghề / ngành theo chữ |
+| `ix_activity_user_time`, `ix_activity_type_time`, `ix_recruns_user_time` | Nhật ký theo thời gian |
 
-## Import
+**Không dùng chỉ mục ANN (HNSW / IVFFlat) cho vector chunk.** Lý do:
 
-- `scripts/import_data.py` đọc `data_Final/*.csv` và artifacts, rồi bulk insert (executemany của psycopg 3 / SQLAlchemy "insertmanyvalues").
-- Script kiểm tra thứ tự `khoa_hoc.csv` trùng với `course_ids.json` trước khi ghi.
-- Lượt học của bộ dữ liệu được import với `status = completed` nếu `hoan_thanh = 1`, ngược lại `in_progress`.
-- Tài khoản dataset dùng chung một hash bcrypt của `DEMO_PASSWORD`.
+- Engine nạp toàn bộ vector vào bộ nhớ và tính cosine **chính xác** bằng NumPy, nên không có truy vấn láng giềng gần nào chạy trong PostgreSQL.
+- Chỉ mục HNSW cũ (`ix_cce_hnsw_m2`, 152 MB) chưa từng được dùng (0 lượt quét) và đã được gỡ.
+- Chỉ mục ANN chỉ đáng thêm khi có truy vấn `<=>` chạy trực tiếp trên bảng lớn.
 
-## Migration tầng giải thích (02/12/2026)
-
-Tầng giải thích rule-based + AI (RAG, Gemini) **đã gỡ ngày 07/12/2026**:
-[`scripts/migrate_remove_ai_explanations.py`](../backend/scripts/migrate_remove_ai_explanations.py) (`status | apply | rollback`)
-backup 43 dòng cache vào `backend/backups/ai_explanations_20261207_*.json` rồi `DROP TABLE ai_explanations`; `rollback` tạo lại
-bảng và nạp lại dữ liệu. Mã nguồn đã gỡ được nén ở `backend/backups/removed_explanations_*.zip`.
-
-Chức năng **Semantic Search** đã gỡ ngày 07/12/2026:
-[`scripts/migrate_remove_search.py`](../backend/scripts/migrate_remove_search.py) (`status | apply | rollback`) backup
-143 dòng vào `backend/backups/search_logs_20261207_*.json` rồi `DROP TABLE search_logs`. Sự kiện `search` cũ trong
-`activity_logs` được giữ. Mã nguồn đã gỡ: `backend/backups/removed_semantic_search_*.zip`.
-
-### Kiểm tra DB 07/12/2026 ([`scripts/migrate_db_audit.py`](../backend/scripts/migrate_db_audit.py))
-
-- Thêm chỉ mục cho 10 cột khóa ngoại chưa có chỉ mục (`models.FK_INDEXES`); chỉ mục / trigger trước đây chỉ tạo trong
-  script migration nay khai báo trong model / `app/db/ddl_extras.py` → `init_db` dựng đủ, `schema.sql` đủ.
-- `learner_profiles.profile_vector`, `career_vector`, `vector_*`: vector bge-m3 nguyên khối của hồ sơ – **ngừng dùng** (mô hình
-  lai dùng `learner_profile_chunks` + vector e5); dữ liệu 61 hồ sơ đã backup (`backups/profile_bge_vectors_*.json`) rồi đặt NULL.
-
-## Thay đổi dữ liệu phục vụ manual test
-
-[`scripts/manual_rec_test.py`](../backend/scripts/manual_rec_test.py) chỉ đổi `status` của **đúng 3 bản ghi** `interactions` sang `not_learned`.
-
-- Trước khi đổi, script ghi backup (trạng thái gốc + `updated_at`) ra `backend/backups/manual_rec_test_<timestamp>.json`.
-- Khôi phục bằng lệnh `rollback`.
-- Chi tiết và kết quả: [RECOMMENDATION_MANUAL_TEST.md](RECOMMENDATION_MANUAL_TEST.md).
-
-## Vector & pgvector
+## 5. Vector
 
 | Cột | Kiểu | Dùng cho |
 |---|---|---|
-| `course_embeddings.vector` | `vector(1024)` | Similar Courses, nearest courses của User Profile (`app/db/vector_store.py`) |
-| `learner_profiles.profile_vector` | `vector(1024)` | Thành phần User Profile (BGE) trong gợi ý; nearest courses |
-| `learner_profiles.career_vector` | `vector(1024)` | Career Goal match trong phần giải thích |
+| `course_chunk_embeddings.vector` | `vector` (1.024 với bge-m3) | Thành phần ngữ nghĩa: 36 ô lịch sử |
+| `learner_profile_chunk_embeddings.vector` | `vector` | Thành phần ngữ nghĩa: 18 ô hồ sơ |
+| `course_chunk_lexical.weights` | `sparsevec(vocab)` | Thành phần từ vựng BM25 |
+| `cip_programs.vector`, `onet_occupations.vector_doc` / `vector_title` | `vector(1024)` | Gợi ý gần nghĩa khi người học gõ ngành / nghề (`<=>`, quét chính xác vài nghìn dòng) |
 
-Truy vấn mẫu, tương đương `vector_store.nearest_courses`:
+- Cột vector của chunk không cố định số chiều, để nhiều mô hình có thể cùng tồn tại. Trigger bảo đảm số chiều đúng theo `embedding_models.dim`.
+- Vector đã chuẩn hóa L2, nên `1 − (a <=> b)` bằng tích vô hướng.
 
-```sql
-SELECT c.id, c.title, 1 - (e.vector <=> :q) AS similarity
-FROM course_embeddings e JOIN courses c ON c.id = e.course_id
-WHERE e.model_name = 'BAAI/bge-m3' AND c.is_active
-ORDER BY e.vector <=> :q, c.vector_index
-LIMIT 10;
+## 6. Lịch sử thay đổi lược đồ / dữ liệu
+
+Các script migration chạy một lần đã xóa khỏi `scripts/` sau khi chạy xong; mã còn trong git hoặc trong thư mục archive.
+
+| Ngày | Thay đổi | Bản sao lưu |
+|---|---|---|
+| 19/11/2026 | Chuyển 15 bảng từ SQL Server sang PostgreSQL (giữ nguyên ID) | – |
+| 07/12/2026 | Gỡ `ai_explanations`, `search_logs`; thêm chỉ mục cho 10 khóa ngoại; vector hồ sơ nguyên khối đặt NULL | `_archive\app_backups_20261212\` |
+| 12/12/2026 | Nhập 21.413 lượt CF của `data_cf_4114` (`migrate_cf_history`, còn trong `scripts/`) | `_archive\app_backups_20261212\cf_history_20261212_195744\interactions_before.dump` |
+| 13/12/2026 | Xóa 10 phiên bản CombSUM, vector e5 và mô hình e5 | `_archive\app_backups_20261212\pre_cleanup_20261213\courserec_full.dump` |
+| **17/12/2026** | **Tối ưu lược đồ** (`scripts/migrate_db_optimize.py`), chi tiết bên dưới | `_archive\app_backups_20261217\optimize_20261217_210236\courserec_before.dump` |
+
+**Lần tối ưu ngày 17/12/2026: 28 → 25 bảng, 922 → 370 MB.**
+
+| Thay đổi | Lý do | Dung lượng thu hồi |
+|---|---|---:|
+| Xóa 3 phiên bản mô hình không hoạt động (`…080320`, `…101243`, `…102246`); cascade từ điển BM25, sparsevec, `fusion_weights` | Chỉ phiên bản đang hoạt động được phục vụ; mỗi phiên bản cũ chiếm khoảng 60 MB | ~180 MB |
+| Bỏ chỉ mục HNSW `ix_cce_hnsw_m2` | 0 lượt dùng (mục 4) | 152 MB |
+| Bỏ bảng `course_embeddings` | Vector toàn văn cho "Similar courses"; giao diện không hiển thị, API trả về nhưng không ai dùng | 23 MB |
+| Bỏ bảng `profile_skills`, `model_registry` | Rỗng / sổ artifact của engine cũ; mã nguồn không đọc | – |
+| Bỏ 10 cột của `learner_profiles` (`education_level`, `current_knowledge`, `learning_goals`, `learning_history_note`, `profile_text`, `profile_vector`, `career_vector`, `vector_model`, `vector_dim`, `vector_updated_at`) | Ngừng dùng, toàn NULL, hoặc là dữ liệu suy ra được (tính khi đọc, mục 2) | – |
+| Bỏ `courses.embedding_text`, `courses.selection_group` | Chỉ phục vụ bảng `course_embeddings` / không dùng | ~10 MB |
+| Thêm / chuẩn hóa 9 ràng buộc CHECK (`ck_interaction_*`, `ck_user_role`, `ck_course_skill_kind`, `ck_course_category_kind`, `ck_taxonomy_alias_kind`, `ck_profile_chunk_key`) | Toàn vẹn dữ liệu (0 dòng vi phạm trước khi thêm) | – |
+| `recommendation_runs.weights`, `recommendation_items.components`: VARCHAR → **JSONB** | Đúng kiểu, truy vấn được bằng toán tử JSON | – |
+| VACUUM FULL ANALYZE | Thu hồi dung lượng phình (bloat) của TOAST / chỉ mục | phần còn lại |
+
+Về mã nguồn, lần tối ưu này cũng gỡ:
+
+- `app/db/vector_store.py`, `recsys/artifacts.py`, phần artifact trong `ai_runtime.py`, trường `similar` của API chi tiết khóa học;
+- các script `build_artifacts` (bước mã hóa toàn văn khoảng 140 phút CPU không còn cần), `migrate_catalog`, `migrate_balanced`.
+
+Bản sao các file này và các artifact không dùng nằm ở `D:\DATN\_archive\app_backups_20261217\`.
+
+**Khôi phục về trước lần tối ưu:** chạy lệnh dưới, rồi khôi phục mã nguồn tương ứng.
+
+```
+pg_restore -h localhost -U postgres -d courserec --clean --if-exists D:\DATN\_archive\app_backups_20261217\optimize_20261217_210236\courserec_before.dump
 ```
 
-- Tìm kiếm exact, không dùng chỉ mục ANN (xem lý do trong [ARCHITECTURE.md](ARCHITECTURE.md) mục 7).
-- Vector đã chuẩn hóa L2 nên `1 − <=>` đúng bằng tích vô hướng `E·q`.
+## 7. Bảo trì
 
-## Chuyển dữ liệu từ SQL Server (đã thực hiện ngày 19/11/2026)
+- **Sau mỗi lần xuất bản mô hình** (`extend_hybrid_catalog`, `publish_cf_kaggle`), phiên bản trước vẫn được giữ lại để có thể quay lại.
+  - Chạy `python -m scripts.migrate_db_optimize prune --keep 1` để giữ 1 bản cũ và xóa các bản còn lại.
+  - Thư mục `artifacts/hybrid/<phiên bản>` tương ứng có thể chuyển vào archive.
+- **Kiểm tra hiện trạng:** `python -m scripts.migrate_db_optimize status` liệt kê:
+  - phiên bản mô hình;
+  - bảng / cột / chỉ mục thừa nếu có;
+  - ràng buộc còn thiếu;
+  - số dòng vi phạm.
+- **Test lược đồ:** `test_schema_is_lean_and_constrained` (`tests/test_api.py`) kiểm tra:
+  - bảng và cột trong DB trùng với `models.py`;
+  - chỉ có một phiên bản mô hình, không có chỉ mục HNSW;
+  - các ràng buộc CHECK và kiểu JSONB.
 
-Phiên bản trước của hệ thống dùng SQL Server 2022 (`CourseRecDB`). [`scripts/migrate_from_mssql.py`](../backend/scripts/migrate_from_mssql.py) chuyển **toàn bộ** 15 bảng sang PostgreSQL:
+## 8. Thay đổi dữ liệu phục vụ manual test
 
-- Giữ nguyên khóa chính: users.id, courses.id, interactions.id… Nhờ vậy `TEST_USER_n_*`, trạng thái `not_learned` của manual test, nhật ký và lịch sử gợi ý vẫn đúng.
-- Đổi `VARBINARY` (float32 little-endian) sang `vector(1024)`.
-- Đồng bộ sequence của các khóa tự tăng.
-- So khớp số dòng từng bảng hai phía.
+[`scripts/manual_rec_test.py`](../backend/scripts/manual_rec_test.py) chỉ đổi `status` của **đúng 3 bản ghi** `interactions` sang `not_learned`.
 
-```powershell
-.venv\Scripts\python -m scripts.init_db
-.venv\Scripts\python -m scripts.migrate_from_mssql --source "mssql+pyodbc://<user>:<pass>@localhost/CourseRecDB?driver=ODBC+Driver+17+for+SQL+Server&TrustServerCertificate=yes"
-```
-
-URL nguồn chỉ truyền qua tham số, không lưu vào file. Cài mới từ đầu thì không cần bước này: chạy `init_db` rồi `import_data`.
-
-**Kết quả lần chuyển ngày 19/11/2026** (PostgreSQL 17.10, pgvector 0.8.7):
-
-| Bảng | Số dòng | Bảng | Số dòng |
-|---|---|---|---|
-| users | 14.238 | learner_profiles | 14.238 |
-| interactions | 76.382 | course_embeddings | 178 |
-| courses | 178 | course_skills | 3.325 |
-| skills | 1.001 | course_categories | 588 |
-| activity_logs | 136 | search_logs | 33 |
-| recommendation_runs | 55 | recommendation_items | 490 |
-| model_registry | 5 | profile_skills, saved_courses | 0 |
-
-Kiểm chứng sau khi chuyển:
-
-- Tổng 110.847 dòng; số dòng của từng bảng khớp 100% với SQL Server.
-- Vector khóa học trong pgvector trùng ma trận artifact (max |Δ| = 0). Vector User Profile trùng nguồn (6/6, |Δ| = 0).
-- 3 bản ghi `not_learned` của manual test giữ nguyên `interactions.id` 63211, 72389, 72489. Chạy lại manual test vẫn cho hạng 4, 1, 1.
-- Sequence của các khóa tự tăng tiếp nối giá trị lớn nhất, nên bản ghi mới không trùng ID.
-- 42/42 test pass trên PostgreSQL.
-- SQL Server cũ không bị sửa hay xóa. Có thể tắt service `MSSQLSERVER` khi không còn cần làm nguồn đối chiếu.
+- Trước khi đổi, script ghi backup ra `backend/backups/manual_rec_test_<timestamp>.json`.
+- Khôi phục bằng lệnh `rollback`.
+- Chi tiết: [RECOMMENDATION_MANUAL_TEST.md](RECOMMENDATION_MANUAL_TEST.md).

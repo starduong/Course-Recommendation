@@ -1,17 +1,20 @@
-"""Import dữ liệu thực tế từ DATA_DIR (mặc định data_app_4k; trước 07/12/2026: data_Final) + artifacts vào PostgreSQL + pgvector (tái lập được).
+"""Import dữ liệu thực tế từ DATA_DIR (data_app_can_bang) vào PostgreSQL (tái lập được).
 
     python -m scripts.import_data            # chỉ chạy khi DB còn trống
     python -m scripts.import_data --force    # xóa dữ liệu nghiệp vụ cũ rồi import lại
 
-Nội dung: 4.014 khóa học (+ kỹ năng, lĩnh vực, embedding), 14.237 người học của bộ dữ liệu
-(tài khoản demo, dùng chung DEMO_PASSWORD), hồ sơ 3 trường, 76.381 lượt học, tài khoản admin,
-model registry.
+Nội dung: 4.114 khóa học (+ kỹ năng, lĩnh vực), 20.544 người học của bộ dữ liệu (tài khoản demo, dùng chung
+DEMO_PASSWORD), hồ sơ 3 trường, 97.719 lượt học (train/val/test), tài khoản admin. vector_index = thứ tự dòng của
+khoa_hoc.csv (= thứ tự của mô hình lai).
+
+Các bước sau (README.md, mục 4): migrate_taxonomy apply (CIP / O*NET) → migrate_hybrid apply →
+migrate_cf_history apply (lượt học bổ sung của dữ liệu CF) → encode_bge_m3_chunks → build_hybrid →
+extend_hybrid_catalog → backfill_profile_chunks → publish_cf_kaggle.
 """
 from __future__ import annotations
 
 import argparse
 import html
-import json
 import logging
 import sys
 import time
@@ -28,9 +31,6 @@ from app.core.config import get_settings  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.db import models as M  # noqa: E402
 from app.db.session import SessionLocal, engine  # noqa: E402
-from recsys import artifacts as A  # noqa: E402
-from recsys import config as RC  # noqa: E402
-from recsys.components import profile_text  # noqa: E402
 from recsys.text import split_list  # noqa: E402
 
 log = logging.getLogger("import_data")
@@ -54,7 +54,7 @@ def _float(v):
 
 
 def course_row(r, vector_index: int) -> dict:
-    """Một dòng khoa_hoc.csv → bản ghi courses (dùng chung với scripts/migrate_catalog.py)."""
+    """Một dòng khoa_hoc.csv → bản ghi courses."""
     return dict(
         course_key=r.courseId, vector_index=vector_index, slug=r.slug, title=nz(r.ten), description=nz(r.mo_ta),
         content=nz(r.noi_dung), n_modules=_int(r.so_module), n_lessons=_int(r.so_bai),
@@ -63,11 +63,10 @@ def course_row(r, vector_index: int) -> dict:
         prerequisite_raw=nz(r.tien_quyet_goc), prerequisite_source=nz(r.nguon_tien_quyet), level=nz(r.cap_do),
         language=nz(r.ngon_ngu), domain=nz(r.linh_vuc), subdomain=nz(r.linh_vuc_con),
         specialization=nz(r.chuyen_nganh), series=nz(r.chuoi), series_order=_int(r.thu_tu_chuoi),
-        selection_group=nz(r.nhom_chon), partner=nz(r.doi_tac), instructors=nz(r.giang_vien),
+        partner=nz(r.doi_tac), instructors=nz(r.giang_vien),
         duration_hours=_float(r.thoi_luong_gio), rating=_float(r.rating), rating_count=_int(r.so_luot_cham_sao),
         review_count=_int(r.so_review_co_chu), enrollment_count=_int(r.so_dang_ky),
-        learners_in_data=int(r.so_nguoi_hoc_trong_du_lieu), in_specialization=bool(r.thuoc_chuyen_nganh),
-        embedding_text=nz(r.van_ban))
+        learners_in_data=int(r.so_nguoi_hoc_trong_du_lieu), in_specialization=bool(r.thuoc_chuyen_nganh))
 
 
 def chunks(rows, n=5000):
@@ -81,7 +80,6 @@ def main() -> None:
     a = ap.parse_args()
     s = get_settings()
     data = Path(s.data_dir)
-    art = A.load(s.artifacts_dir)
     t0 = time.time()
 
     with SessionLocal() as db:
@@ -90,15 +88,14 @@ def main() -> None:
                 log.error("DB đã có dữ liệu. Dùng --force để import lại.")
                 sys.exit(1)
             for tbl in (M.RecommendationItem, M.RecommendationRun, M.ActivityLog, M.SavedCourse,
-                        M.Interaction, M.ProfileSkill, M.LearnerProfile, M.User, M.CourseEmbedding,
-                        M.CourseCategory, M.CourseSkill, M.Skill, M.Course, M.ModelRegistry):
+                        M.Interaction, M.LearnerProfile, M.User,
+                        M.CourseCategory, M.CourseSkill, M.Skill, M.Course):
                 db.execute(delete(tbl))
             db.commit()
             log.warning("Đã xóa dữ liệu cũ")
 
         # ---------------------------------------------------------------- khóa học
         k = pd.read_csv(data / "khoa_hoc.csv", low_memory=False)
-        assert k.courseId.tolist() == art.course_ids, "Thứ tự khoa_hoc.csv khác artifact – hãy build lại artifacts"
         rows = [course_row(r, int(i)) for i, r in k.iterrows()]
         db.execute(insert(M.Course), rows)
         cmap = dict(db.execute(select(M.Course.course_key, M.Course.id)).all())
@@ -116,11 +113,6 @@ def main() -> None:
                     cc.add((cmap[r.courseId], kind, x))
         db.execute(insert(M.CourseSkill), [dict(course_id=c, skill_id=s_, kind=kd) for c, s_, kd in cs])
         db.execute(insert(M.CourseCategory), [dict(course_id=c, kind=kd, name=n) for c, kd, n in cc])
-        emb_sha = art.manifest["sha256"]["emb"]
-        db.execute(insert(M.CourseEmbedding), [
-            dict(course_id=cmap[cid], model_name=RC.EMBED_MODEL, dim=int(art.E.shape[1]),
-                 vector=art.E[j].astype(np.float32), norm=float(np.linalg.norm(art.E[j])), artifact_sha256=emb_sha)
-            for j, cid in enumerate(art.course_ids)])
         db.commit()
         log.info("Khóa học: %d | kỹ năng: %d | liên kết kỹ năng: %d | lĩnh vực: %d", len(rows), len(skills), len(cs), len(cc))
 
@@ -140,7 +132,7 @@ def main() -> None:
         for r in hs.itertuples():
             f, it, cg = nz(r.nganh), nz(r.so_thich), nz(r.muc_tieu_nghe_nghiep)
             prows.append(dict(user_id=umap[int(r.userId)], field_of_study=f, interests=it, career_goal=cg,
-                              profile_text=profile_text(f, it, cg) or None, onboarding_completed=True))
+                              onboarding_completed=True))
         for ch in chunks(prows):
             db.execute(insert(M.LearnerProfile), ch)
         db.commit()
@@ -160,13 +152,6 @@ def main() -> None:
             n += len(irows)
         log.info("Lượt học: %d", n)
 
-        # ---------------------------------------------------------------- model registry
-        mf = art.manifest
-        for key, info in (("emb", mf.get("embedding")),):
-            if key in mf["sha256"]:
-                db.add(M.ModelRegistry(name=key, version=mf["version"], file_name=A.FILES[key], sha256=mf["sha256"][key],
-                                       info=json.dumps(info, ensure_ascii=False) if info else None))
-        db.commit()
     engine.dispose()
     log.info("Hoàn tất import trong %.0fs", time.time() - t0)
 

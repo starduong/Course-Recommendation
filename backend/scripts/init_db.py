@@ -18,7 +18,7 @@ from sqlalchemy.dialects import postgresql  # noqa: E402
 from sqlalchemy.schema import CreateIndex, CreateTable  # noqa: E402
 
 from app.core.config import get_settings  # noqa: E402
-from app.db import models  # noqa: E402,F401
+from app.db import models  # noqa: E402,F401 – đăng ký mọi bảng vào Base.metadata
 from app.db.session import Base, engine  # noqa: E402
 
 log = logging.getLogger("init_db")

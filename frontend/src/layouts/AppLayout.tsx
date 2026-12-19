@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
-  BrainCircuit, Compass, History, LogOut, Menu as MenuIcon, Search, Shield, Sparkles, UserRound, X,
+  Compass, History, LogOut, Menu as MenuIcon, Search, Shield, Sparkles, UserRound, X,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
@@ -25,7 +25,6 @@ const BASE_NAV: NavItem[] = [
   { to: '/courses', label: 'Courses', icon: Compass },
   { to: '/history', label: 'Learning History', icon: History },
   { to: '/profile', label: 'User Profile', icon: UserRound },
-  { to: '/insights', label: 'Pipeline Insights', icon: BrainCircuit },
 ]
 
 export function AppLayout() {

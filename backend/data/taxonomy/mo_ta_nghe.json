@@ -1,0 +1,337 @@
+{
+ "Accountants and Auditors": {
+  "ten": "Accountants and Auditors",
+  "mo_ta": "Examine, analyze, and interpret accounting records to prepare financial statements, give advice, or audit and evaluate statements prepared by others. Install or advise on systems of recording costs or other financial and budgetary data.",
+  "cach": "khop_ten"
+ },
+ "As a starter on data science as a field of study and career": {
+  "ten": "Data Scientists",
+  "mo_ta": "Develop and implement a set of techniques or analytics applications to transform raw data into meaningful information using data-oriented programming languages and visualization software. Apply data mining, data modeling, natural language processing, and machine learning to extract and analyze information from large structured and unstructured datasets. Visualize, interpret, and report data findings. May create dynamic data reports.",
+  "cach": "luat"
+ },
+ "Business Intelligence Analysts": {
+  "ten": "Business Intelligence Analysts",
+  "mo_ta": "Produce financial and market intelligence by querying data repositories and generating periodic reports. Devise methods for identifying data patterns and trends in available information sources.",
+  "cach": "khop_ten"
+ },
+ "Chief Executives": {
+  "ten": "Chief Executives",
+  "mo_ta": "Determine and formulate policies and provide overall direction of companies or private and public sector organizations within guidelines set up by a board of directors or similar governing body. Plan, direct, or coordinate operational activities at the highest level of management with the help of subordinate executives and staff managers.",
+  "cach": "khop_ten"
+ },
+ "Clinical and Counseling Psychologists": {
+  "ten": "Clinical and Counseling Psychologists",
+  "mo_ta": "Assess, diagnose, and treat mental and emotional disorders of individuals through observation, interview, and psychological tests. Help individuals with distress or maladjustment understand their problems through their knowledge of case history, interviews with patients, and theory. Provide individual or group counseling services to assist individuals in achieving more effective personal, social, educational, and vocational development and adjustment. May design behavior modification programs and consult with medical personnel regarding the best treatment for patients.",
+  "cach": "khop_ten"
+ },
+ "Computer Systems Engineers/Architects": {
+  "ten": "Computer Systems Engineers/Architects",
+  "mo_ta": "Design and develop solutions to complex applications problems, system administration issues, or network concerns. Perform systems management and integration functions.",
+  "cach": "khop_ten"
+ },
+ "Computer User Support Specialists": {
+  "ten": "Computer User Support Specialists",
+  "mo_ta": "Provide technical assistance to computer users. Answer questions or resolve computer problems for clients in person, via telephone, or electronically. May provide assistance concerning the use of computer hardware and software, including printing, installation, word processing, electronic mail, and operating systems.",
+  "cach": "khop_ten"
+ },
+ "Computer and Information Research Scientists": {
+  "ten": "Computer and Information Research Scientists",
+  "mo_ta": "Conduct research into fundamental computer and information science as theorists, designers, or inventors. Develop solutions to problems in the field of computer hardware and software.",
+  "cach": "khop_ten"
+ },
+ "Data Scientists": {
+  "ten": "Data Scientists",
+  "mo_ta": "Develop and implement a set of techniques or analytics applications to transform raw data into meaningful information using data-oriented programming languages and visualization software. Apply data mining, data modeling, natural language processing, and machine learning to extract and analyze information from large structured and unstructured datasets. Visualize, interpret, and report data findings. May create dynamic data reports.",
+  "cach": "khop_ten"
+ },
+ "Database Administrators": {
+  "ten": "Database Administrators",
+  "mo_ta": "Administer, test, and implement computer databases, applying knowledge of database management systems. Coordinate changes to computer databases. Identify, investigate, and resolve database performance issues, database capacity, and database scalability. May plan, coordinate, and implement security measures to safeguard computer databases.",
+  "cach": "khop_ten"
+ },
+ "Economists": {
+  "ten": "Economists",
+  "mo_ta": "Conduct research, prepare reports, or formulate plans to address economic problems related to the production and distribution of goods and services or monetary and fiscal policy. May collect and process economic and statistical data using sampling techniques and econometric methods.",
+  "cach": "khop_ten"
+ },
+ "Electrical Engineers": {
+  "ten": "Electrical Engineers",
+  "mo_ta": "Research, design, develop, test, or supervise the manufacturing and installation of electrical equipment, components, or systems for commercial, industrial, military, or scientific use.",
+  "cach": "khop_ten"
+ },
+ "Environmental Scientists and Specialists, Including Health": {
+  "ten": "Environmental Scientists and Specialists, Including Health",
+  "mo_ta": "Conduct research or perform investigation for the purpose of identifying, abating, or eliminating sources of pollutants or hazards that affect either the environment or public health. Using knowledge of various scientific disciplines, may collect, synthesize, study, report, and recommend action based on data derived from measurements or observations of air, food, soil, water, and other sources.",
+  "cach": "khop_ten"
+ },
+ "Epidemiologists": {
+  "ten": "Epidemiologists",
+  "mo_ta": "Investigate and describe the determinants and distribution of disease, disability, or health outcomes. May develop the means for prevention and control.",
+  "cach": "khop_ten"
+ },
+ "Financial Managers": {
+  "ten": "Financial Managers",
+  "mo_ta": "Plan, direct, or coordinate accounting, investing, banking, insurance, securities, and other financial activities of a branch, office, or department of an establishment.",
+  "cach": "khop_ten"
+ },
+ "Financial and Investment Analysts": {
+  "ten": "Financial and Investment Analysts",
+  "mo_ta": "Conduct quantitative analyses of information involving investment programs or financial data of public or private institutions, including valuation of businesses.",
+  "cach": "khop_ten"
+ },
+ "General and Operations Managers": {
+  "ten": "General and Operations Managers",
+  "mo_ta": "Plan, direct, or coordinate the operations of public or private sector organizations, overseeing multiple departments or locations. Duties and responsibilities include formulating policies, managing daily operations, and planning the use of materials and human resources, but are too diverse and general in nature to be classified in any one functional area of management or administration, such as personnel, purchasing, or administrative services. Usually manage through subordinate supervisors. Excludes First-Line Supervisors.",
+  "cach": "khop_ten"
+ },
+ "Graphic Designers": {
+  "ten": "Graphic Designers",
+  "mo_ta": "Design or create graphics to meet specific commercial or promotional needs, such as packaging, displays, or logos. May use a variety of mediums to achieve artistic or decorative effects.",
+  "cach": "khop_ten"
+ },
+ "Health Education Specialists": {
+  "ten": "Health Education Specialists",
+  "mo_ta": "Provide and manage health education programs that help individuals, families, and their communities maximize and maintain healthy lifestyles. Use data to identify community needs prior to planning, implementing, monitoring, and evaluating programs designed to encourage healthy lifestyles, policies, and environments. May link health systems, health providers, insurers, and patients to address individual and population health needs. May serve as resource to assist individuals, other health professionals, or the community, and may administer fiscal resources for health education programs.",
+  "cach": "khop_ten"
+ },
+ "Human Resources Specialists": {
+  "ten": "Human Resources Specialists",
+  "mo_ta": "Recruit, screen, interview, or place individuals within an organization. May perform other activities in multiple human resources areas.",
+  "cach": "khop_ten"
+ },
+ "IT professional development": {
+  "ten": "Computer User Support Specialists",
+  "mo_ta": "Provide technical assistance to computer users. Answer questions or resolve computer problems for clients in person, via telephone, or electronically. May provide assistance concerning the use of computer hardware and software, including printing, installation, word processing, electronic mail, and operating systems.",
+  "cach": "luat"
+ },
+ "Information Security Analysts": {
+  "ten": "Information Security Analysts",
+  "mo_ta": "Plan, implement, upgrade, or monitor security measures for the protection of computer networks and information. Assess system vulnerabilities for security risks and propose and implement risk mitigation strategies. May ensure appropriate security controls are in place that will safeguard digital files and vital electronic infrastructure. May respond to computer security breaches and viruses.",
+  "cach": "khop_ten"
+ },
+ "Instructional Coordinators": {
+  "ten": "Instructional Coordinators",
+  "mo_ta": "Develop instructional material, coordinate educational content, and incorporate current technology into instruction in order to provide guidelines to educators and instructors for developing curricula and conducting courses. May train and coach teachers. Includes educational consultants and specialists, and instructional material directors.",
+  "cach": "khop_ten"
+ },
+ "Interpreters and Translators": {
+  "ten": "Interpreters and Translators",
+  "mo_ta": "Interpret oral or sign language, or translate written text from one language into another.",
+  "cach": "khop_ten"
+ },
+ "Management Analysts": {
+  "ten": "Management Analysts",
+  "mo_ta": "Conduct organizational studies and evaluations, design systems and procedures, conduct work simplification and measurement studies, and prepare operations and procedures manuals to assist management in operating more efficiently and effectively. Includes program analysts and management consultants.",
+  "cach": "khop_ten"
+ },
+ "Market Research Analysts and Marketing Specialists": {
+  "ten": "Market Research Analysts and Marketing Specialists",
+  "mo_ta": "Research conditions in local, regional, national, or online markets. Gather information to determine potential sales of a product or service, or plan a marketing or advertising campaign. May gather information on competitors, prices, sales, and methods of marketing and distribution. May employ search marketing tactics, analyze web metrics, and develop recommendations to increase search engine ranking and visibility to target markets.",
+  "cach": "khop_ten"
+ },
+ "Marketing Managers": {
+  "ten": "Marketing Managers",
+  "mo_ta": "Plan, direct, or coordinate marketing policies and programs, such as determining the demand for products and services offered by a firm and its competitors, and identify potential customers. Develop pricing strategies with the goal of maximizing the firm's profits or share of the market while ensuring the firm's customers are satisfied. Oversee product development or monitor trends that indicate the need for new products and services.",
+  "cach": "khop_ten"
+ },
+ "Mechanical Engineers": {
+  "ten": "Mechanical Engineers",
+  "mo_ta": "Perform engineering duties in planning and designing tools, engines, machines, and other mechanically functioning equipment. Oversee installation, operation, maintenance, and repair of equipment such as centralized heat, gas, water, and steam systems.",
+  "cach": "khop_ten"
+ },
+ "Medical and Health Services Managers": {
+  "ten": "Medical and Health Services Managers",
+  "mo_ta": "Plan, direct, or coordinate medical and health services in hospitals, clinics, managed care organizations, public health agencies, or similar organizations.",
+  "cach": "khop_ten"
+ },
+ "Meeting, Convention, and Event Planners": {
+  "ten": "Meeting, Convention, and Event Planners",
+  "mo_ta": "Coordinate activities of staff, convention personnel, or clients to make arrangements for group meetings, events, or conventions.",
+  "cach": "khop_ten"
+ },
+ "Musicians and Singers": {
+  "ten": "Musicians and Singers",
+  "mo_ta": "Play one or more musical instruments or sing. May perform on stage, for broadcasting, or for sound or video recording.",
+  "cach": "khop_ten"
+ },
+ "Network and Computer Systems Administrators": {
+  "ten": "Network and Computer Systems Administrators",
+  "mo_ta": "Install, configure, and maintain an organization's local area network (LAN), wide area network (WAN), data communications network, operating systems, and physical and virtual servers. Perform system monitoring and verify the integrity and availability of hardware, network, and server resources and systems. Review system and application logs and verify completion of scheduled jobs, including system backups. Analyze network and server resource consumption and control user access. Install and upgrade software and maintain software licenses. May assist in network modeling, analysis, planning, and coordination between network and data communications hardware and software.",
+  "cach": "khop_ten"
+ },
+ "Operations Research Analysts": {
+  "ten": "Operations Research Analysts",
+  "mo_ta": "Formulate and apply mathematical modeling and other optimizing methods to develop and interpret information that assists management with decisionmaking, policy formulation, or other managerial functions. May collect and analyze data and develop decision support software, services, or products. May develop and supply optimal time, cost, or logistics networks for program evaluation, review, or implementation.",
+  "cach": "khop_ten"
+ },
+ "Project Management Specialists": {
+  "ten": "Project Management Specialists",
+  "mo_ta": "Analyze and coordinate the schedule, timeline, procurement, staffing, and budget of a product or service on a per project basis. Lead and guide the work of technical staff. May serve as a point of contact for the client or customer.",
+  "cach": "khop_ten"
+ },
+ "Registered Nurses": {
+  "ten": "Registered Nurses",
+  "mo_ta": "Assess patient health problems and needs, develop and implement nursing care plans, and maintain medical records. Administer nursing care to ill, injured, convalescent, or disabled patients. May advise patients on health maintenance and disease prevention or provide case management. Licensing or registration required.",
+  "cach": "khop_ten"
+ },
+ "Secondary School Teachers, Except Special and Career/Technical Education": {
+  "ten": "Secondary School Teachers, Except Special and Career/Technical Education",
+  "mo_ta": "Teach one or more subjects to students at the secondary school level.",
+  "cach": "khop_ten"
+ },
+ "Software Developers": {
+  "ten": "Software Developers",
+  "mo_ta": "Research, design, and develop computer and network software or specialized utility programs. Analyze user needs and develop software solutions, applying principles and techniques of computer science, engineering, and mathematical analysis. Update software or enhance existing software capabilities. May work with computer hardware engineers to integrate hardware and software systems, and develop specifications and performance requirements. May maintain databases within an application area, working individually or coordinating database development as part of a team.",
+  "cach": "khop_ten"
+ },
+ "Software Quality Assurance Analysts and Testers": {
+  "ten": "Software Quality Assurance Analysts and Testers",
+  "mo_ta": "Develop and execute software tests to identify software problems and their causes. Test system modifications to prepare for implementation. Document software and application defects using a bug tracking system and report defects to software or web developers. Create and maintain databases of known defects. May participate in software design reviews to provide input on functional requirements, operational characteristics, product designs, and schedules.",
+  "cach": "khop_ten"
+ },
+ "Statisticians": {
+  "ten": "Statisticians",
+  "mo_ta": "Develop or apply mathematical or statistical theory and methods to collect, organize, interpret, and summarize numerical data to provide usable information. May specialize in fields such as biostatistics, agricultural statistics, business statistics, or economic statistics. Includes mathematical and survey statisticians.",
+  "cach": "khop_ten"
+ },
+ "Video Game Designers": {
+  "ten": "Video Game Designers",
+  "mo_ta": "Design core features of video games. Specify innovative game and role-play mechanics, story lines, and character biographies. Create and maintain design documentation. Guide and collaborate with production staff to produce games as designed.",
+  "cach": "khop_ten"
+ },
+ "Web Developers": {
+  "ten": "Web Developers",
+  "mo_ta": "Develop and implement websites, web applications, application databases, and interactive web interfaces. Evaluate code to ensure that it is properly structured, meets industry standards, and is compatible with browsers and devices. Optimize website performance, scalability, and server-side code and processes. May develop website infrastructure and integrate websites with other computer applications.",
+  "cach": "khop_ten"
+ },
+ "Writers and Authors": {
+  "ten": "Writers and Authors",
+  "mo_ta": "Originate and prepare written material, such as scripts, stories, advertisements, and other material.",
+  "cach": "khop_ten"
+ },
+ "apply the concepts in my own line of work as an entrepreneur": {
+  "ten": "General and Operations Managers",
+  "mo_ta": "Plan, direct, or coordinate the operations of public or private sector organizations, overseeing multiple departments or locations. Duties and responsibilities include formulating policies, managing daily operations, and planning the use of materials and human resources, but are too diverse and general in nature to be classified in any one functional area of management or administration, such as personnel, purchasing, or administrative services. Usually manage through subordinate supervisors. Excludes First-Line Supervisors.",
+  "cach": "luat"
+ },
+ "career in data analyst": {
+  "ten": "Business Intelligence Analysts",
+  "mo_ta": "Produce financial and market intelligence by querying data repositories and generating periodic reports. Devise methods for identifying data patterns and trends in available information sources.",
+  "cach": "luat"
+ },
+ "engage with product managers at my company more effectively": {
+  "ten": "Marketing Managers",
+  "mo_ta": "Plan, direct, or coordinate marketing policies and programs, such as determining the demand for products and services offered by a firm and its competitors, and identify potential customers. Develop pricing strategies with the goal of maximizing the firm's profits or share of the market while ensuring the firm's customers are satisfied. Oversee product development or monitor trends that indicate the need for new products and services.",
+  "cach": "luat"
+ },
+ "for my data analytical career": {
+  "ten": "Business Intelligence Analysts",
+  "mo_ta": "Produce financial and market intelligence by querying data repositories and generating periodic reports. Devise methods for identifying data patterns and trends in available information sources.",
+  "cach": "luat"
+ },
+ "get an IT support job": {
+  "ten": "Computer User Support Specialists",
+  "mo_ta": "Provide technical assistance to computer users. Answer questions or resolve computer problems for clients in person, via telephone, or electronically. May provide assistance concerning the use of computer hardware and software, including printing, installation, word processing, electronic mail, and operating systems.",
+  "cach": "luat"
+ },
+ "go for a career in Data Science": {
+  "ten": "Data Scientists",
+  "mo_ta": "Develop and implement a set of techniques or analytics applications to transform raw data into meaningful information using data-oriented programming languages and visualization software. Apply data mining, data modeling, natural language processing, and machine learning to extract and analyze information from large structured and unstructured datasets. Visualize, interpret, and report data findings. May create dynamic data reports.",
+  "cach": "luat"
+ },
+ "grow in my career as a web developer": {
+  "ten": "Web Developers",
+  "mo_ta": "Develop and implement websites, web applications, application databases, and interactive web interfaces. Evaluate code to ensure that it is properly structured, meets industry standards, and is compatible with browsers and devices. Optimize website performance, scalability, and server-side code and processes. May develop website infrastructure and integrate websites with other computer applications.",
+  "cach": "luat"
+ },
+ "help me in my data analytics career": {
+  "ten": "Business Intelligence Analysts",
+  "mo_ta": "Produce financial and market intelligence by querying data repositories and generating periodic reports. Devise methods for identifying data patterns and trends in available information sources.",
+  "cach": "luat"
+ },
+ "increase my UI/UX Design skills so that I can deliver more to my company": {
+  "ten": "Web and Digital Interface Designers",
+  "mo_ta": "Design digital user interfaces or websites. Develop and test layouts, interfaces, functionality, and navigation menus to ensure compatibility and usability across browsers or devices. May use web framework applications as well as client-side code and processes. May evaluate web design following web and accessibility standards, and may analyze web use metrics and optimize websites for marketability and search engine ranking. May design and test interfaces that facilitate the human-computer interaction and maximize the usability of digital devices, websites, and software with a focus on aesthetics and design. May create graphics used in websites and manage website content and links.",
+  "cach": "luat"
+ },
+ "introduce me to the career structure and employment as a cyber security analyst": {
+  "ten": "Information Security Analysts",
+  "mo_ta": "Plan, implement, upgrade, or monitor security measures for the protection of computer networks and information. Assess system vulnerabilities for security risks and propose and implement risk mitigation strategies. May ensure appropriate security controls are in place that will safeguard digital files and vital electronic infrastructure. May respond to computer security breaches and viruses.",
+  "cach": "luat"
+ },
+ "move to data science careers": {
+  "ten": "Data Scientists",
+  "mo_ta": "Develop and implement a set of techniques or analytics applications to transform raw data into meaningful information using data-oriented programming languages and visualization software. Apply data mining, data modeling, natural language processing, and machine learning to extract and analyze information from large structured and unstructured datasets. Visualize, interpret, and report data findings. May create dynamic data reports.",
+  "cach": "luat"
+ },
+ "new Data Scientist career": {
+  "ten": "Data Scientists",
+  "mo_ta": "Develop and implement a set of techniques or analytics applications to transform raw data into meaningful information using data-oriented programming languages and visualization software. Apply data mining, data modeling, natural language processing, and machine learning to extract and analyze information from large structured and unstructured datasets. Visualize, interpret, and report data findings. May create dynamic data reports.",
+  "cach": "luat"
+ },
+ "next career into Cybersecurity job in my future": {
+  "ten": "Information Security Analysts",
+  "mo_ta": "Plan, implement, upgrade, or monitor security measures for the protection of computer networks and information. Assess system vulnerabilities for security risks and propose and implement risk mitigation strategies. May ensure appropriate security controls are in place that will safeguard digital files and vital electronic infrastructure. May respond to computer security breaches and viruses.",
+  "cach": "luat"
+ },
+ "prepare to interview on behavioral questions, and defining past experience and how to proceed toward a junior data analyst's role": {
+  "ten": "Business Intelligence Analysts",
+  "mo_ta": "Produce financial and market intelligence by querying data repositories and generating periodic reports. Devise methods for identifying data patterns and trends in available information sources.",
+  "cach": "luat"
+ },
+ "pursuing a career in Forensic Accounting and Fraud Examination": {
+  "ten": "Accountants and Auditors",
+  "mo_ta": "Examine, analyze, and interpret accounting records to prepare financial statements, give advice, or audit and evaluate statements prepared by others. Install or advise on systems of recording costs or other financial and budgetary data.",
+  "cach": "luat"
+ },
+ "start a career as data analyst": {
+  "ten": "Business Intelligence Analysts",
+  "mo_ta": "Produce financial and market intelligence by querying data repositories and generating periodic reports. Devise methods for identifying data patterns and trends in available information sources.",
+  "cach": "luat"
+ },
+ "start a career in Data Science": {
+  "ten": "Data Scientists",
+  "mo_ta": "Develop and implement a set of techniques or analytics applications to transform raw data into meaningful information using data-oriented programming languages and visualization software. Apply data mining, data modeling, natural language processing, and machine learning to extract and analyze information from large structured and unstructured datasets. Visualize, interpret, and report data findings. May create dynamic data reports.",
+  "cach": "luat"
+ },
+ "start a career with Web Development": {
+  "ten": "Web Developers",
+  "mo_ta": "Develop and implement websites, web applications, application databases, and interactive web interfaces. Evaluate code to ensure that it is properly structured, meets industry standards, and is compatible with browsers and devices. Optimize website performance, scalability, and server-side code and processes. May develop website infrastructure and integrate websites with other computer applications.",
+  "cach": "luat"
+ },
+ "start his career in data analysis and visualization": {
+  "ten": "Business Intelligence Analysts",
+  "mo_ta": "Produce financial and market intelligence by querying data repositories and generating periodic reports. Devise methods for identifying data patterns and trends in available information sources.",
+  "cach": "luat"
+ },
+ "start their career in data analytics field or in related area": {
+  "ten": "Business Intelligence Analysts",
+  "mo_ta": "Produce financial and market intelligence by querying data repositories and generating periodic reports. Devise methods for identifying data patterns and trends in available information sources.",
+  "cach": "luat"
+ },
+ "take one more closer step to get a software engineering job": {
+  "ten": "Software Developers",
+  "mo_ta": "Research, design, and develop computer and network software or specialized utility programs. Analyze user needs and develop software solutions, applying principles and techniques of computer science, engineering, and mathematical analysis. Update software or enhance existing software capabilities. May work with computer hardware engineers to integrate hardware and software systems, and develop specifications and performance requirements. May maintain databases within an application area, working individually or coordinating database development as part of a team.",
+  "cach": "luat"
+ },
+ "this course represents the first step in my career in the field of digital marketing": {
+  "ten": "Market Research Analysts and Marketing Specialists",
+  "mo_ta": "Research conditions in local, regional, national, or online markets. Gather information to determine potential sales of a product or service, or plan a marketing or advertising campaign. May gather information on competitors, prices, sales, and methods of marketing and distribution. May employ search marketing tactics, analyze web metrics, and develop recommendations to increase search engine ranking and visibility to target markets.",
+  "cach": "luat"
+ },
+ "to be a successful IT support specialist": {
+  "ten": "Computer User Support Specialists",
+  "mo_ta": "Provide technical assistance to computer users. Answer questions or resolve computer problems for clients in person, via telephone, or electronically. May provide assistance concerning the use of computer hardware and software, including printing, installation, word processing, electronic mail, and operating systems.",
+  "cach": "luat"
+ },
+ "to be better skilled and equipped as a good data analyst in my future new jobs and career path": {
+  "ten": "Business Intelligence Analysts",
+  "mo_ta": "Produce financial and market intelligence by querying data repositories and generating periodic reports. Devise methods for identifying data patterns and trends in available information sources.",
+  "cach": "luat"
+ },
+ "to become a writer and creative for content marketing": {
+  "ten": "Market Research Analysts and Marketing Specialists",
+  "mo_ta": "Research conditions in local, regional, national, or online markets. Gather information to determine potential sales of a product or service, or plan a marketing or advertising campaign. May gather information on competitors, prices, sales, and methods of marketing and distribution. May employ search marketing tactics, analyze web metrics, and develop recommendations to increase search engine ranking and visibility to target markets.",
+  "cach": "luat"
+ }
+}

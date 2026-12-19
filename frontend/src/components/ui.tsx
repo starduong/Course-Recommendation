@@ -1,7 +1,6 @@
 import clsx from 'clsx'
 import { AlertTriangle, ChevronLeft, ChevronRight, Info, Inbox, Loader2, MoreHorizontal, RefreshCw } from 'lucide-react'
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 import { toApiError } from '@/api/client'
 
 export { clsx }
@@ -55,23 +54,6 @@ export function CardHeader({ title, info, meta, action, className }: { title: Re
       {action}
     </div>
   )
-}
-
-/** Tiêu đề section không bọc Card – dùng để giảm số lượng khung trên trang. */
-export function SectionHeader({ title, info, action, className }: { title: ReactNode; info?: ReactNode; action?: ReactNode; className?: string }) {
-  return (
-    <div className={clsx('mb-3 flex items-center justify-between gap-4', className)}>
-      <div className="flex items-center gap-1.5">
-        <h2 className="text-lg font-bold text-ink">{title}</h2>
-        {info && <InfoTip>{info}</InfoTip>}
-      </div>
-      {action}
-    </div>
-  )
-}
-
-export function TextLink({ to, children, className }: { to: string; children: ReactNode; className?: string }) {
-  return <Link to={to} className={clsx('inline-flex items-center gap-1 text-[13px] font-semibold text-brand-600 transition-colors hover:text-brand-800 hover:underline', className)}>{children}</Link>
 }
 
 /* ───────────────────────── Tooltip / Menu ───────────────────────── */
@@ -343,15 +325,6 @@ export function Field({ label, hint, error, children, required, info }: { label:
 
 export const inputCls = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-[7px] text-sm text-slate-900 placeholder:text-slate-400 transition-colors hover:border-slate-300 focus:border-brand-500 focus:outline-none focus:ring-[3px] focus:ring-brand-500/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500'
 export const selectCls = clsx(inputCls, 'cursor-pointer pr-8')
-
-export function ProgressBar({ value, className, tone = 'brand' }: { value: number; className?: string; tone?: 'brand' | 'green' | 'amber' }) {
-  const c = { brand: 'bg-brand-600', green: 'bg-emerald-500', amber: 'bg-amber-500' }[tone]
-  return (
-    <div className={clsx('h-1.5 overflow-hidden rounded-full bg-slate-100', className)} role="progressbar" aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={100}>
-      <div className={clsx('h-full rounded-full transition-all duration-500', c)} style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
-    </div>
-  )
-}
 
 /** Thanh giá trị ngang mảnh (dùng cho score/similarity trong danh sách). */
 export function MeterBar({ value, max, className, color = 'bg-slate-800' }: { value: number; max: number; className?: string; color?: string }) {

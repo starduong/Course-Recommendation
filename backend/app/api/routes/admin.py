@@ -9,15 +9,9 @@ from app.api.deps import admin_user
 from app.db import models as M
 from app.db.session import get_db
 from app.schemas import AdminCourseUpdate, AdminUserUpdate
-from app.services import admin_service, manual_test_service
-from app.services.ai_runtime import runtime
+from app.services import admin_service
 
 router = APIRouter(prefix="/api/admin", tags=["Admin"], dependencies=[Depends(admin_user)])
-
-
-@router.get("/stats", summary="Thống kê tổng quan")
-def stats(db: Session = Depends(get_db)):
-    return admin_service.stats(db)
 
 
 @router.get("/users", summary="Danh sách người dùng")
@@ -46,23 +40,3 @@ def update_course(course_id: int, data: AdminCourseUpdate, db: Session = Depends
 def activity(kind: Literal["recommendations"] = "recommendations", page: int = Query(1, ge=1),
              page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
     return admin_service.activity(db, kind, page, page_size)
-
-
-@router.get("/system", summary="Trạng thái hệ thống: DB, mô hình, artifacts, kiểm chứng notebook")
-def system(db: Session = Depends(get_db)):
-    return admin_service.system(db)
-
-
-@router.post("/system/reload-engine", summary="Nạp lại artifact embedding và mô hình lai")
-def reload_engine(db: Session = Depends(get_db)):
-    runtime.reload()
-    from app.services.hybrid_service import hybrid_runtime
-    hybrid_runtime.reset()          # nạp lại mô hình lai (phiên bản đang hoạt động) ở lần dùng tiếp theo
-    hybrid_runtime.engine(db)
-    return admin_service.system(db)
-
-
-@router.get("/manual-test", summary="Kiểm thử thủ công: khóa học cuối cùng (đã chuyển not_learned) có được gợi ý lại không")
-def manual_test(db: Session = Depends(get_db)):
-    """Đọc TEST_USER_n_ID / TEST_USER_n_COURSE_ID trong .env; chỉ đọc, không ghi log gợi ý."""
-    return manual_test_service.report(db)

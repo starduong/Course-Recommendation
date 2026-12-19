@@ -12,6 +12,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.core.config import get_settings
 from app.core.errors import ServiceUnavailable
+from app.db import models as M
 from app.db.session import get_db, ping
 from app.main import app
 from app.services.ai_runtime import runtime
@@ -63,7 +64,7 @@ def test_requires_auth_and_bad_token(client):
 
 
 def test_admin_forbidden_for_user(client):
-    assert client.get("/api/admin/stats", headers=_register(client)).status_code == 403
+    assert client.get("/api/admin/users", headers=_register(client)).status_code == 403
 
 
 # ------------------------------------------------------------------ luồng người dùng mới (cold start → hồ sơ → lịch sử)
@@ -83,14 +84,16 @@ def test_new_user_full_flow(client):
     r2 = client.get("/api/recommendations?k=10", headers=h).json()
     assert cid not in {it["course"]["id"] for it in r2["items"]}
     assert {"lexical", "semantic"} <= set(r2["active_components"]) and r2["n_history"] == 1
-    # catalog 4.014 khóa: khóa id > 178 chưa có lượt học → không có tín hiệu CF (BPR/NCF trung lập, không fold-in được)
-    if cid > 178:
-        assert r2["cf_mode"] == "none" and not {"bpr", "ncf"} & set(r2["active_components"])
-    # học thêm một khóa có lượt học trong dữ liệu (id 1) → CF được kích hoạt
+    # chế độ CF (NCF): người đăng ký mới → vector ước lượng từ lịch sử (fold-in); mô hình Kaggle phủ cả 4.114 khóa
+    rc = client.get("/api/recommendations?k=5&mode=cf", headers=h).json()
+    assert rc["cf_mode"] == "fold_in" and rc["active_components"] == ["ncf"]
+    assert r2["cf_mode"] == "skipped"            # chế độ lai không dùng NCF → không tính
+    # học thêm một khóa có lượt học trong dữ liệu (id 1) → Markov có lượt chuyển → λ > 0
     assert client.post("/api/me/courses", headers=h, json={"course_id": 1, "status": "completed", "rating": 5}).status_code == 201
     r3 = client.get("/api/recommendations?k=10", headers=h).json()
-    assert {"itemknn", "bpr", "ncf", "lexical", "semantic"} <= set(r3["active_components"])
-    assert r3["cf_mode"] == "fold_in"   # người đăng ký mới: BPR/NCF ước lượng vector từ lịch sử
+    assert set(r3["active_components"]) == {"markov", "lexical", "semantic"}
+    assert r3["formula"]["n_u"] > 0 and 0 < r3["formula"]["lambda"] < 1
+    assert abs(sum(r3["weights"].values()) - 1) < 1e-3
     # 4. lịch sử tương tác được ghi
     ev = {a["event_type"] for a in client.get("/api/me/activity", headers=h).json()["items"]}
     assert {"register", "profile_update", "recommend", "complete"} <= ev
@@ -106,11 +109,26 @@ def test_clearing_profile_removes_vector(client):
 def test_dataset_user_uses_ncf(client):
     acc = client.get("/api/auth/demo-accounts").json()["accounts"][0]
     t = client.post("/api/auth/demo-login", json={"user_id": acc["user_id"]}).json()["access_token"]
-    r = client.get("/api/recommendations/insights?k=5", headers={"Authorization": f"Bearer {t}"}).json()
-    assert r["ncf_available"] and r["cf_mode"] == "trained" and r["mode"] == "hybrid"
-    assert set(r["active_components"]) <= {"itemknn", "bpr", "ncf", "lexical", "semantic"}
-    assert {"bpr", "ncf", "itemknn"} <= set(r["active_components"])
-    assert {"learner_representation", "retrieval", "components", "fusion", "ranking", "filtered"} <= set(r["insights"])
+    h = {"Authorization": f"Bearer {t}"}
+    r = client.get("/api/recommendations?k=5", headers=h).json()
+    assert r["cf_mode"] == "skipped" and r["mode"] == "hybrid"
+    assert set(r["active_components"]) <= {"markov", "lexical", "semantic"} and "markov" in r["active_components"]
+    assert set(r["weights"]) == {"markov", "lexical", "semantic"} and r["formula"]["lambda"] > 0
+    r = client.get("/api/recommendations?k=5&mode=cf", headers=h).json()
+    assert r["ncf_available"] and r["cf_mode"] == "trained"
+    # tab Compare: bảng công thức λ đồng nhất với danh sách Hybrid và câu "Xếp hạng" của panel Why this course
+    c = client.get("/api/recommendations/compare?k=5", headers=h).json()
+    main = client.get("/api/recommendations?k=5", headers=h).json()
+    assert c["formula"] == main["formula"] and c["formula"]["lambda"] > 0
+    assert all(set(x["z"]) == {"markov", "lexical", "semantic"} and "id" in x for x in c["ranking"])
+    assert [x["position"] for x in c["ranking"]] == list(range(1, len(c["ranking"]) + 1))   # không hụt dòng
+    sel = [x for x in c["ranking"] if x["status"] == "selected"]
+    assert [x["final_rank"] for x in sel] == [it["rank"] for it in main["items"]]
+    assert [x["id"] for x in sel] == [it["course"]["id"] for it in main["items"]]
+    assert [x["display"] for x in sel] == [it["display_value"]["text"] for it in main["items"]]
+    assert [x["why_score"] for x in sel] == [it["why"][0]["text"] for it in main["items"]]
+    assert c["ranking"][-1]["status"] == "selected" and all(x["status"] != "below_cutoff" for x in c["ranking"])
+    assert client.get("/api/recommendations/insights?k=5", headers=h).status_code == 404
 
 
 def test_dataset_history_cannot_be_deleted(client):
@@ -124,7 +142,7 @@ def test_dataset_history_cannot_be_deleted(client):
 def test_presets_and_bad_preset(client):
     h = _register(client)
     modes = client.get("/api/recommendations/presets").json()
-    assert [m["key"] for m in modes] == ["hybrid", "cf", "lexical", "semantic"] and modes[0]["default"]
+    assert [m["key"] for m in modes] == ["hybrid", "cf", "markov", "lexical", "semantic"] and modes[0]["default"]
     assert client.get("/api/recommendations?preset=khong_co", headers=h).status_code == 400
     assert client.get("/api/recommendations?mode=khong_co", headers=h).status_code == 422
     assert client.get("/api/recommendations?preset=lai_tat_ca&k=3", headers=h).json()["mode"] == "hybrid"
@@ -157,10 +175,12 @@ def test_save_and_unsave(client):
 
 # ------------------------------------------------------------------ admin
 def test_admin_endpoints(client, admin):
-    for p in ("/api/admin/stats", "/api/admin/users?kind=web", "/api/admin/courses", "/api/admin/activity", "/api/admin/system"):
+    for p in ("/api/admin/users?kind=web", "/api/admin/courses", "/api/admin/activity"):
         assert client.get(p, headers=admin).status_code == 200, p
-    s = client.get("/api/admin/system", headers=admin).json()
-    assert s["database"]["ok"] and s["engine"]["ok"]
+    # Tab Overview / System đã gỡ: các endpoint cũ không còn
+    for p in ("/api/admin/stats", "/api/admin/system", "/api/admin/manual-test"):
+        assert client.get(p, headers=admin).status_code == 404, p
+    assert client.post("/api/admin/system/reload-engine", headers=admin).status_code in (404, 405)
 
 
 def test_hidden_course_excluded_everywhere(client, admin):
@@ -193,13 +213,12 @@ def test_model_unavailable_returns_503(client, monkeypatch):
     def fail(_texts):
         raise ServiceUnavailable("Mô hình embedding không tải được", "model_unavailable")
     monkeypatch.setattr(runtime, "encode", fail)
-    r = client.get("/api/meta/taxonomy/isced/search", params={"q": "MBA"})
-    assert r.status_code == 200 and r.json()["items"][0]["code"] == "0413" and not r.json()["semantic_used"]
+    r = client.get("/api/meta/taxonomy/cip/search", params={"q": "MBA"})
+    assert r.status_code == 200 and r.json()["items"][0]["code"] == "52.0201" and not r.json()["semantic_used"]
 
 
 # ------------------------------------------------------------------ User Profile: Knowledge & Skills, trường đã bỏ
 def _skills_of(client, cid: int) -> list[str]:
-    from app.db import models as M
     from app.services.profile_service import normalize_skill
     from recsys.text import split_list
     from app.db.session import SessionLocal
@@ -223,6 +242,32 @@ def test_profile_has_no_removed_fields_and_ignores_them(client):
     assert "desired_skills_matched" not in it
     d = client.get("/api/me/dashboard", headers=h).json()
     assert "desired_skill_coverage" not in d and "desired_skills" not in d["profile"]
+
+
+def test_why_panel_fields_link_sources_and_rerank(client):
+    """Why this course: tóm tắt thành phần chính, chi tiết re-rank, khóa nguồn trong bằng chứng có id DB đúng."""
+    h = _register(client)
+    client.put("/api/me/profile", headers=h, json={"interests": ["Data Analysis"], "career_goal": "Data Scientists"})
+    ids = [c["id"] for c in client.get("/api/courses?page_size=3").json()["items"][:2]]
+    for cid in ids:
+        assert client.post("/api/me/courses", headers=h, json={"course_id": cid, "status": "completed"}).status_code == 201
+    r = client.get("/api/recommendations?k=5", headers=h).json()
+    srcs = 0
+    for it in r["items"]:
+        s = it["summary"]
+        assert s["driver"] is None or s["driver"] in it["components"]
+        assert abs(sum(s["shares"].values()) - 1) < 1e-3 or s["driver"] is None
+        rd = it["rerank_detail"]
+        assert rd["score_rank"] == it["position_before_rerank"] and isinstance(rd["held_back"], dict)
+        assert it["n_candidates"] >= len(r["items"])
+        assert it["career_alignment"] is None or it["career_alignment"]["level"] in ("High", "Medium", "Low")
+        for x in it["reasons"]:
+            ev = x.get("evidence") or {}
+            assert "from_idx" not in ev
+            if ev.get("from_course_key"):
+                srcs += 1
+                assert ev["from_id"] in ids   # khóa nguồn là khóa người học đã học
+    assert srcs > 0
 
 
 def test_knowledge_skills_follow_learned_courses(client):
@@ -260,46 +305,38 @@ def test_not_learned_course_returns_to_candidates(client):
 
 
 def test_model_names_are_standard_english(client):
-    b = client.get("/api/recommendations/benchmark").json()
-    keys = [m["key"] for m in b["methods"]]
-    assert keys[0] in ("hybrid_ltr", "hybrid") and "hybrid" in keys and {"cf", "lexical", "semantic", "itemknn", "bpr", "ncf"} <= set(keys) and "markov" not in keys
-    assert all(0 < m["nDCG@10"] < 1 for m in b["methods"]) and b["model_version"]
+    modes = client.get("/api/recommendations/presets").json()
+    assert [m["key"] for m in modes] == ["hybrid", "cf", "markov", "lexical", "semantic"] and modes[0]["default"]
+    assert all(0 < m["test_ndcg10"] < 1 for m in modes if m["key"] != "cf") and modes[0]["model_version"]
+    assert client.get("/api/recommendations/benchmark").status_code == 404     # chỉ trang Pipeline Insights dùng, đã gỡ
     labels = {c: v["label"] for p in client.get("/api/recommendations/presets").json() for c, v in p["components"].items()}
-    assert labels == {"itemknn": "ItemKNN", "bpr": "BPR-MF", "ncf": "NCF (NeuMF)",
-                      "lexical": "BM25 · 36 chunk pairs + profile", "semantic": "e5-base-v2 · 36 chunk pairs + profile"}
+    from recsys.hybrid import config as HC
+    assert labels["ncf"] in HC.CF_LOSS_LABELS["ncf"].values()
+    labels["ncf"] = "NCF (NeuMF)"                               # nhãn ô NCF đổi theo hàm mất mát của phiên bản
+    assert labels == {"markov": "Markov (order-1)", "ncf": "NCF (NeuMF)",
+                      "lexical": "BM25 · 54 cells · XGBoost", "semantic": "BGE-M3 · 54 cells · XGBoost"}
 
 
-def test_manual_test_endpoint(client, admin):
-    r = client.get("/api/admin/manual-test", headers=admin)
-    assert r.status_code == 200
-    d = r.json()
-    s = get_settings()
-    assert d["enabled"] == s.recommendation_test_enabled
-    if d["enabled"]:
-        assert [c["case"] for c in d["cases"]] == [n for n, *_ in s.manual_test_cases]
-        for c in d["cases"]:
-            assert {"user_id", "course_id", "in_top_n", "rank", "treated_as_learned"} <= set(c)
-    assert client.get("/api/admin/manual-test", headers=_register(client)).status_code == 403
-
-
-# ------------------------------------------------------------------ PostgreSQL + pgvector
-def test_pgvector_vectors_match_numpy(client):
-    import numpy as np
-    from app.db import vector_store
-    from app.db.session import SessionLocal
-    with SessionLocal() as db:
-        E = runtime.artifacts().E
-        assert vector_store.max_abs_diff_with_artifact(db, E) == 0.0  # vector trong DB = artifact embedding
-        rng = np.random.default_rng(0)
-        for _ in range(3):
-            q = rng.normal(size=E.shape[1]).astype(np.float32)
-            q /= np.linalg.norm(q)
-            res = vector_store.nearest_courses(db, q, 10, only_active=False)
-            expect = np.argsort(-(E @ q), kind="stable")[:10]
-            assert [c.vector_index for c, _ in res] == [int(i) for i in expect]
-            assert np.allclose([s for _, s in res], (E @ q)[expect], atol=1e-5)
-    sim = client.get(f"/api/courses/{res[0][0].id}").json()["similar"]        # "Similar courses" dùng pgvector
-    assert len(sim) == 6 and [x["cosine"] for x in sim] == sorted((x["cosine"] for x in sim), reverse=True)
+def test_schema_is_lean_and_constrained(client):
+    """Lược đồ sau tối ưu 17/12/2026 (scripts/migrate_db_optimize.py): không còn bảng / cột / chỉ mục thừa, chỉ một
+    phiên bản mô hình, ràng buộc CHECK cho các cột liệt kê, nhật ký gợi ý dạng JSONB."""
+    from sqlalchemy import inspect, text
+    from app.db.session import Base, engine
+    insp = inspect(engine)
+    assert set(insp.get_table_names()) == set(Base.metadata.tables)
+    assert not {"profile_skills", "model_registry", "course_embeddings"} & set(insp.get_table_names())
+    for t in Base.metadata.sorted_tables:                      # cột trong DB = cột trong models.py
+        assert {c["name"] for c in insp.get_columns(t.name)} == set(t.columns.keys()), t.name
+    with engine.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM rec_model_versions")).scalar() == 1
+        assert c.execute(text("SELECT count(*) FROM pg_indexes WHERE indexdef ILIKE '%hnsw%'")).scalar() == 0
+        checks = {r[0] for r in c.execute(text("SELECT conname FROM pg_constraint WHERE contype = 'c'"))}
+        assert {"ck_interaction_status", "ck_interaction_source", "ck_interaction_split", "ck_interaction_rating",
+                "ck_user_role", "ck_course_skill_kind", "ck_course_category_kind", "ck_taxonomy_alias_kind"} <= checks
+        types = dict(c.execute(text("SELECT table_name || '.' || column_name, data_type FROM information_schema.columns "
+                                    "WHERE table_name LIKE 'recommendation_%' AND column_name IN ('weights', 'components')")).all())
+        assert types == {"recommendation_runs.weights": "jsonb", "recommendation_items.components": "jsonb"}
+    assert "similar" not in client.get("/api/courses/1").json()
 
 
 # ------------------------------------------------------------------ bằng chứng của engine (thay tầng giải thích đã gỡ)

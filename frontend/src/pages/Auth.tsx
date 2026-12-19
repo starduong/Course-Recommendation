@@ -52,20 +52,23 @@ export function Login() {
     <Shell title="Log in" subtitle="Continue your personalized learning path."
       aside={
         <div className="mx-auto w-full max-w-md">
-          <p className="mb-4 flex items-center gap-1.5 text-[13px] font-medium text-slate-700">Demo accounts
-            <InfoTip>Người học thật từ bộ dữ liệu, có User Profile đầy đủ và lịch sử học dài – phù hợp để trình diễn cả Content-Based Filtering lẫn Collaborative Filtering.</InfoTip>
+          <p className="mb-1 flex items-center gap-1.5 text-[15px] font-bold text-ink">Demo accounts
+            <InfoTip>Người học thật từ bộ dữ liệu, hồ sơ (ngành, mục tiêu nghề, sở thích) khớp với lịch sử học. Nhấn để đăng nhập ngay.</InfoTip>
           </p>
-          <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-card">
-            {demo.isLoading && <p className="px-4 py-3 text-[13px] text-slate-400">Loading…</p>}
-            {demo.isError && <p className="px-4 py-3 text-[13px] text-slate-400">Backend unreachable.</p>}
-            {demo.data?.accounts.slice(0, 5).map((a) => (
+          <p className="mb-4 text-[13px] text-slate-500">Click an account to log in instantly.</p>
+          <div className="space-y-2.5">
+            {demo.isLoading && <p className="rounded-xl border border-slate-200/80 px-4 py-3 text-[13px] text-slate-400">Loading…</p>}
+            {demo.isError && <p className="rounded-xl border border-slate-200/80 px-4 py-3 text-[13px] text-slate-400">Backend unreachable.</p>}
+            {demo.data?.accounts.map((a, i) => (
               <button key={a.user_id} disabled={!demo.data.demo_login_enabled || busy} onClick={() => demoLogin(a.user_id)}
-                className="group flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-50">
-                <span className="min-w-0">
-                  <span className="block truncate text-[13px] font-medium text-slate-800">{a.field_of_study} <span className="text-slate-300">→</span> {a.career_goal}</span>
-                  <span className="mt-0.5 block truncate text-xs text-slate-400">{a.n_history} completed · {a.email}</span>
+                className="group flex w-full items-center gap-3.5 rounded-xl border border-slate-200/80 bg-white px-4 py-3.5 text-left shadow-card transition-all hover:-translate-y-px hover:border-brand-300 hover:shadow-lift disabled:pointer-events-none disabled:opacity-50">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-sm font-bold tnum text-brand-700 ring-1 ring-brand-100">{i + 1}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[14px] font-semibold text-ink">{a.label}</span>
+                  <span className="mt-0.5 block truncate text-[13px] text-slate-600">{a.field_of_study} <span className="text-slate-300">→</span> {a.career_goal}</span>
+                  <span className="mt-0.5 block truncate text-xs text-slate-400">{a.n_history} courses learned · {a.interests.split('; ').join(', ')}</span>
                 </span>
-                <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-300 transition-colors group-hover:text-slate-700" />
+                <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-300 transition-colors group-hover:text-brand-600" />
               </button>
             ))}
           </div>

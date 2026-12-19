@@ -3,6 +3,22 @@
 
 CREATE EXTENSION IF NOT EXISTS vector;
 
+CREATE TABLE cip_programs (
+	code VARCHAR(7) NOT NULL, 
+	title VARCHAR(255) NOT NULL, 
+	definition TEXT NOT NULL, 
+	series_code VARCHAR(5) NOT NULL, 
+	series_title VARCHAR(255) NOT NULL, 
+	family_code VARCHAR(2) NOT NULL, 
+	family_title VARCHAR(255) NOT NULL, 
+	action VARCHAR(30), 
+	cross_references TEXT, 
+	examples TEXT, 
+	selectable BOOLEAN NOT NULL, 
+	vector VECTOR(1024), 
+	PRIMARY KEY (code)
+);
+
 CREATE TABLE courses (
 	id SERIAL NOT NULL, 
 	course_key VARCHAR(40) NOT NULL, 
@@ -26,7 +42,6 @@ CREATE TABLE courses (
 	specialization VARCHAR(300), 
 	series VARCHAR(300), 
 	series_order INTEGER, 
-	selection_group VARCHAR(20), 
 	partner VARCHAR(300), 
 	instructors VARCHAR(1000), 
 	duration_hours FLOAT, 
@@ -36,7 +51,6 @@ CREATE TABLE courses (
 	enrollment_count INTEGER, 
 	learners_in_data INTEGER NOT NULL, 
 	in_specialization BOOLEAN NOT NULL, 
-	embedding_text TEXT, 
 	is_active BOOLEAN NOT NULL, 
 	created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
 	PRIMARY KEY (id), 
@@ -59,31 +73,6 @@ CREATE TABLE embedding_models (
 	created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
 	PRIMARY KEY (id), 
 	UNIQUE (name)
-);
-
-CREATE TABLE isced_fields (
-	code VARCHAR(4) NOT NULL, 
-	name VARCHAR(255) NOT NULL, 
-	narrow_code VARCHAR(3) NOT NULL, 
-	narrow_name VARCHAR(255) NOT NULL, 
-	broad_code VARCHAR(2) NOT NULL, 
-	broad_name VARCHAR(255) NOT NULL, 
-	scope_hint TEXT, 
-	selectable BOOLEAN NOT NULL, 
-	vector VECTOR(1024), 
-	PRIMARY KEY (code)
-);
-
-CREATE TABLE model_registry (
-	id SERIAL NOT NULL, 
-	name VARCHAR(50) NOT NULL, 
-	version VARCHAR(30) NOT NULL, 
-	file_name VARCHAR(200) NOT NULL, 
-	sha256 VARCHAR(64) NOT NULL, 
-	info TEXT, 
-	created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
-	PRIMARY KEY (id), 
-	CONSTRAINT uq_model_version UNIQUE (name, version)
 );
 
 CREATE TABLE skills (
@@ -111,6 +100,7 @@ CREATE TABLE users (
 	created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
 	last_login_at TIMESTAMP WITHOUT TIME ZONE, 
 	PRIMARY KEY (id), 
+	CONSTRAINT ck_user_role CHECK (role IN ('user', 'admin')), 
 	UNIQUE (email)
 );
 
@@ -141,6 +131,7 @@ CREATE TABLE course_categories (
 	kind VARCHAR(10) NOT NULL, 
 	name VARCHAR(150) NOT NULL, 
 	PRIMARY KEY (course_id, kind, name), 
+	CONSTRAINT ck_course_category_kind CHECK (kind IN ('domain', 'subdomain')), 
 	FOREIGN KEY(course_id) REFERENCES courses (id) ON DELETE CASCADE
 );
 
@@ -162,23 +153,12 @@ CREATE TABLE course_chunks (
 
 CREATE INDEX ix_course_chunks_key ON course_chunks (chunk_key);
 
-CREATE TABLE course_embeddings (
-	course_id INTEGER NOT NULL, 
-	model_name VARCHAR(100) NOT NULL, 
-	dim INTEGER NOT NULL, 
-	vector VECTOR(1024) NOT NULL, 
-	norm FLOAT NOT NULL, 
-	artifact_sha256 VARCHAR(64) NOT NULL, 
-	created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
-	PRIMARY KEY (course_id, model_name), 
-	FOREIGN KEY(course_id) REFERENCES courses (id) ON DELETE CASCADE
-);
-
 CREATE TABLE course_skills (
 	course_id INTEGER NOT NULL, 
 	skill_id INTEGER NOT NULL, 
 	kind VARCHAR(10) NOT NULL, 
 	PRIMARY KEY (course_id, skill_id, kind), 
+	CONSTRAINT ck_course_skill_kind CHECK (kind IN ('gained', 'required')), 
 	FOREIGN KEY(course_id) REFERENCES courses (id) ON DELETE CASCADE, 
 	FOREIGN KEY(skill_id) REFERENCES skills (id) ON DELETE CASCADE
 );
@@ -198,6 +178,10 @@ CREATE TABLE interactions (
 	updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
 	PRIMARY KEY (id), 
 	CONSTRAINT uq_interaction_user_course UNIQUE (user_id, course_id), 
+	CONSTRAINT ck_interaction_status CHECK (status IN ('in_progress', 'completed', 'not_learned')), 
+	CONSTRAINT ck_interaction_source CHECK (source IN ('dataset', 'web')), 
+	CONSTRAINT ck_interaction_split CHECK (dataset_split IS NULL OR dataset_split IN ('train', 'val', 'test', 'cf')), 
+	CONSTRAINT ck_interaction_rating CHECK (rating IS NULL OR rating BETWEEN 0 AND 5), 
 	FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE, 
 	FOREIGN KEY(course_id) REFERENCES courses (id)
 );
@@ -212,7 +196,7 @@ CREATE TABLE learner_profile_chunks (
 	source VARCHAR(60) NOT NULL, 
 	updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
 	PRIMARY KEY (user_id, chunk_key), 
-	CONSTRAINT ck_profile_chunk_key CHECK (chunk_key IN ('field', 'career', 'interests', 'career_desc')), 
+	CONSTRAINT ck_profile_chunk_key CHECK (chunk_key IN ('field', 'career', 'interests')), 
 	CONSTRAINT ck_profile_chunk_nonempty CHECK (length(content) > 0), 
 	FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE
 );
@@ -222,8 +206,6 @@ CREATE TABLE onet_occupations (
 	title VARCHAR(255) NOT NULL, 
 	description TEXT, 
 	soc_detailed VARCHAR(7) NOT NULL, 
-	soc_broad VARCHAR(7) NOT NULL, 
-	soc_minor VARCHAR(7) NOT NULL, 
 	soc_major VARCHAR(7) NOT NULL, 
 	vector_doc VECTOR(1024), 
 	vector_title VECTOR(1024), 
@@ -232,17 +214,6 @@ CREATE TABLE onet_occupations (
 );
 
 CREATE INDEX ix_onet_occupations_major ON onet_occupations (soc_major);
-
-CREATE TABLE profile_skills (
-	id SERIAL NOT NULL, 
-	user_id INTEGER NOT NULL, 
-	kind VARCHAR(10) NOT NULL, 
-	skill_name VARCHAR(200) NOT NULL, 
-	level VARCHAR(20), 
-	PRIMARY KEY (id), 
-	CONSTRAINT uq_profile_skill UNIQUE (user_id, kind, skill_name), 
-	FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE
-);
 
 CREATE TABLE rec_model_versions (
 	id SERIAL NOT NULL, 
@@ -272,7 +243,7 @@ CREATE TABLE recommendation_runs (
 	id BIGSERIAL NOT NULL, 
 	user_id INTEGER NOT NULL, 
 	preset VARCHAR(30) NOT NULL, 
-	weights VARCHAR(400) NOT NULL, 
+	weights JSONB NOT NULL, 
 	n_history INTEGER NOT NULL, 
 	n_candidates INTEGER NOT NULL, 
 	has_profile_vector BOOLEAN NOT NULL, 
@@ -360,35 +331,28 @@ CREATE TABLE learner_profiles (
 	field_of_study VARCHAR(255), 
 	interests VARCHAR(1000), 
 	career_goal VARCHAR(255), 
-	field_isced_code VARCHAR(4), 
+	field_cip_code VARCHAR(7), 
 	career_onet_code VARCHAR(10), 
 	career_soc_major VARCHAR(7), 
 	field_input VARCHAR(255), 
 	career_input VARCHAR(255), 
 	field_match VARCHAR(20), 
 	career_match VARCHAR(20), 
-	education_level VARCHAR(100), 
-	current_knowledge TEXT, 
-	learning_goals TEXT, 
-	learning_history_note TEXT, 
-	profile_text TEXT, 
-	profile_vector VECTOR(1024), 
-	career_vector VECTOR(1024), 
-	vector_model VARCHAR(100), 
-	vector_dim INTEGER, 
-	vector_updated_at TIMESTAMP WITHOUT TIME ZONE, 
 	onboarding_completed BOOLEAN NOT NULL, 
 	updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
 	PRIMARY KEY (user_id), 
-	CONSTRAINT ck_profile_isced_known CHECK (field_isced_code IS NULL OR field_isced_code <> '9999'), 
+	CONSTRAINT ck_profile_cip_format CHECK (field_cip_code IS NULL OR field_cip_code ~ '^[0-9]{2}\.[0-9]{4}$'), 
 	CONSTRAINT ck_profile_onet_major CHECK (career_onet_code IS NULL OR career_soc_major = left(career_onet_code, 2) || '-0000'), 
+	CONSTRAINT ck_profile_field_coded CHECK (field_of_study IS NULL OR field_cip_code IS NOT NULL), 
+	CONSTRAINT ck_profile_career_onet CHECK (career_goal IS NULL OR career_onet_code IS NOT NULL), 
+	CONSTRAINT ck_profile_major_from_onet CHECK (career_soc_major IS NULL OR career_onet_code IS NOT NULL), 
 	FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE, 
-	FOREIGN KEY(field_isced_code) REFERENCES isced_fields (code), 
+	FOREIGN KEY(field_cip_code) REFERENCES cip_programs (code), 
 	FOREIGN KEY(career_onet_code) REFERENCES onet_occupations (code), 
 	FOREIGN KEY(career_soc_major) REFERENCES soc_major_groups (code)
 );
 
-CREATE INDEX ix_learner_profiles_isced ON learner_profiles (field_isced_code);
+CREATE INDEX ix_learner_profiles_cip ON learner_profiles (field_cip_code);
 
 CREATE INDEX ix_learner_profiles_onet ON learner_profiles (career_onet_code);
 
@@ -421,7 +385,7 @@ CREATE TABLE recommendation_items (
 	rank INTEGER NOT NULL, 
 	course_id INTEGER NOT NULL, 
 	score FLOAT NOT NULL, 
-	components VARCHAR(1000) NOT NULL, 
+	components JSONB NOT NULL, 
 	PRIMARY KEY (run_id, rank), 
 	FOREIGN KEY(run_id) REFERENCES recommendation_runs (id) ON DELETE CASCADE, 
 	FOREIGN KEY(course_id) REFERENCES courses (id)
@@ -434,7 +398,7 @@ CREATE TABLE taxonomy_aliases (
 	kind VARCHAR(10) NOT NULL, 
 	key VARCHAR(255) NOT NULL, 
 	raw_example VARCHAR(255), 
-	isced_code VARCHAR(4), 
+	cip_code VARCHAR(7), 
 	onet_code VARCHAR(10), 
 	soc_major VARCHAR(7), 
 	method VARCHAR(20) NOT NULL, 
@@ -442,12 +406,13 @@ CREATE TABLE taxonomy_aliases (
 	n_learners INTEGER NOT NULL, 
 	PRIMARY KEY (id), 
 	CONSTRAINT uq_taxonomy_alias UNIQUE (kind, key), 
-	FOREIGN KEY(isced_code) REFERENCES isced_fields (code), 
+	CONSTRAINT ck_taxonomy_alias_kind CHECK (kind IN ('field', 'career')), 
+	FOREIGN KEY(cip_code) REFERENCES cip_programs (code), 
 	FOREIGN KEY(onet_code) REFERENCES onet_occupations (code), 
 	FOREIGN KEY(soc_major) REFERENCES soc_major_groups (code)
 );
 
-CREATE INDEX ix_taxonomy_aliases_isced ON taxonomy_aliases (isced_code);
+CREATE INDEX ix_taxonomy_aliases_cip ON taxonomy_aliases (cip_code);
 
 CREATE INDEX ix_taxonomy_aliases_major ON taxonomy_aliases (soc_major);
 

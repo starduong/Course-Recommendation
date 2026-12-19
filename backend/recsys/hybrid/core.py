@@ -1,13 +1,16 @@
-"""Hàm lõi của phương pháp lai – chép công thức từ DaiDien_MoHinh.ipynb (ô 3, ô 4), bản numpy (CPU).
+"""Hàm lõi của phương pháp lai – chép công thức từ BaoCao54_Final_can_bang.ipynb (ô 3–7, 21, 25), bản numpy (CPU).
 
-- Chunk: mỗi key của khóa học / hồ sơ là một văn bản riêng, chỉ giữ giá trị.
-- BM25 chunk × chunk: G[a,b] = nhị phân(C_a) · BM25(C_b)ᵀ – truy vấn là tập từ của chunk a, tài liệu là chunk b.
-- Dense chunk × chunk: G[a,b] = E_a · E_bᵀ (cosine, vector đã chuẩn hóa L2).
-- `fill`: ô thiếu (khóa không có chunk) nhận trung bình các ô có giá trị → cặp không bị phạt vì thiếu dữ liệu.
+- Chunk: mỗi trường của khóa học / hồ sơ là một văn bản riêng, chỉ giữ giá trị (ô 4: CH, HO_SO; danh sách 'a; b' → 'a, b').
+- BM25 chunk × chunk: G[a,b] = nhị phân(C_a) · BM25(C_b)ᵀ – truy vấn là tập từ của chunk a, tài liệu là chunk b (ô 6).
+- Dense chunk × chunk: G[a,b] = E_a · E_bᵀ (cosine, vector BGE-M3 đã chuẩn hóa L2) (ô 7).
+- `fill`: ô lịch sử thiếu (khóa không có chunk) nhận trung bình các ô có giá trị.
+- `trung_tinh`: ô hồ sơ – khóa thiếu chunk nhận điểm trung bình của CHÍNH người đó trên các khóa có chunk.
 - Gộp lịch sử: 'tong' = Σ_j w_j·G[j] hoặc 'max' = max_j w_j·G[j]; w_j = 0,5^k (k = số khóa học sau khóa j).
-- `zt`: chuẩn hóa z theo từng người trên khóa CHƯA học, kẹp [-10, 10], khóa đã học = -10.
-- Hồi quy logistic ghép 36 ô + ô hồ sơ: điểm = Σ_p coef_p · z_p, rồi chuẩn hóa z lại.
-- CombSUM: cộng điểm z của các thành phần, trọng số bằng nhau (Fox & Shaw 1994).
+- `zt`: chuẩn hóa z theo từng người trên khóa CHƯA học, kẹp [-10, 10], khóa đã học = -10 (ô 5) – đặc trưng của 54 ô.
+- `ztk`: chuẩn hóa z KHÔNG kẹp (ô 5) – điểm Markov dồn vào vài khóa, kẹp ở 10 làm mất thứ tự; dùng cho điểm cuối của
+  từng thành phần trước khi trộn bằng công thức λ.
+- Công thức λ (ô 25, mục 3b): điểm = λ_u·Markov + (1 − λ_u)·[β·ngữ nghĩa + (1 − β)·BM25], λ_u = n_u / (n_u + μ),
+  n_u = Σ_j w_j · (số lượt chuyển đi từ khóa j).
 """
 from __future__ import annotations
 
@@ -24,7 +27,7 @@ def _ok(v) -> bool:
     return isinstance(v, str) and v.strip() != ""
 
 
-def _lst(v: str) -> str:
+def lst(v: str) -> str:
     return ", ".join(x.strip() for x in v.split(";") if x.strip()) if v else ""
 
 
@@ -35,19 +38,21 @@ def course_chunks(title, skills, learn, prereq, description, syllabus) -> dict[s
     out = {}
     for k in C.COURSE_KEYS:
         v = str(raw[k]).strip() if _ok(raw[k]) else ""
-        out[k] = _lst(v) if k in C.LIST_CHUNKS else v
+        out[k] = lst(v) if k in C.LIST_CHUNKS else v
     return out
 
 
-def profile_chunks(field: str | None, interests: str | None, career_description: str | None,
-                   career_name: str | None) -> dict[str, str]:
-    """3 chunk hồ sơ (PCH) – dùng chung cho huấn luyện (build_hybrid) và phục vụ (hybrid_service):
-    - field: tên ngành đã gắn mã ISCED (tài khoản dataset giữ chữ gốc);
+def profile_chunks(field_description: str | None, field_name: str | None, interests: str | None,
+                   career_description: str | None, career_name: str | None) -> dict[str, str]:
+    """3 chunk hồ sơ (PCH) – dùng chung cho huấn luyện (build_hybrid) và phục vụ (hybrid_service), biến thể "mô tả thay
+    tên" của notebook BaoCao54_Final_can_bang:
+    - field: ĐỊNH NGHĨA CIP 2020 của mã ngành đã chọn (CIPDefinition); không có định nghĩa thì dùng tên;
     - career: MÔ TẢ NGHỀ O*NET của mã nghề đã chọn; chỉ khi không có mô tả (chỉ chọn nhóm SOC major) mới dùng tên;
-    - interests: giữ dạng 'a; b' như notebook.
+    - interests: 'a; b' → 'a, b' (hàm lst của notebook, như chunk Skills / Prereq).
     Giá trị không thuộc danh mục (chưa có mã) phải được loại TRƯỚC khi gọi (truyền None)."""
+    field = field_description if _ok(field_description) else field_name
     career = career_description if _ok(career_description) else career_name
-    raw = {"field": field, "career": career, "interests": interests}
+    raw = {"field": field, "career": career, "interests": lst(str(interests)) if _ok(interests) else None}
     return {k: (str(raw[k]).strip() if _ok(raw[k]) else "") for k in C.PROFILE_KEYS}
 
 
@@ -86,12 +91,11 @@ def fill(G: np.ndarray, ha: np.ndarray, hb: np.ndarray) -> np.ndarray:
     return G
 
 
-def fill_rows(S: np.ndarray, has_q: np.ndarray, hb: np.ndarray, value: float) -> np.ndarray:
-    """fill cho ô hồ sơ ở lúc phục vụ: ô thiếu nhận giá trị trung bình đã lưu lúc huấn luyện."""
-    m = has_q[:, None] & hb[None, :]
+def trung_tinh(S: np.ndarray, hb: np.ndarray) -> np.ndarray:
+    """Ô hồ sơ (ô 6 notebook): khóa thiếu chunk nhận điểm trung bình của từng hàng trên các khóa có chunk."""
     S = np.array(S, dtype=np.float32, copy=True)
-    if (~m).any():
-        S[~m] = value
+    if not hb.all() and hb.any():
+        S[:, ~hb] = S[:, hb].mean(1, keepdims=True)
     return S
 
 
@@ -114,15 +118,41 @@ def zt(S: np.ndarray, seen: np.ndarray) -> np.ndarray:
         with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
             mu = np.nanmean(x, 1, keepdims=True)
             sd = np.sqrt(np.nanmean((x - mu) ** 2, 1, keepdims=True))
-            sd = np.where(np.isnan(sd), np.nan, np.maximum(sd, 1e-6))
-            z = np.nan_to_num((x - mu) / sd, nan=0.0, posinf=0.0, neginf=0.0)
+            # như zt của notebook (ô 5): hàng hằng số → z = 0, không chia cho 1e-6. KHÁC notebook ở một điểm: ngưỡng
+            # TƯƠNG ĐỐI sd ≤ 1e-6·max(1, |mean|) – hàng mà mọi ứng viên cùng giá trị fill (vd. mọi khóa đã học thiếu
+            # chunk 'learn', điểm ≈ 11,4) lệch 1–2 ulp float32 sau phép nhân BLAS, sd ≈ 1e-6 → ngưỡng tuyệt đối biến
+            # nhiễu làm tròn thành z = ±1 (khác nhau giữa build / phục vụ / CPU / GPU)
+            tol = 1e-6 * np.maximum(1.0, np.abs(np.nan_to_num(mu, nan=0.0)))
+            z = np.where(sd > tol, (x - mu) / np.maximum(np.nan_to_num(sd, nan=0.0), 1e-6), 0.0)
+            z = np.nan_to_num(z, nan=0.0, posinf=0.0, neginf=0.0)
     z = np.clip(z, -C.Z_CLIP, C.Z_CLIP).astype(np.float32)
     z[seen] = -C.Z_CLIP
     return z
 
 
-def combsum(Zs: list[np.ndarray]) -> np.ndarray:
-    return np.sum([z.astype(np.float32) for z in Zs], axis=0)
+def ztk(S: np.ndarray, seen: np.ndarray) -> np.ndarray:
+    """z theo từng người trên khóa chưa học, KHÔNG kẹp (ztk của notebook); khóa đã học = -10. NaN (không có điểm) → 0."""
+    X = np.where(seen, np.nan, np.asarray(S, np.float64))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=RuntimeWarning)
+        mu = np.nanmean(X, 1, keepdims=True)
+        sd = np.nanstd(X, 1, keepdims=True)
+        z = np.where(sd > 1e-6, (X - mu) / np.maximum(np.nan_to_num(sd, nan=0.0), 1e-6), 0.0)
+    z = np.nan_to_num(z, nan=0.0, posinf=0.0, neginf=0.0)
+    z[seen] = -C.Z_CLIP
+    return z.astype(np.float32)
+
+
+def lam(n: np.ndarray | float, mu: float):
+    """λ_u = n_u / (n_u + μ) (dạng làm trơn Dirichlet)."""
+    return n / (n + mu)
+
+
+def formula(z_markov: np.ndarray, n: np.ndarray | float, z_sem: np.ndarray, z_lex: np.ndarray, mu: float,
+            beta: float) -> np.ndarray:
+    """Công thức λ của mục 3b (hàm ct của notebook)."""
+    l = lam(n, mu)
+    return l * z_markov + (1 - l) * (beta * z_sem + (1 - beta) * z_lex)
 
 
 def recency_weights(n: int) -> np.ndarray:

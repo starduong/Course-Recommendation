@@ -29,10 +29,6 @@ def _warmup() -> None:
             hybrid_runtime.engine(db)      # mô hình lai (gợi ý)
     except Exception as e:  # noqa: BLE001
         log.error("Khởi tạo mô hình lai thất bại (sẽ thử lại khi có request): %s", e)
-    try:
-        runtime.artifacts()                # embedding bge-m3 của khóa (kiểm tra vector "Similar courses")
-    except Exception as e:  # noqa: BLE001
-        log.error("Nạp artifact embedding thất bại: %s", e)
     if settings.preload_model:
         runtime.preload()
         try:
@@ -50,7 +46,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="CourseRec AI – API",
-    description="Hệ thống gợi ý khóa học cá nhân hóa dựa trên biểu diễn ngữ nghĩa (BGE-M3 + BM25 + NCF + Chuyển tiếp).",
+    description="Hệ thống gợi ý khóa học cá nhân hóa dựa trên biểu diễn ngữ nghĩa (công thức λ: Markov + BGE-M3 + BM25).",
     version="1.0.0", lifespan=lifespan,
 )
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_list, allow_credentials=True,
@@ -79,9 +75,8 @@ def health():
     from app.services.hybrid_service import hybrid_runtime
     from recsys.hybrid.encoder import semantic_encoder
     hy = hybrid_runtime._engine
-    return {"status": "ok" if db_ok and hybrid_runtime.error is None and runtime.artifacts_error is None else "degraded",
+    return {"status": "ok" if db_ok and hybrid_runtime.error is None else "degraded",
             "database": {"ok": db_ok, "info": info},
             "engine": {"ready": hy is not None, "error": hybrid_runtime.error, "model_version": hy.B.version if hy else None},
-            "embedding_artifact": {"ready": runtime._art is not None, "error": runtime.artifacts_error},
             "encoder": {"ready": semantic_encoder.ready, "model": semantic_encoder.model_name, "error": semantic_encoder.error},
             "taxonomy_encoder": {"ready": runtime.encoder.ready, "model": runtime.encoder.model_name, "error": runtime.encoder.error}}

@@ -44,7 +44,7 @@ def card(c: M.Course, saved: set[int] | None = None, status: dict[int, str] | No
 
 
 # cột văn bản dài không dùng cho thẻ khóa học – không nạp khi dựng danh sách (catalog 4.014 khóa)
-_HEAVY = (M.Course.content, M.Course.embedding_text, M.Course.learning_objectives, M.Course.recommended_background,
+_HEAVY = (M.Course.content, M.Course.learning_objectives, M.Course.recommended_background,
           M.Course.prerequisite_raw, M.Course.required_skills_text)
 
 

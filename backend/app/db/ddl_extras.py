@@ -1,8 +1,6 @@
 """Đối tượng DB không khai báo được bằng SQLAlchemy model: trigger kiểm tra số chiều vector (ràng buộc liên bảng).
 
 Dùng chung cho scripts/init_db.py (cài mới + xuất schema.sql) và scripts/migrate_hybrid.py. Idempotent.
-Chỉ mục HNSW theo từng mô hình (ix_cce_hnsw_m<id>) tạo khi xuất bản mô hình (scripts/migrate_hybrid.ensure_ann_index),
-vì cần id + số chiều của mô hình.
 """
 from __future__ import annotations
 

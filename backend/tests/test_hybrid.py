@@ -1,4 +1,4 @@
-"""Mô hình lai CombSUM · CF + từ vựng + ngữ nghĩa: công thức lõi, engine, giải thích, ràng buộc DB (docs/VECTOR_DB.md)."""
+"""Mô hình lai công thức λ · Markov + BGE-M3 + BM25: công thức lõi, Markov, engine, giải thích, ràng buộc DB."""
 from __future__ import annotations
 
 import numpy as np
@@ -8,7 +8,9 @@ from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import DBAPIError
 
 from recsys.hybrid import config as C
-from recsys.hybrid.core import agg, bm25_D, binq, course_chunks, fill, profile_chunks, rank_of, zt
+from recsys.hybrid.core import (agg, bm25_D, binq, course_chunks, fill, formula, lam, profile_chunks, rank_of, trung_tinh,
+                                zt, ztk)
+from recsys.hybrid.markov import MarkovModel
 
 
 # ====================================================================== công thức lõi (không cần DB)
@@ -19,6 +21,17 @@ def test_zt_seen_constant_and_clip():
     assert z[0, 3] == -C.Z_CLIP and abs(z[0, :3].mean()) < 1e-5          # khóa đã học = -10, chuẩn hóa trên khóa chưa học
     assert np.allclose(z[1, 1:], 0) and z[1, 0] == -C.Z_CLIP               # hằng số → z = 0
     assert np.abs(zt(np.array([[0, 0, 0, 1e6]], np.float32), np.zeros((1, 4), bool))).max() <= C.Z_CLIP
+
+
+def test_zt_rounding_noise_on_constant_row_is_zero():
+    """Hàng 'hằng số' lệch 1–2 ulp float32 (mọi ứng viên cùng giá trị fill ≈ 11,4) → z = 0, không phải ±1 (lỗi 13/12/2026)."""
+    v = np.float32(11.422581)
+    S = np.full((1, 278), v, np.float32)
+    S[0, ::3] = np.nextafter(v, np.float32(20))                           # nhiễu làm tròn của phép nhân BLAS
+    S[0, ::7] = np.nextafter(np.nextafter(v, np.float32(20)), np.float32(20))
+    assert np.allclose(zt(S, np.zeros_like(S, bool)), 0)
+    S2 = S.copy(); S2[0, 5] = 12.0                                         # khác biệt thật vẫn được giữ
+    assert zt(S2, np.zeros_like(S2, bool))[0, 5] > 5
 
 
 def test_agg_tong_max_and_no_history():
@@ -46,18 +59,51 @@ def test_bm25_formula():
 
 
 def test_profile_career_chunk_is_onet_description():
-    """Chunk nghề đưa vào BM25 / e5 = mô tả nghề O*NET; chỉ khi không có mô tả (nhóm SOC major) mới dùng tên."""
-    ch = profile_chunks("Computer Science", "Data Analysis; Python", "Develop and implement analytics…", "Data Scientists")
-    assert ch == {"field": "Computer Science", "career": "Develop and implement analytics…", "interests": "Data Analysis; Python"}
-    assert profile_chunks(None, None, None, "Computer and Mathematical Occupations")["career"] == \
+    """Chunk ngành / nghề đưa vào BM25 / BGE-M3 = định nghĩa CIP 2020 / mô tả nghề O*NET ("mô tả thay tên" của notebook);
+    chỉ khi không có mô tả mới dùng tên. Sở thích 'a; b' → 'a, b' (hàm lst của notebook)."""
+    ch = profile_chunks("A program that focuses on…", "Computer Science", "Data Analysis; Python",
+                        "Develop and implement analytics…", "Data Scientists")
+    assert ch == {"field": "A program that focuses on…", "career": "Develop and implement analytics…",
+                  "interests": "Data Analysis, Python"}
+    assert profile_chunks(None, "Computer Science", None, None, None)["field"] == "Computer Science"
+    assert profile_chunks(None, None, None, None, "Computer and Mathematical Occupations")["career"] == \
         "Computer and Mathematical Occupations"
-    assert set(profile_chunks(None, None, None, None)) == set(C.PROFILE_KEYS) and "career_desc" not in C.PROFILE_KEYS
+    assert set(profile_chunks(None, None, None, None, None)) == set(C.PROFILE_KEYS) and "career_desc" not in C.PROFILE_KEYS
 
 
 def test_course_chunks_keep_values_only():
     ch = course_chunks("ML with Python", "Machine Learning; Python ; ", "Explain ML", "", None, "Intro")
     assert ch == {"title": "ML with Python", "skills": "Machine Learning, Python", "learn": "Explain ML", "prereq": "",
                   "description": "", "syllabus": "Intro"}
+
+
+def test_ztk_does_not_clip_and_trung_tinh():
+    S = np.zeros((1, 200), np.float32); S[0, -1] = 1000.0                   # 1 khóa nổi bật trong 200 → z = √199 ≈ 14,1
+    z = ztk(S, np.zeros((1, 200), bool))
+    assert z.max() > C.Z_CLIP                                               # điểm dồn vào một khóa: giữ thứ tự, không kẹp
+    assert np.allclose(ztk(np.ones((1, 3)), np.zeros((1, 3), bool)), 0)
+    T = trung_tinh(np.array([[1, 3, 9]], np.float32), np.array([True, True, False]))
+    assert np.allclose(T, [[1, 3, 2]])                                      # khóa thiếu chunk = trung bình của hàng
+
+
+def test_lambda_formula():
+    zm, zs, zl = (np.array([v], np.float32) for v in (2.0, 1.0, -1.0))
+    assert np.isclose(lam(0, 50), 0) and np.isclose(lam(50, 50), 0.5)
+    assert np.isclose(formula(zm, 0, zs, zl, 50, 0.5)[0], 0.0)              # n = 0 → chỉ nội dung
+    assert np.isclose(formula(zm, 50, zs, zl, 50, 0.5)[0], 0.5 * 2 + 0.5 * 0.0)
+    assert np.isclose(formula(zm, 150, zs, zl, 50, 1.0)[0], 0.75 * 2 + 0.25 * 1)
+
+
+def test_markov_counts_and_n():
+    import pandas as pd
+    df = pd.DataFrame({"u": [1, 1, 1, 2, 2], "i": [0, 1, 2, 0, 1],
+                       "ngay": ["2024-01-01", "2024-02-01", "2024-03-01", "2024-01-05", "2024-01-06"]})
+    mk = MarkovModel.from_history(df, 3)
+    assert mk.M[0, 1] == 2 and mk.M[1, 2] == 1 and mk.n_transitions == 3
+    assert np.isclose(mk.P[0, 1], 1.0) and np.isclose(mk.P[1, 2], 1.0)
+    s, n = mk.score([0, 1], np.array([0.5, 1.0]))
+    assert np.allclose(s, [0, 0.5, 1.0]) and np.isclose(n, 0.5 * 2 + 1.0 * 1)
+    assert mk.score([], np.zeros(0))[1] == 0
 
 
 def test_rank_mid_for_ties():
@@ -102,32 +148,114 @@ def test_bundle_integrity(eng):
 
 
 @needs_db
-def test_modes_and_combsum_consistency(eng):
+def test_formula_and_contributions_consistency(eng):
     from recsys.hybrid.engine import HybridContext
     keys = eng.B.course_ids
     ctx = HybridContext(history=[(keys[0], "2024-01-01"), (keys[5], "2024-02-01")], cache_key="pytest")
     X = eng.compute(ctx)
-    hyb = eng.mode_score(X["Z"], X["seen"], "hybrid")
-    manual = zt(np.sum([X["Z"][c] for c in C.COMPONENTS], 0)[None], X["seen"])[0]
-    assert np.allclose(hyb, manual) and X["cf_mode"] == "fold_in"
+    hyb = eng.mode_score(X, "hybrid")
+    l_ = X["n_u"] / (X["n_u"] + eng.B.mu)
+    manual = l_ * X["Z"]["markov"] + (1 - l_) * (eng.B.beta * X["Z"]["semantic"] + (1 - eng.B.beta) * X["Z"]["lexical"])
+    assert np.allclose(hyb, manual, atol=1e-5) and X["cf_mode"] == "fold_in" and np.isclose(X["lambda"], l_)
     for mode in C.MODES:
         res = eng.recommend(ctx, k=5, mode=mode)
         assert len(res["items"]) == 5 and set(res["weights"]) == set(C.MODES[mode]["components"])
         assert not {it["course_id"] for it in res["items"]} & {keys[0], keys[5]}
+        for it in res["items"]:                     # thanh đóng góp cộng lại đúng bằng điểm
+            assert np.isclose(sum(c["contribution"] for c in it["components"].values()), it["score"], atol=1e-4)
+
+
+@needs_db
+def test_xgboost_shap_sums_to_prediction(eng):
+    from recsys.hybrid.engine import HybridContext
+    keys = eng.B.course_ids
+    X = eng.compute(HybridContext(history=[(keys[1], "2024-01-01")], cache_key="pytest-shap"), need_ncf=False)
+    for fam in C.CONTENT:
+        rows = [0, 7, 42]
+        sv = eng.B.content[fam].contributions(X["cells"][fam][rows])
+        assert sv.shape == (3, len(eng.B.features[fam]) + 1)
+        assert np.allclose(sv.sum(1), X["raw"][fam][rows], atol=1e-3)
 
 
 @needs_db
 def test_cold_start_without_profile_falls_back_to_popularity(eng):
     from recsys.hybrid.engine import HybridContext
-    res = eng.recommend(HybridContext(), k=5, apply_prereq=False, level_order=False, diversify=False)
+    res = eng.recommend(HybridContext(), k=5, apply_prereq=False)
     top = [it["idx"] for it in res["items"]]
     assert top == sorted(top, key=lambda i: -eng.pop[i])[:5] and res["cold_start"] and not res["has_profile"]
-    # có luật: người mới (chưa có kỹ năng) chỉ nhận khóa không yêu cầu kỹ năng đầu vào, không phải khóa giữa chuỗi
+    # có luật: người mới (chưa có kỹ năng) chỉ nhận khóa không yêu cầu kỹ năng đầu vào, không phải khóa giữa chuỗi;
+    # danh sách vẫn xếp đúng theo số lượt học giảm dần và mỗi khóa có câu "Phổ biến" + display_value = số lượt học
     res = eng.recommend(HybridContext(), k=10)
-    lv = [int(eng.level_rank[it["idx"]]) for it in res["items"]]
-    assert lv == sorted(lv) and res["rerank"]["user_level"] is None       # người mới: Beginner trước
+    assert res["popularity_only"]
+    pops = [float(eng.pop[it["idx"]]) for it in res["items"]]
+    assert pops == sorted(pops, reverse=True)
+    # đúng 10 khóa HỢP LỆ phổ biến nhất – không chèn khóa thay thế, không bỏ qua khóa hợp lệ phổ biến hơn
+    eligible = [int(i) for i in np.argsort(-eng.pop, kind="stable") if eng.gate(int(i), set(), set(), set(), True) is None]
+    assert pops == [float(eng.pop[i]) for i in eligible[:10]]
     for it in res["items"]:
         assert not eng.req[it["idx"]] and it["idx"] not in eng.predecessor
+        assert [w["kind"] for w in it["why"]][0] == "popularity"
+        assert it["display_value"]["kind"] == "learners"
+    shown = [it["display_value"]["value"] for it in res["items"]]
+    assert shown == sorted(shown, reverse=True)
+
+
+def _fake_profile(eng, keys):
+    """Hồ sơ giả lập không cần mô hình mã hóa: vector / văn bản = chunk mô tả của một khóa có mô tả."""
+    j = int(np.flatnonzero(eng.B.HAS["description"])[3])
+    text_ = eng.B.chunk_text["description"][j]
+    return ({k: text_ for k in keys}, {k: eng.B.E["description"][j].copy() for k in keys})
+
+
+@needs_db
+@pytest.mark.parametrize("keys", [("field",), ("career",), ("interests",), ("field", "career"),
+                                  ("field", "career", "interests")])
+def test_why_one_sentence_per_filled_profile_field(eng, keys):
+    from recsys.hybrid.engine import HybridContext
+    ch, vec = _fake_profile(eng, keys)
+    ctx = HybridContext(profile_chunks=ch, profile_vecs=vec, field_name="F", career_goal="C", interests=["I"],
+                        cache_key="pytest-why")
+    res = eng.recommend(ctx, k=5)
+    assert not res["popularity_only"]
+    for it in res["items"]:
+        kinds = [w["kind"] for w in it["why"]]
+        assert sorted(k for k in kinds if k in ("field", "career", "interests")) == sorted(keys)
+        assert kinds.count("prereq") == 1 and "popularity" not in kinds and "history" not in kinds
+        # câu Xếp hạng đứng đầu: công thức λ có số thật, thành phần cộng lại đúng bằng điểm, đúng hạng hiển thị
+        sc = it["why"][0]
+        assert sc["kind"] == "score" and sc["evidence"]["final_rank"] == it["rank"]
+        assert sc["text"].startswith("Điểm Hybrid = λ·z_Markov") and f"xếp #{it['rank']}" in sc["text"]
+        assert np.isclose(sum(sc["evidence"]["contribution"].values()), it["score"], atol=1e-3)
+        for w in it["why"]:
+            if w["kind"] in keys:
+                ev = w["evidence"]
+                assert "cosine BGE-M3" in w["text"] and f"hơn {ev['beat_percent']}% số khóa chưa học" in w["text"]
+                assert 1 <= ev["rank"] <= ev["n"]
+
+
+@needs_db
+def test_why_history_prereq_and_series(eng):
+    from recsys.hybrid.engine import HybridContext
+    lst = next(v for v in eng.series.values() if len(v) >= 3)
+    hist = lst[:2]
+    ctx = HybridContext(history=[(eng.cat[j].course_id, f"2024-0{t + 1}-01") for t, j in enumerate(hist)],
+                        cache_key="pytest-why-h")
+    X = eng.compute(ctx, need_ncf=False)
+    ec = eng._explain_context(ctx, X, "hybrid", [lst[2]])
+    why = eng._why(lst[2], X, ec)
+    kinds = [w["kind"] for w in why]
+    assert "history" in kinds and kinds.count("prereq") == 1
+    sr = next(w for w in why if w["kind"] == "series")
+    assert sr["ok"] and sr["evidence"]["position"] == 3 and sr["evidence"]["previous_idx"] == lst[1]
+    # khóa thứ 3 khi CHƯA học khóa thứ 2 → câu chuỗi báo chưa đủ điều kiện
+    ctx1 = HybridContext(history=[(eng.cat[lst[0]].course_id, "2024-01-01")], cache_key="pytest-why-h1")
+    X1 = eng.compute(ctx1, need_ncf=False)
+    sr1 = next(w for w in eng._why(lst[2], X1, eng._explain_context(ctx1, X1, "hybrid", [lst[2]])) if w["kind"] == "series")
+    assert sr1["ok"] is False and "CHƯA" in sr1["text"]
+    # câu tiên quyết: đúng số kỹ năng đã / chưa đáp ứng
+    i = next(i for i in range(eng.n) if eng.req[i])
+    pr = eng._why_prereq(i, {"covered": set()})
+    assert pr["ok"] is False and len(pr["evidence"]["missing"]) == len(pr["evidence"]["required"])
 
 
 def _check_rules(eng, res, hist: set[int]):
@@ -138,17 +266,14 @@ def _check_rules(eng, res, hist: set[int]):
         p = eng.predecessor.get(i)
         if p is not None:
             assert p in hist, "khóa giữa chuỗi khi chưa học khóa liền trước"
-        elif eng.req[i]:
+        if eng.req[i]:                                  # kể cả khóa trong chuỗi đã học khóa trước
             assert 1 - len(eng.req[i] - covered) / len(eng.req[i]) >= C.PREREQ_MIN_COVERAGE - 1e-9
-        ranks.append(eng.level_tier(i, eng.user_level(hist)))
-        sub = it["substitute_for"]
-        if sub is not None:
-            j = eng.by_id[sub["course_id"]].idx
-            if sub["kind"] == "chain":
-                assert eng.cat[j].series == eng.cat[i].series and eng.cat[i].series_order < eng.cat[j].series_order
-            else:
-                assert eng.teach[i] & (eng.req[j] - covered)
-    assert ranks == sorted(ranks), "khóa vượt trình độ hiện tại phải đứng sau"
+        assert not it["missing_prerequisite_skills"]
+        ranks.append(it["position_before_rerank"])
+    # luật chỉ LOẠI khóa: thứ tự hiển thị giữ đúng thứ tự điểm → điểm giảm dần theo #1, #2, …
+    assert ranks == sorted(ranks)
+    sc = [it["score"] for it in res["items"]]
+    assert sc == sorted(sc, reverse=True)
 
 
 @needs_db
@@ -158,10 +283,10 @@ def test_rerank_rules_hold(eng):
     for hist in ([0, 5], [0, 1, 2, 3], [eng.n - 1]):
         ctx = HybridContext(history=[(keys[i], f"2024-01-{j + 1:02d}") for j, i in enumerate(hist)], cache_key=f"pytest-r{hist}")
         for mode in ("hybrid", "lexical"):
-            res = eng.recommend(ctx, k=10, mode=mode, insights=True)
-            assert len(res["items"]) == 10 and res["rerank"]["pool"] == 10 * C.LEVEL_POOL
+            res = eng.recommend(ctx, k=10, mode=mode, trace=True)
+            assert len(res["items"]) == 10
             _check_rules(eng, res, set(hist))
-            sel = {r["idx"] for r in res["insights"]["ranking"] if r["status"] == "selected"}
+            sel = {r["idx"] for r in res["trace"]["ranking"] if r["status"] == "selected"}
             assert sel <= {it["idx"] for it in res["items"]}
 
 
@@ -172,10 +297,24 @@ def test_chain_gate_and_next_step(eng):
     c1, c2, c3 = lst[:3]
     g = eng.gate(c3, {c1}, set(), None, True)
     assert g["kind"] == "chain" and g["predecessor"] == c2 and g["next_step"] == c2
-    assert eng.gate(c2, {c1}, set(), None, True) is None          # tiên quyết của khóa trong chuỗi = khóa liền trước
-    assert eng.gate(c3, {c1, c2}, set(), None, True) is None
+    full = set(eng.req[c2]) | set(eng.req[c3])                     # đủ kỹ năng → chỉ còn luật chuỗi quyết định
+    assert eng.gate(c2, {c1}, full, None, True) is None
+    assert eng.gate(c3, {c1, c2}, full, None, True) is None
+    if eng.req[c2]:                                                # đã học khóa trước nhưng thiếu kỹ năng → vẫn bị loại
+        assert eng.gate(c2, {c1}, set(), None, True)["kind"] == "skills"
     assert eng.gate(c3, set(), set(), None, True)["next_step"] == c1
     assert eng.gate(c3, set(), set(), None, False) is None          # tắt luật
+
+
+@needs_db
+def test_chain_course_still_needs_entry_skills(eng):
+    """Đã học khóa liền trước trong chuỗi KHÔNG miễn kiểm tra kỹ năng đầu vào: thiếu kỹ năng vẫn bị loại."""
+    from recsys.hybrid.engine import _norm
+    i, p = next((i, p) for i, p in eng.predecessor.items() if eng.req[i] - eng.teach[p])
+    g = eng.gate(i, {p}, set(eng.teach[p]), None, True)
+    assert g is not None and g["kind"] == "skills"
+    assert {_norm(x) for x in g["missing"]} == eng.req[i] - eng.teach[p]
+    assert eng.gate(i, {p}, set(eng.teach[p]) | eng.req[i], None, True) is None     # đủ kỹ năng → hợp lệ
 
 
 @needs_db
@@ -231,16 +370,16 @@ def test_pair_rows_equal_full_filled_matrix(eng):
 
 @needs_db
 def test_items_outside_cf_model_are_neutral(eng):
-    """Khóa không có vector BPR/NCF (catalog mở rộng) → z = 0 ở BPR/NCF, vẫn có điểm từ vựng / ngữ nghĩa."""
+    """Chế độ CF = NCF; khóa không có vector NCF (catalog mở rộng) → z = 0 ở NCF, vẫn có điểm từ vựng / ngữ nghĩa."""
     from recsys.hybrid.engine import HybridContext
     B = eng.B
     keys = B.course_ids
     X = eng.compute(HybridContext(history=[(keys[0], "2024-01-01")], cache_key="pytest-cold"))
-    assert X["Z"]["bpr"].shape == (B.n_items,)
+    assert set(X["Z"]) == {"markov", "ncf", "lexical", "semantic"} and X["Z"]["ncf"].shape == (B.n_items,)
     if B.n_cf < B.n_items:
-        assert np.all(X["Z"]["bpr"][B.n_cf:] == 0) and np.all(X["Z"]["ncf"][B.n_cf:] == 0)
+        assert np.all(X["Z"]["ncf"][B.n_cf:] == 0)
         assert np.ptp(X["Z"]["semantic"][B.n_cf:]) > 0
-        res = eng.recommend(HybridContext(history=[(keys[B.n_cf], "2024-01-01")], cache_key="pytest-cold2"), k=5)
+        res = eng.recommend(HybridContext(history=[(keys[B.n_cf], "2024-01-01")], cache_key="pytest-cold2"), k=5, mode="cf")
         assert len(res["items"]) == 5 and res["cf_mode"] == "none"   # chỉ học khóa mới → không fold-in được
 
 
@@ -268,49 +407,32 @@ def test_only_one_active_version():
         assert len(db.scalars(select(M.RecModelVersion).where(M.RecModelVersion.is_active)).all()) == 1
 
 
-# ====================================================================== tầng xếp hạng 2 (recsys/hybrid/ranker.py)
-@needs_db
-def test_ranker_features_match_training(eng):
-    """Đặc trưng tĩnh của 178 khóa lúc phục vụ (DB, catalog 4.014) = lúc học (CSV data_Final, catalog 178)."""
-    if eng.B.ranker is None:
-        pytest.skip("phiên bản không có tầng 2")
-    from pathlib import Path
-    from scripts.build_ranker import item_side
-    n = eng.B.n_cf
-    tr = item_side(eng.B.course_ids[:n], Path(__file__).resolve().parents[3] / "data_Final")
-    it = eng.item_side
-    assert np.allclose(it.pop_prior[:n], tr.pop_prior, atol=1e-5)
-    assert np.allclose(it.rating_prior[:n], tr.rating_prior, atol=1e-5)
-    assert np.array_equal(it.level[:n], tr.level) and np.array_equal(it.nT[:n], tr.nT) and np.array_equal(it.nR[:n], tr.nR)
-    assert np.array_equal(it.pred[:n], tr.pred)
-
-
-@needs_db
-def test_ranker_is_monotone(eng):
-    """Ràng buộc đơn điệu: tăng điểm z thành phần / mức đáp ứng tiên quyết không bao giờ làm điểm giảm; bị chặn
-    chuỗi / vượt trình độ không bao giờ làm điểm tăng."""
-    from recsys.hybrid import ranker as RK
-    if eng.B.ranker is None:
-        pytest.skip("phiên bản không có tầng 2")
-    g = np.random.default_rng(0)
-    F = g.normal(size=(1, 500, len(RK.FEATURES))).astype(np.float32)
-    base = eng.B.ranker.score(F)
-    for f, sign in RK.MONOTONE.items():
-        if sign == 0 or f not in eng.B.ranker.features:
-            continue
-        G = F.copy()
-        G[..., RK.FEATURES.index(f)] += 1.0
-        d = (eng.B.ranker.score(G) - base) * sign
-        assert d.min() >= -1e-6, f
-
-
-@needs_db
-def test_cold_user_uses_stage1(eng):
-    """Người chưa có lịch sử nằm ngoài phân phối huấn luyện tầng 2 → dùng CombSUM tầng 1."""
+def test_history_same_day_keeps_input_order(eng):
+    """Cùng ngày → giữ thứ tự đầu vào (ngày, id lượt học) như build / Markov, không phá hòa theo mã khóa (lỗi 13/12/2026)."""
     from recsys.hybrid.engine import HybridContext
-    res = eng.recommend(HybridContext(profile_chunks={"interests": "Machine Learning; Data Analysis"}), k=5)
-    assert res["ranker"] is None
-    if eng.B.ranker is not None:
-        keys = eng.B.course_ids
-        res = eng.recommend(HybridContext(history=[(keys[0], "2024-01-01")], cache_key="pytest-ltr"), k=5)
-        assert res["ranker"] is not None
+    keys = eng.B.course_ids
+    a, b = sorted([keys[3], keys[7]], reverse=True)                     # thứ tự đầu vào ngược với thứ tự mã khóa
+    hidx, w, _ = eng._history(HybridContext(history=[(a, "2024-01-01"), (b, "2024-01-01")]))
+    assert hidx == [eng.by_id[a].idx, eng.by_id[b].idx] and list(w) == [0.5, 1.0]
+
+
+@needs_db
+@pytest.mark.parametrize("mode", list(C.MODES))
+def test_display_value_decreases_with_rank_in_every_mode(eng, mode):
+    """Con số hiển thị trên thẻ (điểm của chế độ) giảm dần theo #1, #2, …; câu Xếp hạng nêu cách tính và so sánh với
+    khóa liền kề, nên khi trình bày có thể nói "khóa #1 có điểm cao nhất"."""
+    from recsys.hybrid.engine import HybridContext
+    keys = eng.B.course_ids
+    ctx = HybridContext(history=[(keys[0], "2024-01-01"), (keys[5], "2024-02-01")], cache_key="pytest-dv")
+    res = eng.recommend(ctx, k=10, mode=mode)
+    vals = [it["display_value"]["value"] for it in res["items"]]
+    assert vals == sorted(vals, reverse=True) and len(vals) == 10
+    shown = [it["display_value"]["text"] for it in res["items"]]
+    for a, b, x, y in zip(vals, vals[1:], shown, shown[1:]):
+        assert a == b or x != y, "hai điểm khác nhau không được hiện thành cùng một số"
+    for it in res["items"]:
+        sc = it["why"][0]
+        assert sc["kind"] == "score" and sc["label"] == "Xếp hạng"
+        assert sc["text"].startswith("Điểm") and f"xếp #{it['rank']}" in sc["text"]
+        assert it["display_value"]["text"] in sc["text"]
+        assert ("cao nhất" in sc["text"]) == (it["rank"] == 1)

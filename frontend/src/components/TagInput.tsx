@@ -35,19 +35,3 @@ export function TagInput({ value, onChange, suggestions, placeholder, max = 30, 
     </div>
   )
 }
-
-export function ChipSelect({ options, value, onChange, max = 30 }: { options: string[]; value: string[]; onChange: (v: string[]) => void; max?: number }) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {options.map((o) => {
-        const on = value.includes(o)
-        return (
-          <button type="button" key={o} onClick={() => onChange(on ? value.filter((x) => x !== o) : value.length < max ? [...value, o] : value)}
-            className={clsx('rounded-full border px-3 py-1 text-[13px] transition-colors', on ? 'border-brand-600 bg-brand-600 font-semibold text-white' : 'border-slate-200 bg-white text-slate-600 hover:border-brand-300 hover:text-brand-700')}>
-            {o}
-          </button>
-        )
-      })}
-    </div>
-  )
-}

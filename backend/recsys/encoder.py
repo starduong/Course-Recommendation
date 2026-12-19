@@ -11,6 +11,20 @@ from . import config as C
 
 log = logging.getLogger(__name__)
 
+# Một SentenceTransformer cho mỗi tên mô hình trong tiến trình: bge-m3 dùng chung cho taxonomy (512 token)
+# và thành phần ngữ nghĩa của lai (recsys/hybrid/encoder.py, 2.048 token) – max_seq_length đặt lại trong khóa ENCODE_LOCK.
+_MODELS: dict[str, object] = {}
+_MODELS_LOCK = threading.Lock()
+ENCODE_LOCK = threading.Lock()
+
+
+def shared_model(name: str, device: str = "cpu"):
+    with _MODELS_LOCK:
+        if name not in _MODELS:
+            from sentence_transformers import SentenceTransformer
+            _MODELS[name] = SentenceTransformer(name, device=device)
+        return _MODELS[name]
+
 
 class EncoderUnavailable(RuntimeError):
     """Mô hình embedding chưa sẵn sàng hoặc không tải được."""
@@ -35,10 +49,7 @@ class TextEncoder:
                 return
             t0 = time.time()
             try:
-                from sentence_transformers import SentenceTransformer
-                m = SentenceTransformer(self.model_name, device=self.device)
-                m.max_seq_length = self.max_len
-                self._model = m
+                self._model = shared_model(self.model_name, self.device)
                 self.error = None
                 self.load_seconds = time.time() - t0
                 log.info("Đã nạp %s trong %.1fs", self.model_name, self.load_seconds)
@@ -50,7 +61,8 @@ class TextEncoder:
     def encode(self, texts: list[str], batch_size: int = 32, prefix: str = "") -> np.ndarray:
         if self._model is None:
             self.load()
-        with self._encode_lock:  # SentenceTransformer trên CPU không nên chạy song song nhiều luồng
+        with ENCODE_LOCK:  # SentenceTransformer trên CPU không nên chạy song song nhiều luồng
+            self._model.max_seq_length = self.max_len
             E = self._model.encode([prefix + t for t in texts], batch_size=batch_size, normalize_embeddings=True,
                                    convert_to_numpy=True, show_progress_bar=False)
         E = E.astype(np.float32)

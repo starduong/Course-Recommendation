@@ -1,8 +1,8 @@
 """Kiểm thử thủ công: khóa học cuối cùng của người học (đã chuyển sang not_learned) có được gợi ý lại không.
 
-Dùng chung cho `scripts/manual_rec_test.py` và endpoint `GET /api/admin/manual-test`.
+Dùng bởi `scripts/manual_rec_test.py` (lệnh `report`).
 Không ghi recommendation_runs / activity_logs (chỉ đọc), không thay đổi thuật toán: gọi đúng
-`HybridEngine.recommend` (Lai CombSUM) với cấu hình mặc định như trang "Recommended Courses".
+`HybridEngine.recommend` (lai công thức λ) với cấu hình mặc định như trang "Recommended Courses".
 """
 from __future__ import annotations
 
@@ -30,11 +30,11 @@ def evaluate_case(db: Session, user_id: int, course_id: int, top_n: int = 10) ->
     res = eng.recommend(ctx, k=eng.n, mode=RC.DEFAULT_MODE, hidden=hidden, explain_top=top_n, explain_idx={target})
     item = next((x for x in res["items"] if x["idx"] == target), None)
     in_history = any(k == course.course_key for k, _ in ctx.history)
-    # vị trí trước tái xếp hạng + lý do bị loại (nếu có) – chạy thêm 1 lần với insights để lấy danh sách bị loại
+    # vị trí trước tái xếp hạng + lý do bị loại (nếu có) – chạy thêm 1 lần với trace để lấy danh sách bị loại
     filt = None
     if item is None and not in_history:
-        ins = eng.recommend(ctx, k=top_n, mode=RC.DEFAULT_MODE, hidden=hidden, insights=True)
-        filt = next((f for f in ins["insights"]["filtered"] if f["idx"] == target), None)
+        ins = eng.recommend(ctx, k=top_n, mode=RC.DEFAULT_MODE, hidden=hidden, trace=True)
+        filt = next((f for f in ins["trace"]["filtered"] if f["idx"] == target), None)
     by_idx = courses_by_index(db, [x["idx"] for x in res["items"][:top_n]])
     top = [{"rank": x["rank"], "course_id": by_idx[x["idx"]].id, "title": by_idx[x["idx"]].title,
             "score": round(x["score"], 4)} for x in res["items"][:top_n]]

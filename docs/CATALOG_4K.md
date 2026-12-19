@@ -1,5 +1,9 @@
 # Catalog 4.014 khóa (mở rộng ngày 07–08/12/2026)
 
+> **Ghi chú 13/12/2026:** tài liệu này ghi lại thay đổi ở thời điểm phương pháp **Lai CombSUM** (e5-base-v2, hồi quy logistic) còn phục vụ; các số liệu bên dưới là của phương pháp đó. Phương pháp hiện tại: **Công thức λ · Markov + BGE-M3 + BM25** (mục 3b, `BaoCao54_Final_can_bang.ipynb`), NCF là chế độ CF riêng (từ 13/12/2026, phiên bản `hybrid-lambda-20261213-125022`), xem [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md). Các luật tái xếp hạng (chuỗi, kỹ năng đầu vào, cấp độ, MMR) và chunk nghề = mô tả O\*NET vẫn giữ nguyên.
+>
+> **Ghi chú 17/12/2026:** `build_artifacts`, `migrate_catalog`, bảng `course_embeddings` ("Similar courses") và chỉ mục HNSW nhắc đến bên dưới **đã gỡ** ([DATABASE.md](DATABASE.md), mục 6). Mã cũ lưu ở `D:\DATN\_archive\app_backups_20261217\removed_code\`.
+
 Từ ngày này, ứng dụng phục vụ **4.014 khóa Coursera** thay cho 178 khóa:
 
 - **178 khóa của `data_Final`**: giữ nguyên `id` và `vector_index` 0–177.

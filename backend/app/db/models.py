@@ -25,6 +25,7 @@ NOW = func.timezone("UTC", func.now())
 LEARNED_STATUSES = ("in_progress", "completed")
 NOT_LEARNED = "not_learned"
 INTERACTION_STATUSES = (*LEARNED_STATUSES, NOT_LEARNED)
+_in = lambda col, keys: f"{col} IN ({', '.join(repr(k) for k in keys)})"  # noqa: E731  – CHECK col IN (…)
 
 
 class User(Base):
@@ -42,7 +43,8 @@ class User(Base):
 
     profile: Mapped[LearnerProfile | None] = relationship(back_populates="user", uselist=False,
                                                           cascade="all, delete-orphan")
-    __table_args__ = (Index("ix_users_dataset_user_id", "dataset_user_id"), Index("ix_users_role", "role"))
+    __table_args__ = (Index("ix_users_dataset_user_id", "dataset_user_id"), Index("ix_users_role", "role"),
+                      CheckConstraint("role IN ('user', 'admin')", name="ck_user_role"))
 
 
 class LearnerProfile(Base):
@@ -52,54 +54,53 @@ class LearnerProfile(Base):
     interests: Mapped[str | None] = mapped_column(String(1000))            # sở thích, phân tách '; '
     career_goal: Mapped[str | None] = mapped_column(String(255))           # mục tiêu nghề nghiệp
     # Chuẩn hóa theo danh mục (docs/TAXONOMY.md, scripts/migrate_taxonomy.py):
-    # - field_of_study  = tên ISCED-F 2013 detailed của field_isced_code (mã 9999 "Field unknown" không được chọn);
+    # - field_of_study  = tên CIP 2020 (6 chữ số) của field_cip_code (mã Reserved / đã dời / đã xóa không được chọn);
     # - career_goal     = tên nghề O*NET-SOC 2019 của career_onet_code, hoặc tên nhóm SOC major nếu chỉ chọn nhóm.
-    # Tài khoản dataset giữ nguyên văn bản gốc (để vector User Profile khớp notebook); mã được gán từ bảng tra Kaggle.
-    field_isced_code: Mapped[str | None] = mapped_column(ForeignKey("isced_fields.code"))
+    # Tài khoản dataset giữ nguyên văn bản gốc; mã ngành lấy từ bảng tra nganh_cip.json của notebook, mã nghề từ bảng
+    # tra Kaggle. Chunk "field" của mô hình = ĐỊNH NGHĨA CIP của mã (notebook: "mô tả thay tên").
+    field_cip_code: Mapped[str | None] = mapped_column(ForeignKey("cip_programs.code"))
     career_onet_code: Mapped[str | None] = mapped_column(ForeignKey("onet_occupations.code"))
     career_soc_major: Mapped[str | None] = mapped_column(ForeignKey("soc_major_groups.code"))
     field_input: Mapped[str | None] = mapped_column(String(255))     # chữ người học đã gõ trước khi chọn mã
     career_input: Mapped[str | None] = mapped_column(String(255))
-    field_match: Mapped[str | None] = mapped_column(String(20))      # cách ra mã: rule | exact_name | dataset_map | lexical | semantic | user_pick
+    field_match: Mapped[str | None] = mapped_column(String(20))      # cách ra mã: code | rule | exact_name | dataset_map | lexical | semantic | browse | user_pick
     career_match: Mapped[str | None] = mapped_column(String(20))     # exact_title | alt_title | dataset_map | lexical | semantic | soc_major | user_pick
-    # 3 cột dưới không còn dùng trên giao diện / API (giữ cột để không mất dữ liệu cũ, xem docs/DATABASE.md)
-    education_level: Mapped[str | None] = mapped_column(String(100))       # (ngừng dùng) trình độ học vấn
-    current_knowledge: Mapped[str | None] = mapped_column(Text())      # (ngừng dùng) kiến thức tự mô tả
-    learning_goals: Mapped[str | None] = mapped_column(Text())         # (ngừng dùng) mục tiêu học tập
-    learning_history_note: Mapped[str | None] = mapped_column(Text())  # lịch sử học tập ngoài hệ thống
-    # biểu diễn ngữ nghĩa
-    profile_text: Mapped[str | None] = mapped_column(Text())   # câu tóm tắt hồ sơ (hiển thị); không còn dùng để mã hóa
-    # (ngừng dùng từ 07/12/2026) vector bge-m3 nguyên khối của hồ sơ – thay bằng learner_profile_chunks(+_embeddings)
-    # của mô hình lai; giữ cột để không phải migration phá hủy, dữ liệu đã xóa (scripts/migrate_db_audit.py).
-    profile_vector: Mapped[np.ndarray | None] = mapped_column(Vector(EMBED_DIM))
-    career_vector: Mapped[np.ndarray | None] = mapped_column(Vector(EMBED_DIM))
-    vector_model: Mapped[str | None] = mapped_column(String(100))
-    vector_dim: Mapped[int | None] = mapped_column(Integer)
-    vector_updated_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Biểu diễn của mô hình nằm ở learner_profile_chunks (+ _embeddings); câu tóm tắt hồ sơ tính khi đọc
+    # (recsys.components.profile_text). Các cột cũ (trình độ, kiến thức / mục tiêu tự mô tả, vector nguyên khối…) đã
+    # bỏ ngày 17/12/2026 – scripts/migrate_db_optimize.py.
     onboarding_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=NOW, onupdate=NOW)
 
     user: Mapped[User] = relationship(back_populates="profile")
     __table_args__ = (
-        CheckConstraint("field_isced_code IS NULL OR field_isced_code <> '9999'", name="ck_profile_isced_known"),
+        CheckConstraint("field_cip_code IS NULL OR field_cip_code ~ '^[0-9]{2}\\.[0-9]{4}$'", name="ck_profile_cip_format"),
         CheckConstraint("career_onet_code IS NULL OR career_soc_major = left(career_onet_code, 2) || '-0000'",
                         name="ck_profile_onet_major"),
+        # chữ ngành / mục tiêu luôn đi kèm mã: không còn chữ tự do ngoài danh mục CIP 2020 / O*NET-SOC
+        CheckConstraint("field_of_study IS NULL OR field_cip_code IS NOT NULL", name="ck_profile_field_coded"),
+        # mục tiêu nghề = 1 trong 1.016 nghề O*NET; nhóm SOC major chỉ là thứ bậc suy từ mã nghề, không chọn riêng
+        CheckConstraint("career_goal IS NULL OR career_onet_code IS NOT NULL", name="ck_profile_career_onet"),
+        CheckConstraint("career_soc_major IS NULL OR career_onet_code IS NOT NULL", name="ck_profile_major_from_onet"),
     )
 
 
 # ---------------------------------------------------------------- danh mục chuẩn (docs/TAXONOMY.md)
-class IscedField(Base):
-    """ISCED-F 2013 (UNESCO) mức detailed – 110 mã, gồm 9999 "Field unknown" (selectable = false)."""
-    __tablename__ = "isced_fields"
-    code: Mapped[str] = mapped_column(String(4), primary_key=True)          # 0613
-    name: Mapped[str] = mapped_column(String(255), nullable=False)
-    narrow_code: Mapped[str] = mapped_column(String(3), nullable=False)     # 061
-    narrow_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    broad_code: Mapped[str] = mapped_column(String(2), nullable=False)      # 06
-    broad_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    scope_hint: Mapped[str | None] = mapped_column(Text())                  # mô tả phạm vi (dùng cho embedding như notebook)
+class CipProgram(Base):
+    """CIP 2020 (NCES, Classification of Instructional Programs) mức 6 chữ số – 2.325 mã; 2.143 chọn được (bỏ mã
+    "Reserved" và mã đã dời / xóa ở bản 2020). Thứ bậc: family (2 số) › series (4 số) › program (6 số)."""
+    __tablename__ = "cip_programs"
+    code: Mapped[str] = mapped_column(String(7), primary_key=True)          # 11.0701
+    title: Mapped[str] = mapped_column(String(255), nullable=False)         # Computer Science
+    definition: Mapped[str] = mapped_column(Text(), nullable=False)          # CIPDefinition – chunk "field" của mô hình
+    series_code: Mapped[str] = mapped_column(String(5), nullable=False)     # 11.07
+    series_title: Mapped[str] = mapped_column(String(255), nullable=False)
+    family_code: Mapped[str] = mapped_column(String(2), nullable=False)     # 11
+    family_title: Mapped[str] = mapped_column(String(255), nullable=False)
+    action: Mapped[str | None] = mapped_column(String(30))                  # No substantive changes | New | Moved from | …
+    cross_references: Mapped[str | None] = mapped_column(Text())
+    examples: Mapped[str | None] = mapped_column(Text())
     selectable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    vector: Mapped[np.ndarray | None] = mapped_column(Vector(EMBED_DIM))   # bge-m3 của "tên. Field of education: …"
+    vector: Mapped[np.ndarray | None] = mapped_column(Vector(EMBED_DIM))   # bge-m3 của "tên. Field of study: …"
 
 
 class SocMajorGroup(Base):
@@ -110,15 +111,16 @@ class SocMajorGroup(Base):
 
 
 class OnetOccupation(Base):
-    """O*NET-SOC 2019 (db 31.0) – 1.016 nghề."""
+    """O*NET-SOC 2019 (O*NET 31.0) – 1.016 nghề, xây trên SOC 2018 (BLS): 867 nghề chi tiết SOC (mã đuôi .00)
+    + 149 nghề con O*NET tách từ 76 nghề chi tiết (đuôi .01, .02…). Mã = <nghề chi tiết SOC>.<đuôi O*NET>,
+    2 chữ số đầu = 1 trong 23 nhóm nghề lớn SOC. Chỉ lưu 2 cấp SOC suy CHẮC CHẮN từ mã (major, detailed); nhóm nhỏ /
+    nhóm nghề SOC (98 / 459) không suy được bằng cách cắt mã nên không lưu."""
     __tablename__ = "onet_occupations"
-    code: Mapped[str] = mapped_column(String(10), primary_key=True)         # 15-1252.00
+    code: Mapped[str] = mapped_column(String(10), primary_key=True)         # 15-2051.01
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text())
-    soc_detailed: Mapped[str] = mapped_column(String(7), nullable=False)    # 15-1252
-    soc_broad: Mapped[str] = mapped_column(String(7), nullable=False)       # 15-1250
-    soc_minor: Mapped[str] = mapped_column(String(7), nullable=False)       # 15-1200
-    soc_major: Mapped[str] = mapped_column(ForeignKey("soc_major_groups.code"), nullable=False)
+    soc_detailed: Mapped[str] = mapped_column(String(7), nullable=False)    # 15-2051 = left(code, 7)
+    soc_major: Mapped[str] = mapped_column(ForeignKey("soc_major_groups.code"), nullable=False)   # 15-0000
     vector_doc: Mapped[np.ndarray | None] = mapped_column(Vector(EMBED_DIM))    # "tên. mô tả"
     vector_title: Mapped[np.ndarray | None] = mapped_column(Vector(EMBED_DIM))  # riêng tên nghề
 
@@ -142,26 +144,14 @@ class TaxonomyAlias(Base):
     kind: Mapped[str] = mapped_column(String(10), nullable=False)           # field | career
     key: Mapped[str] = mapped_column(String(255), nullable=False)           # nganh_key / goal_key
     raw_example: Mapped[str | None] = mapped_column(String(255))
-    isced_code: Mapped[str | None] = mapped_column(ForeignKey("isced_fields.code"))
+    cip_code: Mapped[str | None] = mapped_column(ForeignKey("cip_programs.code"))
     onet_code: Mapped[str | None] = mapped_column(ForeignKey("onet_occupations.code"))
     soc_major: Mapped[str | None] = mapped_column(ForeignKey("soc_major_groups.code"))
     method: Mapped[str] = mapped_column(String(20), nullable=False)          # quy_tac | exact_title | llm | …
     needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     n_learners: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    __table_args__ = (UniqueConstraint("kind", "key", name="uq_taxonomy_alias"),)
-
-
-class ProfileSkill(Base):
-    __tablename__ = "profile_skills"
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    # (NGỪNG DÙNG) Bảng giữ lại để không phải migration phá hủy; API/UI không còn đọc/ghi.
-    # - current: kỹ năng tự khai báo -> thay bằng Knowledge & Skills tổng hợp từ ky_nang_dat_duoc của khóa đã học.
-    # - desired: "Skills to Develop" -> đã bỏ khỏi User Profile và phần giải thích gợi ý.
-    kind: Mapped[str] = mapped_column(String(10), nullable=False)  # desired | current
-    skill_name: Mapped[str] = mapped_column(String(200), nullable=False)
-    level: Mapped[str | None] = mapped_column(String(20))  # beginner | intermediate | advanced
-    __table_args__ = (UniqueConstraint("user_id", "kind", "skill_name", name="uq_profile_skill"),)
+    __table_args__ = (UniqueConstraint("kind", "key", name="uq_taxonomy_alias"),
+                      CheckConstraint("kind IN ('field', 'career')", name="ck_taxonomy_alias_kind"))
 
 
 class Course(Base):
@@ -188,7 +178,6 @@ class Course(Base):
     specialization: Mapped[str | None] = mapped_column(String(300))
     series: Mapped[str | None] = mapped_column(String(300))
     series_order: Mapped[int | None] = mapped_column(Integer)
-    selection_group: Mapped[str | None] = mapped_column(String(20))
     partner: Mapped[str | None] = mapped_column(String(300))
     instructors: Mapped[str | None] = mapped_column(String(1000))
     duration_hours: Mapped[float | None] = mapped_column(Float)
@@ -198,7 +187,6 @@ class Course(Base):
     enrollment_count: Mapped[int | None] = mapped_column(Integer)
     learners_in_data: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     in_specialization: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    embedding_text: Mapped[str | None] = mapped_column(Text())
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=NOW)
     __table_args__ = (Index("ix_courses_level", "level"), Index("ix_courses_series", "series", "series_order"))
@@ -215,7 +203,8 @@ class CourseSkill(Base):
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True)
     skill_id: Mapped[int] = mapped_column(ForeignKey("skills.id", ondelete="CASCADE"), primary_key=True)
     kind: Mapped[str] = mapped_column(String(10), primary_key=True)  # gained | required
-    __table_args__ = (Index("ix_course_skills_skill", "skill_id", "kind"),)
+    __table_args__ = (Index("ix_course_skills_skill", "skill_id", "kind"),
+                      CheckConstraint("kind IN ('gained', 'required')", name="ck_course_skill_kind"))
 
 
 class CourseCategory(Base):
@@ -223,18 +212,8 @@ class CourseCategory(Base):
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True)
     kind: Mapped[str] = mapped_column(String(10), primary_key=True)  # domain | subdomain
     name: Mapped[str] = mapped_column(String(150), primary_key=True)
-    __table_args__ = (Index("ix_course_categories_name", "kind", "name"),)
-
-
-class CourseEmbedding(Base):
-    __tablename__ = "course_embeddings"
-    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True)
-    model_name: Mapped[str] = mapped_column(String(100), primary_key=True)
-    dim: Mapped[int] = mapped_column(Integer, nullable=False)
-    vector: Mapped[np.ndarray] = mapped_column(Vector(EMBED_DIM), nullable=False)  # pgvector vector(1024), chuẩn hóa L2
-    norm: Mapped[float] = mapped_column(Float, nullable=False)
-    artifact_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=NOW)
+    __table_args__ = (Index("ix_course_categories_name", "kind", "name"),
+                      CheckConstraint("kind IN ('domain', 'subdomain')", name="ck_course_category_kind"))
 
 
 class Interaction(Base):
@@ -254,7 +233,14 @@ class Interaction(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=NOW)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=NOW, onupdate=NOW)
     __table_args__ = (UniqueConstraint("user_id", "course_id", name="uq_interaction_user_course"),
-                      Index("ix_interactions_course", "course_id"))
+                      Index("ix_interactions_course", "course_id"),
+                      CheckConstraint(_in("status", INTERACTION_STATUSES), name="ck_interaction_status"),
+                      CheckConstraint("source IN ('dataset', 'web')", name="ck_interaction_source"),
+                      # cf = lượt bổ sung từ dữ liệu huấn luyện CF (scripts/migrate_cf_history.py); web: NULL
+                      CheckConstraint("dataset_split IS NULL OR dataset_split IN ('train', 'val', 'test', 'cf')",
+                                      name="ck_interaction_split"),
+                      # 0 = lượt của bộ dữ liệu không có đánh giá sao
+                      CheckConstraint("rating IS NULL OR rating BETWEEN 0 AND 5", name="ck_interaction_rating"))
 
 
 class SavedCourse(Base):
@@ -279,8 +265,8 @@ class RecommendationRun(Base):
     __tablename__ = "recommendation_runs"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    preset: Mapped[str] = mapped_column(String(30), nullable=False)
-    weights: Mapped[str] = mapped_column(String(400), nullable=False)
+    preset: Mapped[str] = mapped_column(String(30), nullable=False)          # chế độ (mode) của lần gợi ý
+    weights: Mapped[dict] = mapped_column(JSONB, nullable=False)            # trọng số từng thành phần
     n_history: Mapped[int] = mapped_column(Integer, nullable=False)
     n_candidates: Mapped[int] = mapped_column(Integer, nullable=False)
     has_profile_vector: Mapped[bool] = mapped_column(Boolean, nullable=False)
@@ -298,34 +284,22 @@ class RecommendationItem(Base):
     rank: Mapped[int] = mapped_column(Integer, primary_key=True)
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), nullable=False)
     score: Mapped[float] = mapped_column(Float, nullable=False)
-    components: Mapped[str] = mapped_column(String(1000), nullable=False)  # JSON đóng góp từng thành phần
-
-
-class ModelRegistry(Base):
-    __tablename__ = "model_registry"
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    name: Mapped[str] = mapped_column(String(50), nullable=False)
-    version: Mapped[str] = mapped_column(String(30), nullable=False)
-    file_name: Mapped[str] = mapped_column(String(200), nullable=False)
-    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
-    info: Mapped[str | None] = mapped_column(Text())
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=NOW)
-    __table_args__ = (UniqueConstraint("name", "version", name="uq_model_version"),)
+    components: Mapped[dict] = mapped_column(JSONB, nullable=False)  # đóng góp (trọng số × z) của từng thành phần
 
 
 # ====================================================================== lưu trữ vector cho mô hình lai (docs/VECTOR_DB.md)
-# Phương pháp: Lai CombSUM · CF + từ vựng + ngữ nghĩa (DaiDien_MoHinh.ipynb). Mỗi KEY của khóa học / hồ sơ là một CHUNK
-# riêng (chỉ giữ giá trị), mã hóa riêng → so chunk × chunk (36 ô + ô hồ sơ), ghép bằng hệ số hồi quy logistic.
+# Phương pháp: lai công thức λ · Markov + từ vựng BM25 + ngữ nghĩa BGE-M3 (BaoCao54_Final_can_bang.ipynb, mục 3b). Mỗi KEY
+# của khóa học / hồ sơ là một CHUNK riêng (chỉ giữ giá trị), mã hóa riêng → so chunk × chunk (36 ô lịch sử + 18 ô hồ sơ),
+# ghép 54 ô bằng XGBoost LambdaMART.
 COURSE_CHUNK_KEYS = ("title", "skills", "learn", "prereq", "description", "syllabus")
-PROFILE_CHUNK_KEYS = ("field", "career", "interests", "career_desc")
-_in = lambda col, keys: f"{col} IN ({', '.join(repr(k) for k in keys)})"  # noqa: E731
+PROFILE_CHUNK_KEYS = ("field", "career", "interests")
 
 
 class EmbeddingModel(Base):
     """Danh mục mô hình mã hóa: mỗi vector lưu kèm model_id → nhiều mô hình / số chiều cùng tồn tại, không lẫn."""
     __tablename__ = "embedding_models"
     id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=True)
-    name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)          # intfloat/e5-base-v2
+    name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)          # BAAI/bge-m3
     dim: Mapped[int] = mapped_column(Integer, nullable=False)                            # 768
     text_prefix: Mapped[str] = mapped_column(String(40), nullable=False, default="")    # 'query: '
     max_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -345,7 +319,7 @@ class RecModelVersion(Base):
     bm25_b: Mapped[float] = mapped_column(Float, nullable=False)
     vocab_size: Mapped[int] = mapped_column(Integer, nullable=False)
     tokenizer: Mapped[dict] = mapped_column(JSONB, nullable=False)       # tham số CountVectorizer (TOK_CH)
-    config: Mapped[dict] = mapped_column(JSONB, nullable=False)          # BPR/NCF đã chọn, thành phần lai, dữ liệu…
+    config: Mapped[dict] = mapped_column(JSONB, nullable=False)          # công thức λ (μ, β), 2 mô hình XGBoost, NCF, catalog…
     metrics: Mapped[dict] = mapped_column(JSONB, nullable=False)         # val / test từng phương pháp + KTC 95%
     artifact_dir: Mapped[str] = mapped_column(String(300), nullable=False)
     artifact_sha256: Mapped[dict] = mapped_column(JSONB, nullable=False)
@@ -401,7 +375,7 @@ class CourseChunkLexical(Base):
 
 
 class LearnerProfileChunk(Base):
-    """Chunk hồ sơ người học (ngành, mục tiêu nghề, sở thích, mô tả nghề O*NET) – dựng lại khi hồ sơ đổi."""
+    """Chunk hồ sơ người học: field (định nghĩa CIP), career (mô tả nghề O*NET), interests – dựng lại khi hồ sơ đổi."""
     __tablename__ = "learner_profile_chunks"
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     chunk_key: Mapped[str] = mapped_column(String(12), primary_key=True)
@@ -426,8 +400,8 @@ class LearnerProfileChunkEmbedding(Base):
 
 
 class FusionWeight(Base):
-    """Hệ số hồi quy logistic ghép các ô (36 ô lịch sử + ô hồ sơ) của từ vựng / ngữ nghĩa – học trên val.
-    Lưu trong DB để giải thích được: đóng góp của ô p cho khóa i = coef_p · z_p(i)."""
+    """Độ quan trọng (total gain của XGBoost, chuẩn hóa tổng = 1) của từng ô trong 54 ô (36 ô lịch sử + 18 ô hồ sơ)
+    của từ vựng / ngữ nghĩa – cột coef giữ tên cũ. Đóng góp của ô cho TỪNG khóa tính bằng SHAP lúc phục vụ."""
     __tablename__ = "fusion_weights"
     model_version_id: Mapped[int] = mapped_column(ForeignKey("rec_model_versions.id", ondelete="CASCADE"), primary_key=True)
     family: Mapped[str] = mapped_column(String(10), primary_key=True)        # lexical | semantic
@@ -452,13 +426,13 @@ FK_INDEXES = (
     Index("ix_recitems_course", RecommendationItem.course_id),
     Index("ix_learner_profiles_soc_major", LearnerProfile.career_soc_major),
     Index("ix_onet_occupations_major", OnetOccupation.soc_major),
-    Index("ix_taxonomy_aliases_isced", TaxonomyAlias.isced_code),
+    Index("ix_taxonomy_aliases_cip", TaxonomyAlias.cip_code),
     Index("ix_taxonomy_aliases_onet", TaxonomyAlias.onet_code),
     Index("ix_taxonomy_aliases_major", TaxonomyAlias.soc_major),
     Index("ix_rec_model_versions_em", RecModelVersion.embedding_model_id),
     Index("ix_lpce_model", LearnerProfileChunkEmbedding.model_id),
     # trước đây chỉ tạo trong scripts/migrate_taxonomy.py, migrate_hybrid.py → nay khai báo để init_db / schema.sql đủ
-    Index("ix_learner_profiles_isced", LearnerProfile.field_isced_code),
+    Index("ix_learner_profiles_cip", LearnerProfile.field_cip_code),
     Index("ix_learner_profiles_onet", LearnerProfile.career_onet_code),
     Index("ix_course_chunks_key", CourseChunk.chunk_key),
     Index("ix_cce_model", CourseChunkEmbedding.model_id),

@@ -12,7 +12,6 @@ const Courses = lazy(() => import('@/pages/Courses'))
 const CourseDetail = lazy(() => import('@/pages/CourseDetail'))
 const Recommendations = lazy(() => import('@/pages/Recommendations'))
 const History = lazy(() => import('@/pages/History'))
-const Insights = lazy(() => import('@/pages/Insights'))
 const Admin = lazy(() => import('@/pages/Admin'))
 const NotFound = lazy(() => import('@/pages/NotFound'))
 
@@ -48,7 +47,6 @@ export default function App() {
           <Route path="/profile" element={<Profile />} />
           <Route path="/recommendations" element={<Recommendations />} />
           <Route path="/history" element={<History />} />
-          <Route path="/insights" element={<Insights />} />
           <Route path="/admin" element={<RequireAuth admin><Admin /></RequireAuth>} />
           <Route path="/courses" element={<MaybeApp><Courses /></MaybeApp>} />
           <Route path="/courses/:id" element={<MaybeApp><CourseDetail /></MaybeApp>} />

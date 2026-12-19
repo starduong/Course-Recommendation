@@ -40,7 +40,8 @@ def history(db: Session, user_id: int) -> list[tuple[str, str]]:
     rows = db.execute(select(M.Course.course_key, M.Interaction.interaction_date)
                       .join(M.Course, M.Course.id == M.Interaction.course_id)
                       .where(M.Interaction.user_id == user_id,
-                             M.Interaction.status.in_(M.LEARNED_STATUSES))).all()
+                             M.Interaction.status.in_(M.LEARNED_STATUSES))
+                      .order_by(M.Interaction.interaction_date, M.Interaction.id)).all()   # cùng ngày → thứ tự ghi (như build / Markov)
     return [(k, d.isoformat()) for k, d in rows]
 
 
@@ -103,7 +104,6 @@ def serialize(db: Session, user: M.User) -> dict:
     return {
         "field_of_study": p.field_of_study, "interests": split_list(p.interests), "career_goal": p.career_goal,
         "taxonomy": taxonomy_service.profile_view(db, p),
-        "learning_history_note": p.learning_history_note,
         "knowledge": know,
         "onboarding_completed": p.onboarding_completed, "profile_text": profile_text(p.field_of_study, p.interests, p.career_goal) or None,
         **_chunk_status(db, user.id),
@@ -115,24 +115,22 @@ def serialize(db: Session, user: M.User) -> dict:
 
 def update(db: Session, user: M.User, data: ProfileIn) -> dict:
     p = get_or_create(db, user)
-    # Ngành → ISCED-F 2013, mục tiêu → O*NET-SOC 2019: lỗi 422 nếu không thuộc danh mục (không ghi gì)
-    taxonomy_service.apply_field(db, p, data.field_isced_code, data.field_of_study, data.field_input, data.field_match)
+    # Ngành → CIP 2020, mục tiêu → O*NET-SOC 2019: lỗi 422 nếu không thuộc danh mục (không ghi gì)
+    taxonomy_service.apply_field(db, p, data.field_cip_code, data.field_of_study, data.field_input, data.field_match)
     taxonomy_service.apply_career(db, p, data.career_onet_code, data.career_soc_major, data.career_goal,
                                   data.career_input, data.career_match)
     p.interests = "; ".join(data.interests) or None
-    p.learning_history_note = (data.learning_history_note or "").strip() or None
     if data.onboarding_completed is not None:
         p.onboarding_completed = data.onboarding_completed
-    p.profile_text = profile_text(p.field_of_study, p.interests, p.career_goal) or None
     db.commit()
-    # chunk hồ sơ + vector e5-base-v2 cho mô hình lai (chỉ mã hóa chunk đã đổi). Bộ mã hóa chưa sẵn sàng →
+    # chunk hồ sơ + vector BGE-M3 cho mô hình lai (chỉ mã hóa chunk đã đổi). Bộ mã hóa chưa sẵn sàng →
     # chunk vẫn được lưu, vector sẽ được mã hóa ở lần gợi ý kế tiếp (hybrid_service.build_context).
     try:
         hybrid_service.sync_profile_chunks(db, user.id)
     except AppError as e:
         db.rollback()
         log.warning("Chưa mã hóa được chunk hồ sơ của user %s: %s", user.id, e.message)
-    log_event(db, user.id, "profile_update", detail=p.profile_text)
+    log_event(db, user.id, "profile_update", detail=profile_text(p.field_of_study, p.interests, p.career_goal) or None)
     return serialize(db, user)
 
 
@@ -150,8 +148,8 @@ def _chunk_status(db: Session, user_id: int) -> dict:
 
 
 def representation(db: Session, user: M.User) -> dict:
-    """Biểu diễn hồ sơ của mô hình lai: mỗi trường là một chunk, mã hóa riêng bằng e5-base-v2; khóa gần nhất theo phần
-    ngữ nghĩa-hồ sơ của engine (Σ coef·z các ô chunk hồ sơ × chunk khóa)."""
+    """Biểu diễn hồ sơ của mô hình lai: mỗi trường là một chunk, mã hóa riêng bằng BGE-M3; khóa gần nhất theo trung bình
+    cosine giữa các chunk hồ sơ và 6 chunk của khóa (engine.profile_similarity)."""
     from recsys.hybrid import config as HC
     from recsys.hybrid.engine import HybridContext
     texts, vecs = hybrid_service.sync_profile_chunks(db, user.id)
@@ -160,8 +158,9 @@ def representation(db: Session, user: M.User) -> dict:
     if not vecs:
         return {**base, "has_vector": False, "dim": 0, "norm": 0.0, "preview": [], "nearest": [], "chunks": []}
     eng = hybrid_service.hybrid_runtime.engine(db)
-    X = eng.compute(HybridContext(profile_chunks=texts, profile_vecs=vecs))
-    sem = np.sum([f["coef"] * z for f, z, _ in X["rows"]["semantic"] if f["side"] == "profile" and texts.get(f["q"])], 0)
+    sem = eng.profile_similarity(HybridContext(profile_chunks=texts, profile_vecs=vecs))
+    if sem is None:
+        return {**base, "has_vector": False, "dim": 0, "norm": 0.0, "preview": [], "nearest": [], "chunks": []}
     top = np.argsort(-sem)[:8]
     by_idx = courses_by_index(db, top)
     first = next(iter(vecs.values()))

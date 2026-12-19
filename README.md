@@ -1,44 +1,41 @@
 # CourseRec AI – Hệ thống gợi ý khóa học cá nhân hóa dựa trên biểu diễn ngữ nghĩa
 
 Ứng dụng web hoàn chỉnh cho đồ án tốt nghiệp *"Nghiên cứu và xây dựng hệ thống gợi ý khóa học cá nhân hóa dựa trên biểu diễn ngữ nghĩa"*.
-Gợi ý dùng **Lai CombSUM · CF + từ vựng + ngữ nghĩa** (theo `DaiDien_MoHinh.ipynb`, **đã bỏ Markov** theo yêu cầu 07/12/2026).
-Tài liệu giới thiệu toàn bộ hệ thống: [INTRO.md](INTRO.md) · phương pháp: [docs/HYBRID_RECOMMENDER.md](docs/HYBRID_RECOMMENDER.md).
+Gợi ý dùng **công thức λ · Markov + BGE-M3 + BM25** theo mục 3b của `BaoCao54_Final_can_bang.ipynb`; **NCF** là chế độ CF
+riêng. Phương pháp và kết quả: [docs/HYBRID_RECOMMENDER.md](docs/HYBRID_RECOMMENDER.md).
 
-> **Catalog 4.014 khóa (08/12/2026):** 178 khóa của `data_Final` + 3.836 khóa tiếng Anh phổ biến nhất (theo số review đã
-> crawl). `DATA_DIR=../../data_app_4k`. Lượt học vẫn chỉ có trên 178 khóa cũ → khóa mới được gợi ý nhờ từ vựng / ngữ nghĩa /
-> hồ sơ, điểm BPR/NCF trung lập. Cách làm, kết quả đo, ảnh hưởng lưu trữ: [docs/CATALOG_4K.md](docs/CATALOG_4K.md).
-> **08/12/2026:** tầng xếp hạng 2 (Learning-to-Rank) đã thử nhưng **không phục vụ** trên 4.014 khóa, MMR đang bật – [docs/RANKER.md](docs/RANKER.md). Ngành / nghề chỉ nhận giá trị trong danh mục; chunk nghề = mô tả O*NET; gợi ý có luật chuỗi, kỹ năng đầu vào, cấp độ – [docs/RECOMMENDATION_RULES.md](docs/RECOMMENDATION_RULES.md).
+> **Dữ liệu:** catalog **4.114 khóa** (278 khóa của notebook, gồm 100 khóa Udemy, + 3.836 khóa tiếng Anh). Có 20.544 người
+> học dataset; lượt học trong DB gồm cả 21.413 lượt CF nhập từ `data_cf_4114`, nên **NCF và DB dùng cùng lịch sử** (không
+> gợi ý lại khóa đã học). Chi tiết: [docs/CATALOG_4K.md](docs/CATALOG_4K.md).
+> Ngành / nghề chỉ nhận giá trị trong danh mục CIP 2020 / O*NET; chunk ngành = định nghĩa CIP, chunk nghề = mô tả O*NET; gợi ý có luật chuỗi, kỹ năng đầu
+> vào (luật chỉ loại khóa, thứ tự = điểm giảm dần): [docs/RECOMMENDATION_RULES.md](docs/RECOMMENDATION_RULES.md).
 
 ```mermaid
 flowchart LR
-  UP["User Profile<br/>3 chunk: ngành · mục tiêu nghề (mô tả O*NET) · sở thích"] --> LEX & SEM
-  LH["Learning History<br/>Completed / In Progress"] --> CF & LEX & SEM
-  subgraph CF["Collaborative Filtering"]
-    IK["ItemKNN"]
-    BP["BPR-MF"]
-    NC["NCF (NeuMF)"]
-  end
-  LEX["Từ vựng<br/>BM25 · 36 cặp chunk + hồ sơ"]
-  SEM["Ngữ nghĩa<br/>e5-base-v2 · 36 cặp chunk + hồ sơ"]
-  CF --> CS["CombSUM<br/>Σ z-score, trọng số bằng nhau"]
-  LEX --> CS
-  SEM --> CS
-  CS --> RR["Re-ranking<br/>chuỗi · kỹ năng đầu vào · cấp độ"] --> TOP["Top-K + bằng chứng"]
+  UP["User Profile<br/>3 chunk: ngành · sở thích · mục tiêu nghề (mô tả O*NET)"] --> LEX & SEM
+  LH["Learning History<br/>Completed / In Progress"] --> MK & LEX & SEM & NC
+  MK["Markov bậc 1<br/>đếm từ bảng interactions"]
+  LEX["BM25<br/>54 ô chunk → XGBoost"]
+  SEM["BGE-M3<br/>54 ô chunk → XGBoost"]
+  MK --> F["Công thức λ<br/>λ·Markov + (1−λ)·[β·BGE-M3 + (1−β)·BM25]"]
+  LEX --> F
+  SEM --> F
+  NC["NCF (NeuMF)<br/>chế độ CF riêng"] -.-> RR
+  F --> RR["Lọc (chỉ loại khóa)<br/>chuỗi · kỹ năng đầu vào"] --> TOP["Top-K + bằng chứng (SHAP)"]
 ```
 
-| Thành phần | Họ | Cách tính | Trọng số |
-|---|---|---|---|
-| ItemKNN | CF | cosine đồng xuất hiện giữa khóa, theo lịch sử (0,5^k) | 1 |
-| BPR-MF | CF | f = 64, chọn trên val; người mới: fold-in | 1 |
-| NCF (NeuMF) | CF | f = 64, chọn trên val; người mới: fold-in | 1 |
-| Từ vựng | CBF | BM25 trên 6 chunk khóa: 36 cặp + 24 cặp hồ sơ, ghép bằng hồi quy logistic | 1 |
-| Ngữ nghĩa | CBF | e5-base-v2 trên cùng các cặp chunk, hồi quy logistic | 1 |
+| Thành phần | Cách tính | Vai trò |
+|---|---|---|
+| Markov bậc 1 | Xác suất chuyển khóa → khóa, đếm từ `interactions`, trọng số gần đây 0,5^k | λ_u = n_u/(n_u+μ), μ = 50 |
+| BM25 · 54 ô | 6 chunk khóa: 36 ô lịch sử + 18 ô hồ sơ, ghép bằng XGBoost LambdaMART | (1−λ_u)·(1−β), β = 0,5 (chọn trên val, trùng notebook) |
+| BGE‑M3 · 54 ô | `BAAI/bge-m3` (1.024 chiều) trên cùng 54 ô, XGBoost | (1−λ_u)·β |
+| NCF (NeuMF) | sampled softmax, f = 128, huấn luyện trên Kaggle cho 4.114 khóa; người mới: fold-in | chế độ `cf` |
 
-- Kết quả trên dữ liệu ứng dụng (test, 14.237 người): **nDCG@10 = 0,5902, HR@10 = 0,7704, MRR = 0,5399**; hơn CF
-  (+0,012) và từng mô hình riêng (khoảng tin cậy 95%). Bỏ Markov làm nDCG@10 giảm 0,031 so với bản có Markov.
+- Kết quả test (20.544 người, 278 khóa): **hybrid λ nDCG@10 = 0,5507**, HR@10 = 0,7004, MRR = 0,5130. Hybrid hơn Markov
+  (+0,011), trọng số cố định (+0,005), BM25 (+0,050) và BGE‑M3 (+0,050); cả bốn so sánh có KTC 95% không chứa 0.
+- Đã kiểm chứng build ↔ phục vụ ↔ DB: [docs/HYBRID_RECOMMENDER.md](docs/HYBRID_RECOMMENDER.md) §5.
 - Vector lưu theo chunk trong PostgreSQL + pgvector: [docs/VECTOR_DB.md](docs/VECTOR_DB.md).
-- 4 chế độ trên giao diện: Hybrid · CF · Lexical · Semantic + so sánh 4 danh sách cạnh nhau.
-- Chức năng Semantic Search (trang `/search`) đã gỡ ngày 07/12/2026; thanh tìm kiếm trên header lọc danh mục khóa học.
+- 5 chế độ trên giao diện: Hybrid · CF · Markov · Lexical · Semantic, kèm so sánh các danh sách cạnh nhau.
 
 **User Profile:**
 
@@ -51,12 +48,12 @@ app/
 ├── run.bat / stop.bat  Chạy / dừng cả backend + frontend
 ├── backend/            FastAPI + SQLAlchemy + AI engine
 │   ├── app/            core (config, security, logging, errors) · db (models) · api/routes · services
-│   ├── recsys/         hybrid/ = mô hình lai (CF, BM25 chunk, e5 chunk, CombSUM); engine.py = chỉ mục tìm kiếm
-│   ├── scripts/        init_db · import_data · build_artifacts · build_hybrid · migrate_* · manual_rec_test
-│   ├── artifacts/      embedding bge-m3 (tìm kiếm) · hybrid/<phiên bản>/ BPR-MF + NCF · manifest (sha256)
-│   ├── backups/        backup của manual test (git-ignored)
+│   ├── recsys/         hybrid/ = công thức λ (Markov, BM25/BGE-M3 54 ô + XGBoost, NCF); encoder.py = bge-m3 dùng chung (tra cứu ngành / nghề)
+│   ├── scripts/        init_db · import_data · migrate_* · build_hybrid · extend_hybrid_catalog · publish_cf_kaggle · …
+│   ├── artifacts/      taxonomy_*.npy · hybrid/<phiên bản>/ xgb_*.json + ncf.pt + manifest (sha256) · cache/
+│   ├── backups/        backup của các script migrate (git-ignored)
 │   └── tests/          pytest: unit (engine) + integration (API ↔ PostgreSQL/pgvector ↔ engine)
-├── frontend/           React 18 + TypeScript + Tailwind + React Query + Recharts
+├── frontend/           React 18 + TypeScript + Tailwind + React Query
 ├── database/schema.sql DDL PostgreSQL + pgvector (sinh từ models)
 └── docs/               ARCHITECTURE · DATABASE · API · VECTOR_DB · HYBRID_RECOMMENDER · TAXONOMY · DEMO · RECOMMENDATION_MANUAL_TEST · openapi.json
 ```
@@ -98,23 +95,26 @@ npm install
    Script cài Visual Studio Build Tools (C++) nếu máy chưa có, build pgvector **v0.8.7** chính thức từ `github.com/pgvector/pgvector`, rồi copy vào `C:\Program Files\PostgreSQL\17`.
 2. Khai báo kết nối trong `backend/.env`: `DB_HOST`, `DB_PORT` (5432), `DB_NAME` (`courserec`), `DB_USER`, `DB_PASSWORD`. Có thể đặt `DATABASE_URL=postgresql+psycopg://...` để ghi đè.
 3. Tạo database, bật extension `vector` và tạo bảng: `python -m scripts.init_db`.
-4. Nếu đang có dữ liệu ở SQL Server cũ, chuyển toàn bộ (giữ nguyên ID) bằng `python -m scripts.migrate_from_mssql --source "<URL SQL Server>"`. Xem [docs/DATABASE.md](docs/DATABASE.md).
 
-## 4. Tạo artifacts AI và import dữ liệu (tái lập được)
+## 4. Import dữ liệu và xây mô hình lai (tái lập được)
 
-Các lệnh chạy trong `backend/`:
+Các lệnh chạy trong `backend/`, theo thứ tự:
 
 ```powershell
-.venv\Scripts\python -m scripts.build_artifacts            # embedding bge-m3 cho tìm kiếm (~8 phút CPU lần đầu)
-.venv\Scripts\python -m scripts.import_data                # khoảng 10 giây; --force để import lại
-.venv\Scripts\python -m scripts.migrate_taxonomy apply     # danh mục ISCED / O*NET + gán mã hồ sơ (docs/TAXONOMY.md)
-.venv\Scripts\python -m scripts.migrate_hybrid apply       # bảng vector theo chunk (docs/VECTOR_DB.md)
-.venv\Scripts\python -m scripts.build_hybrid               # mô hình lai: huấn luyện + đánh giá + ghi vector (~20 phút CPU)
+.venv\Scripts\python -m scripts.import_data                     # courses / users / interactions; --force để import lại
+.venv\Scripts\python -m scripts.migrate_taxonomy apply          # danh mục CIP 2020 / O*NET + gán mã hồ sơ (docs/TAXONOMY.md)
+.venv\Scripts\python -m scripts.migrate_hybrid apply            # bảng vector theo chunk (docs/VECTOR_DB.md)
+.venv\Scripts\python -m scripts.migrate_cf_history apply        # nhập lượt CF của data_cf_4114 để DB khớp với NCF
+.venv\Scripts\python -m scripts.encode_bge_m3_chunks            # vector BGE-M3 cho mọi chunk (bộ đệm; CPU ~6 giờ, chạy tiếp được)
+.venv\Scripts\python -m scripts.build_hybrid                    # học BM25/XGBoost/μ/β trên 278 khóa + đánh giá (~8 phút)
+.venv\Scripts\python -m scripts.extend_hybrid_catalog --from-build logs\hybrid_eval_<ts>.pkl   # xuất bản lên 4.114 khóa + kích hoạt
+.venv\Scripts\python -m scripts.backfill_profile_chunks         # chunk hồ sơ + vector BGE-M3 của mọi người học
+.venv\Scripts\python -m scripts.publish_cf_kaggle --src D:\DATN\data_cf_4114\ket_qua_kaggle   # thay NCF bằng bản Kaggle mới
 ```
 
-Dữ liệu nguồn nằm ở `DATA_DIR` (hiện là `D:\DATN\data_app_4k`, 4.014 khóa; trước đó `D:\DATN\data_Final`); các thư mục này
-chỉ được đọc, không bị sửa. Mở rộng catalog trên DB đang chạy (không import lại): `migrate_catalog apply` +
-`extend_hybrid_catalog` – xem [docs/CATALOG_4K.md](docs/CATALOG_4K.md).
+- `extend_hybrid_catalog` và `publish_cf_kaggle` đều có `--dry-run`; cả hai tạo phiên bản mới trong `rec_model_versions`,
+  phiên bản cũ vẫn còn để quay lại.
+- Dữ liệu nguồn nằm ở `DATA_DIR`; các thư mục này chỉ được đọc, không bị sửa.
 
 ## 5. Chạy hệ thống
 
@@ -131,7 +131,7 @@ chỉ được đọc, không bị sửa. Mở rộng catalog trên DB đang ch�
 | Loại | Đăng nhập |
 |---|---|
 | Admin | `ADMIN_EMAIL` / `ADMIN_PASSWORD` trong `.env` |
-| Người học từ bộ dữ liệu (14.237 người) | `learner<userId>@dataset.local` / `DEMO_PASSWORD`. Khi `ENV=development`, trang đăng nhập có nút đăng nhập nhanh |
+| Người học từ bộ dữ liệu (20.544 người) | `learner<userId>@dataset.local` / `DEMO_PASSWORD`. Khi `ENV=development`, trang đăng nhập có nút đăng nhập nhanh |
 | 3 tài khoản manual test | Xem `TEST_USER_n_ID` trong `backend/.env` và [docs/RECOMMENDATION_MANUAL_TEST.md](docs/RECOMMENDATION_MANUAL_TEST.md) |
 | Người dùng mới | Tự đăng ký để demo luồng cold start → User Profile → gợi ý |
 
@@ -143,7 +143,16 @@ Kịch bản kiểm thử:
 2. Chuyển khóa học cuối cùng của mỗi người từ Learned sang **Not Learned** (`interactions.status = not_learned`; bản ghi được giữ, có backup).
 3. Kiểm tra khóa đó có được gợi ý lại không.
 
-**Kết quả:** cả 3 khóa đều nằm trong Top-10, ở hạng **4, 1 và 1**.
+**Kết quả với công thức λ** (13/12/2026, phiên bản `hybrid-lambda-20261213-125022`):
+
+| Case | Khóa bị ẩn | Hạng trước tái xếp hạng | Top-10 | Lý do |
+|---|---|---:|---|---|
+| 1 | Foundations: Data, Data, Everywhere | 43 | Không | Ngoài Top-10, và bị luật kỹ năng đầu vào chặn (thiếu *Curiosity*) |
+| 2 | Make the Sale: Build, Launch, and Manage E-commerce Stores | 1 | **Hạng 1** | – |
+| 3 | Data Analysis with Python | **1** | Không | Mô hình xếp hạng 1, nhưng luật kỹ năng đầu vào chặn (thiếu *Jupyter*) |
+
+Mô hình xếp khóa đúng lên hạng 1 ở 2/3 case. Chỉ 1/3 case vào Top-10 sau tái xếp hạng, vì luật kỹ năng đầu vào yêu cầu
+phủ đủ 100% kỹ năng (`PREREQ_MIN_COVERAGE = 1.0`). Kết quả trước đây (hạng 4, 1, 1) là của phương pháp CombSUM cũ.
 
 ```powershell
 cd backend
@@ -157,7 +166,7 @@ Biến môi trường dùng cho manual test (chỉ chứa ID, không chứa secr
 
 | Biến | Ý nghĩa |
 |---|---|
-| `RECOMMENDATION_TEST_ENABLED` | Bật bảng *Manual Recommendation Test* ở Admin → System và lệnh `report` |
+| `RECOMMENDATION_TEST_ENABLED` | Bật lệnh `python -m scripts.manual_rec_test report` |
 | `RECOMMENDATION_TEST_TOP_N` | N của Top-N (mặc định 10) |
 | `TEST_USER_n_ID`, `TEST_USER_n_COURSE_ID` (n = 1..3) | `users.id` và `courses.id` của từng case |
 
@@ -166,7 +175,7 @@ Phân tích đầy đủ, gồm cả lưu ý về data leakage: [docs/RECOMMENDA
 ## 7. Kiểm thử
 
 ```powershell
-cd backend; .venv\Scripts\python -m pytest -q      # 83 test: engine lai, CF, BM25/e5 chunk, API, PostgreSQL + pgvector, User Profile, danh mục ISCED/O*NET, not_learned
+cd backend; .venv\Scripts\python -m pytest -q      # 82 test: công thức λ, Why this course, Markov, BM25/BGE-M3 54 ô, NCF fold-in, API, PostgreSQL + pgvector, User Profile, CIP/O*NET, not_learned
 cd frontend; npm run typecheck; npm run build
 ```
 
@@ -174,12 +183,12 @@ cd frontend; npm run typecheck; npm run build
 
 | Tài liệu | Nội dung |
 |---|---|
-| [INTRO.md](INTRO.md) | Giới thiệu toàn bộ hệ thống |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Kiến trúc, pipeline, tên model, User Profile, trạng thái học |
 | [docs/DATABASE.md](docs/DATABASE.md) | Sơ đồ quan hệ, mô tả bảng, cột ngừng dùng, index |
 | [docs/API.md](docs/API.md) | Danh sách endpoint, định dạng lỗi. Swagger tương tác tại `/docs` |
-| [docs/HYBRID_RECOMMENDER.md](docs/HYBRID_RECOMMENDER.md) | Lai CombSUM · CF + từ vựng + ngữ nghĩa và 3 mô hình đi kèm: luồng, bằng chứng giải thích, kết quả đánh giá |
-| [docs/VECTOR_DB.md](docs/VECTOR_DB.md) | Lưu trữ vector theo chunk (dense e5 + sparsevec BM25), hệ số ghép, phiên bản mô hình |
-| [docs/TAXONOMY.md](docs/TAXONOMY.md) | Ngành → ISCED-F 2013, mục tiêu nghề → O*NET-SOC 2019 |
+| [docs/HYBRID_RECOMMENDER.md](docs/HYBRID_RECOMMENDER.md) | Công thức λ · Markov + BGE-M3 + BM25, chế độ NCF: luồng, bằng chứng giải thích, kết quả đánh giá |
+| [docs/WHY_THIS_COURSE.md](docs/WHY_THIS_COURSE.md) | Panel "Why this course": từng con số tính ở đâu, ví dụ thật |
+| [docs/VECTOR_DB.md](docs/VECTOR_DB.md) | Lưu trữ vector theo chunk (dense BGE-M3 + sparsevec BM25), độ quan trọng 54 ô, phiên bản mô hình |
+| [docs/TAXONOMY.md](docs/TAXONOMY.md) | Ngành → CIP 2020, mục tiêu nghề → O*NET-SOC 2019 |
 | [docs/DEMO.md](docs/DEMO.md) | Kịch bản trình diễn trước hội đồng |
 | [docs/RECOMMENDATION_MANUAL_TEST.md](docs/RECOMMENDATION_MANUAL_TEST.md) | Manual test 3 tài khoản: kết quả, phân tích, hướng dẫn, rollback |

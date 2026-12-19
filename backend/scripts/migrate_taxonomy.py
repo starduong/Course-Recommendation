@@ -1,22 +1,33 @@
-"""Migration: ràng buộc Ngành → ISCED-F 2013 và Mục tiêu nghề → O*NET-SOC 2019 cho hồ sơ người học.
+"""Migration: ràng buộc Ngành → CIP 2020 và Mục tiêu nghề → O*NET-SOC 2019 cho hồ sơ người học.
 
     python -m scripts.migrate_taxonomy status                 # xem trạng thái (không ghi gì)
     python -m scripts.migrate_taxonomy apply                  # backup → tạo bảng danh mục → nạp dữ liệu → vector → gán mã
     python -m scripts.migrate_taxonomy apply --alt-vectors    # + mã hóa ~62 nghìn chức danh thay thế (≈70 phút CPU)
+    python -m scripts.migrate_taxonomy sync                   # chỉ đồng bộ văn bản hồ sơ theo mã (có backup)
     python -m scripts.migrate_taxonomy rollback               # khôi phục văn bản từ backup, gỡ cột + bảng danh mục
 
-Nguồn dữ liệu (backend/data/taxonomy/, chép từ D:/DATN/grouping):
-- isced_f_2013.csv               110 mã ISCED-F 2013 detailed (kèm 9999 Field unknown – không cho chọn)
-- onet_soc_2019_occupations.csv  1.016 nghề O*NET-SOC 2019 (db 31.0) + thứ bậc SOC
-- onet_job_titles.txt            Alternate Titles (O*NET 31.0)    ┐ chức danh thay thế, như notebook
-- onet_reported_titles.txt       Sample of Reported Titles        ┘
-- bang_tra_nganh.csv / bang_tra_muctieu.csv   kết quả notebook Kaggle (giá trị gốc → mã) → bảng taxonomy_aliases
+Nguồn dữ liệu (backend/data/taxonomy/):
+- CIPCode2020_nces.csv           file gốc NCES (https://nces.ed.gov/ipeds/cipcode/Files/CIPCode2020.csv)
+- cip_2020.csv                   2.325 mã 6 chữ số làm sạch từ file trên + thứ bậc family › series; selectable = false
+                                 cho mã "Reserved" và mã "Moved to" / "Deleted" (còn 2.143 mã chọn được)
+- nganh_cip.json                 bảng tra ngành → CIP của notebook BaoCao54_Final_can_bang (69 giá trị gốc)
+- onet_soc_2019_occupations.csv  1.016 nghề O*NET-SOC 2019 (O*NET 31.0, 08/2026) = 867 nghề chi tiết SOC 2018 (.00)
+                                 + 149 nghề con O*NET; nạp mã, tên, mô tả, nghề chi tiết SOC, nhóm lớn SOC (23)
+- onet_job_titles.txt            Job Titles (54.269 dòng, trước đây gọi là Alternate Titles)  ┐ chức danh thay thế,
+- onet_reported_titles.txt       Sample of Reported Titles (8.189 dòng)                      ┘ chỉ dùng để tra mã
+- mo_ta_nghe.json                bảng tra mục tiêu → nghề O*NET của notebook BaoCao54_Final_can_bang (67 giá trị gốc,
+                                 2.212/2.284 người) – ưu tiên trước mọi cách khớp khác, như nganh_cip.json.
+                                 Bảng tra gom nhóm cũ (Kaggle, LLM đoán) không dùng: notebook không lấy các dòng đó.
 
-Gán mã cho hồ sơ đã có:
-- Tài khoản dataset: GIỮ NGUYÊN văn bản gốc (vector User Profile phải khớp notebook), chỉ thêm mã + field_match.
-- Tài khoản web: khớp tất định được → đổi văn bản sang tên chuẩn; không khớp → giữ chữ cũ, chưa có mã
-  (giao diện yêu cầu chọn lại). Backup backups/taxonomy_migration_<ts>.json để rollback.
-Chạy lại nhiều lần vẫn an toàn (upsert, chỉ gán mã cho hồ sơ chưa có mã).
+Gán mã cho hồ sơ đã có (mọi tài khoản, dataset lẫn web):
+- backfill: tài khoản dataset – gán lại mã từ CHỮ GỐC (field_input / career_input) mỗi lần chạy, để mã luôn theo
+  bảng tra hiện hành; tài khoản web – chỉ gán mã cho giá trị chưa có mã.
+- sync_text: field_of_study / career_goal = TÊN CHUẨN của mã; chữ gốc chuyển sang field_input / career_input.
+  Chữ không khớp được → chuyển sang *_input, xóa khỏi field_of_study / career_goal (giao diện hiện ô chọn).
+  Mô hình không đổi: chunk hồ sơ lấy theo mã (định nghĩa CIP, mô tả O*NET), không lấy theo chữ.
+- add_checks: ck_profile_field_coded / ck_profile_career_onet / ck_profile_major_from_onet – có chữ thì phải có mã;
+  mục tiêu nghề luôn là 1 trong 1.016 nghề (nhóm SOC major chỉ suy từ mã nghề).
+Backup backups/taxonomy_migration_<ts>.json để rollback. Chạy lại nhiều lần vẫn an toàn.
 """
 from __future__ import annotations
 
@@ -45,18 +56,22 @@ from app.services import taxonomy_service as T  # noqa: E402
 log = logging.getLogger("migrate_taxonomy")
 DATA = ROOT / "data" / "taxonomy"
 BACKUP_DIR = ROOT / "backups"
-TABLES = [M.IscedField.__table__, M.SocMajorGroup.__table__, M.OnetOccupation.__table__, M.OnetAltTitle.__table__,
+TABLES = [M.CipProgram.__table__, M.SocMajorGroup.__table__, M.OnetOccupation.__table__, M.OnetAltTitle.__table__,
           M.TaxonomyAlias.__table__]
 NEW_COLUMNS = {
-    "field_isced_code": "VARCHAR(4) REFERENCES isced_fields(code)",
+    "field_cip_code": "VARCHAR(7) REFERENCES cip_programs(code)",
     "career_onet_code": "VARCHAR(10) REFERENCES onet_occupations(code)",
     "career_soc_major": "VARCHAR(7) REFERENCES soc_major_groups(code)",
     "field_input": "VARCHAR(255)", "career_input": "VARCHAR(255)",
     "field_match": "VARCHAR(20)", "career_match": "VARCHAR(20)",
 }
+OBSOLETE_CHECKS = ["ck_profile_career_coded"]          # cho phép "chỉ nhóm nghề" – đã bỏ
 CHECKS = {
-    "ck_profile_isced_known": "field_isced_code IS NULL OR field_isced_code <> '9999'",
+    "ck_profile_cip_format": "field_cip_code IS NULL OR field_cip_code ~ '^[0-9]{2}\\.[0-9]{4}$'",
     "ck_profile_onet_major": "career_onet_code IS NULL OR career_soc_major = left(career_onet_code, 2) || '-0000'",
+    "ck_profile_field_coded": "field_of_study IS NULL OR field_cip_code IS NOT NULL",
+    "ck_profile_career_onet": "career_goal IS NULL OR career_onet_code IS NOT NULL",
+    "ck_profile_major_from_onet": "career_soc_major IS NULL OR career_onet_code IS NOT NULL",
 }
 
 
@@ -70,9 +85,9 @@ def state() -> dict:
     with engine.connect() as c:
         out["row_counts"] = {t.name: c.execute(text(f"SELECT count(*) FROM {t.name}")).scalar()
                              for t in TABLES if t.name in tables}
-        if "isced_fields" in tables:
+        if "cip_programs" in tables:
             out["vectors"] = {
-                "isced": c.execute(text("SELECT count(*) FROM isced_fields WHERE vector IS NOT NULL")).scalar(),
+                "cip": c.execute(text("SELECT count(*) FROM cip_programs WHERE vector IS NOT NULL")).scalar(),
                 "onet_doc": c.execute(text("SELECT count(*) FROM onet_occupations WHERE vector_doc IS NOT NULL")).scalar(),
                 "onet_title": c.execute(text("SELECT count(*) FROM onet_occupations WHERE vector_title IS NOT NULL")).scalar(),
                 "alt_titles": c.execute(text("SELECT count(*) FROM onet_alt_titles WHERE vector IS NOT NULL")).scalar(),
@@ -80,15 +95,15 @@ def state() -> dict:
         if all(out["profile_columns"].values()):
             q = """SELECT u.is_dataset_user AS ds,
                           count(*) FILTER (WHERE p.field_of_study IS NOT NULL) AS field_text,
-                          count(*) FILTER (WHERE p.field_isced_code IS NOT NULL) AS field_code,
+                          count(*) FILTER (WHERE p.field_cip_code IS NOT NULL) AS field_code,
                           count(*) FILTER (WHERE p.career_goal IS NOT NULL) AS career_text,
                           count(*) FILTER (WHERE p.career_onet_code IS NOT NULL) AS career_onet,
-                          count(*) FILTER (WHERE p.career_onet_code IS NULL AND p.career_soc_major IS NOT NULL) AS career_major_only
+                          count(*) FILTER (WHERE p.career_input IS NOT NULL AND p.career_onet_code IS NULL) AS career_uncoded
                    FROM learner_profiles p JOIN users u ON u.id = p.user_id GROUP BY u.is_dataset_user"""
             out["profiles"] = {("dataset" if r.ds else "web"): {k: v for k, v in r._mapping.items() if k != "ds"}
                                for r in c.execute(text(q))}
             out["distinct_codes"] = {
-                "isced": c.execute(text("SELECT count(DISTINCT field_isced_code) FROM learner_profiles")).scalar(),
+                "cip": c.execute(text("SELECT count(DISTINCT field_cip_code) FROM learner_profiles")).scalar(),
                 "onet": c.execute(text("SELECT count(DISTINCT career_onet_code) FROM learner_profiles")).scalar(),
             }
     return out
@@ -106,7 +121,7 @@ def _tsv(name: str) -> list[dict]:
 
 
 def load_sources() -> dict:
-    isced = _csv("isced_f_2013.csv")
+    cip = _csv("cip_2020.csv")
     occ = _csv("onet_soc_2019_occupations.csv")
     codes = {r["onet_code"] for r in occ}
     # chức danh thay thế = Job Title + Short Title + Reported Job Title (như notebook, cell 12)
@@ -120,8 +135,9 @@ def load_sources() -> dict:
         if t:
             alt[(r["O*NET-SOC Code"], t.strip())] = None
     alts = [(c, t) for c, t in alt if c in codes and t and t.lower() not in ("n/a", "na", "none") and len(t) <= 255]
-    return {"isced": isced, "occ": occ, "alts": alts,
-            "map_field": _csv("bang_tra_nganh.csv"), "map_career": _csv("bang_tra_muctieu.csv")}
+    map_field = json.loads((DATA / "nganh_cip.json").read_text(encoding="utf-8"))
+    map_career_nb = json.loads((DATA / "mo_ta_nghe.json").read_text(encoding="utf-8"))
+    return {"cip": cip, "occ": occ, "alts": alts, "map_field": map_field, "map_career_nb": map_career_nb}
 
 
 # ---------------------------------------------------------------- lược đồ
@@ -130,10 +146,10 @@ def create_schema() -> None:
     with engine.begin() as c:
         for col, ddl in NEW_COLUMNS.items():
             c.execute(text(f"ALTER TABLE learner_profiles ADD COLUMN IF NOT EXISTS {col} {ddl}"))
-        for name, cond in CHECKS.items():
-            if not c.execute(text("SELECT 1 FROM pg_constraint WHERE conname = :n"), {"n": name}).scalar():
-                c.execute(text(f"ALTER TABLE learner_profiles ADD CONSTRAINT {name} CHECK ({cond})"))
-        c.execute(text("CREATE INDEX IF NOT EXISTS ix_learner_profiles_isced ON learner_profiles (field_isced_code)"))
+        # nhóm nhỏ / nhóm nghề SOC từng được suy bằng cách cắt mã – sai với SOC 2018 (113 / 460 thay vì 98 / 459) → bỏ
+        c.execute(text("ALTER TABLE onet_occupations DROP COLUMN IF EXISTS soc_broad"))
+        c.execute(text("ALTER TABLE onet_occupations DROP COLUMN IF EXISTS soc_minor"))
+        c.execute(text("CREATE INDEX IF NOT EXISTS ix_learner_profiles_cip ON learner_profiles (field_cip_code)"))
         c.execute(text("CREATE INDEX IF NOT EXISTS ix_learner_profiles_onet ON learner_profiles (career_onet_code)"))
     log.info("Lược đồ: %s + %d cột learner_profiles", ", ".join(t.name for t in TABLES), len(NEW_COLUMNS))
 
@@ -149,47 +165,54 @@ def _upsert(c, table, rows: list[dict], keys: list[str], batch: int = 2000) -> N
 def seed(src: dict) -> None:
     with engine.begin() as c:
         _upsert(c, M.SocMajorGroup.__table__, [{"code": f"{k}-0000", "name": v} for k, v in T.SOC_MAJOR.items()], ["code"])
-        _upsert(c, M.IscedField.__table__, [
-            {"code": r["isced_detailed"], "name": r["isced_detailed_ten"], "narrow_code": r["isced_narrow"],
-             "narrow_name": r["isced_narrow_ten"], "broad_code": r["isced_broad"], "broad_name": r["isced_broad_ten"],
-             "scope_hint": r["mo_ta_pham_vi_du_an"] or None, "selectable": r["isced_detailed"] != T.UNKNOWN_ISCED}
-            for r in src["isced"]], ["code"])
+        _upsert(c, M.CipProgram.__table__, [
+            {"code": r["code"], "title": r["title"], "definition": r["definition"], "series_code": r["series_code"],
+             "series_title": r["series_title"], "family_code": r["family_code"], "family_title": r["family_title"],
+             "action": r["action"] or None, "cross_references": r["cross_references"] or None,
+             "examples": r["examples"] or None, "selectable": r["selectable"] == "True"} for r in src["cip"]], ["code"])
         _upsert(c, M.OnetOccupation.__table__, [
             {"code": r["onet_code"], "title": r["onet_ten"], "description": r["mo_ta"] or None,
-             "soc_detailed": r["soc_detailed"], "soc_broad": r["soc_broad"], "soc_minor": r["soc_minor"],
-             "soc_major": r["soc_major"]} for r in src["occ"]], ["code"])
+             "soc_detailed": r["onet_code"][:7], "soc_major": r["onet_code"][:2] + "-0000"} for r in src["occ"]], ["code"])
         _upsert(c, M.OnetAltTitle.__table__, [{"onet_code": code, "title": t, "title_key": T.goal_key(t)}
                                               for code, t in src["alts"]], ["onet_code", "title"])
-        # bảng tra: quy ước dự án + kết quả notebook Kaggle (bỏ 9999 / không có đích nghề – không phải mã)
+        # bảng tra: quy ước dự án (CIP) + bảng tra ngành → CIP của notebook (nganh_cip.json)
+        n_by_text = dict(c.execute(text(
+            "SELECT p.field_of_study, count(*) FROM learner_profiles p JOIN users u ON u.id = p.user_id "
+            "WHERE u.is_dataset_user AND p.field_of_study IS NOT NULL GROUP BY 1")).all())
         alias: dict[tuple[str, str], dict] = {}
         for k, code in T.QUY_TAC_NGANH.items():
-            alias[("field", k)] = {"kind": "field", "key": k, "raw_example": None, "isced_code": code, "onet_code": None,
+            alias[("field", k)] = {"kind": "field", "key": k, "raw_example": None, "cip_code": code, "onet_code": None,
                                    "soc_major": None, "method": "quy_tac", "needs_review": False, "n_learners": 0}
-        for r in src["map_field"]:
-            k = T.nganh_key(r["nganh_goc"])
-            if not k or not r["isced_detailed"] or r["isced_detailed"] == T.UNKNOWN_ISCED:
+        for raw, v in src["map_field"].items():
+            k = T.nganh_key(raw)
+            if not k or not v.get("cip"):
                 continue
-            a = alias.setdefault(("field", k), {"kind": "field", "key": k, "raw_example": r["nganh_goc"][:255],
-                                                "isced_code": r["isced_detailed"], "onet_code": None, "soc_major": None,
-                                                "method": r["phuong_phap"] or "llm",
-                                                "needs_review": r["can_xem_lai"] == "True", "n_learners": 0})
-            a["n_learners"] += int(r["so_nguoi"] or 0)
-            a["raw_example"] = a["raw_example"] or r["nganh_goc"][:255]
-        for r in src["map_career"]:
-            k = T.goal_key(r["muc_tieu_goc"])
-            onet = r["onet_code"] or None
-            major = r["soc_major"] or None
-            if not k or not (onet or major):
-                continue
-            a = alias.setdefault(("career", k), {"kind": "career", "key": k[:255], "raw_example": r["muc_tieu_goc"][:255],
-                                                 "isced_code": None, "onet_code": onet,
-                                                 "soc_major": (onet[:2] + "-0000") if onet else major,
-                                                 "method": r["phuong_phap"] or "llm",
-                                                 "needs_review": r["can_xem_lai"] == "True", "n_learners": 0})
-            a["n_learners"] += int(r["so_nguoi"] or 0)
+            a = alias.setdefault(("field", k), {"kind": "field", "key": k, "raw_example": raw[:255], "cip_code": v["cip"],
+                                                "onet_code": None, "soc_major": None, "method": "notebook",
+                                                "needs_review": False, "n_learners": 0})
+            if a["cip_code"] != v["cip"]:
+                raise SystemExit(f"Quy ước dự án lệch bảng tra notebook: {raw!r} → {a['cip_code']} ≠ {v['cip']}")
+            a["n_learners"] += int(n_by_text.get(raw, 0))
+            a["raw_example"] = a["raw_example"] or raw[:255]
+        # mục tiêu: bảng tra notebook (mo_ta_nghe.json, theo TÊN nghề O*NET)
+        code_of = {r["onet_ten"]: r["onet_code"] for r in src["occ"]}
+        n_goal = dict(c.execute(text(
+            "SELECT COALESCE(p.career_input, p.career_goal), count(*) FROM learner_profiles p JOIN users u ON u.id = p.user_id "
+            "WHERE u.is_dataset_user AND COALESCE(p.career_input, p.career_goal) IS NOT NULL GROUP BY 1")).all())
+        for raw, v in src["map_career_nb"].items():
+            k, onet = T.goal_key(raw), code_of.get(v["ten"])
+            if not k or not onet:
+                raise SystemExit(f"Bảng tra nghề notebook: {raw!r} → {v['ten']!r} không có trong O*NET-SOC 2019")
+            a = alias.setdefault(("career", k), {"kind": "career", "key": k[:255], "raw_example": raw[:255], "cip_code": None,
+                                                 "onet_code": onet, "soc_major": onet[:2] + "-0000", "method": "notebook",
+                                                 "needs_review": False, "n_learners": 0})
+            if a["onet_code"] != onet:
+                raise SystemExit(f"Bảng tra nghề notebook mâu thuẫn: {raw!r} → {a['onet_code']} ≠ {onet}")
+            a["n_learners"] += int(n_goal.get(raw, 0))
+        c.execute(text("DELETE FROM taxonomy_aliases"))      # nạp lại trọn vẹn: không sót dòng của bảng tra cũ
         _upsert(c, M.TaxonomyAlias.__table__, list(alias.values()), ["kind", "key"])
-    log.info("Đã nạp: %d ISCED, %d SOC major, %d O*NET, %d chức danh thay thế, %d alias",
-             len(src["isced"]), len(T.SOC_MAJOR), len(src["occ"]), len(src["alts"]), len(alias))
+    log.info("Đã nạp: %d CIP, %d SOC major, %d O*NET, %d chức danh thay thế, %d alias",
+             len(src["cip"]), len(T.SOC_MAJOR), len(src["occ"]), len(src["alts"]), len(alias))
 
 
 # ---------------------------------------------------------------- vector bge-m3 (cache theo nội dung văn bản)
@@ -210,12 +233,12 @@ def _encode_cached(name: str, texts: list[str], batch_size: int = 32) -> np.ndar
 
 def encode_vectors(alt_vectors: bool) -> None:
     with SessionLocal() as db:
-        isced = db.execute(select(M.IscedField.code, M.IscedField.name, M.IscedField.narrow_name, M.IscedField.broad_name,
-                                  M.IscedField.scope_hint).where(M.IscedField.selectable.is_(True))
-                           .order_by(M.IscedField.code)).all()
-        E = _encode_cached("isced", [T.isced_doc(n, nn, bn, h) for _, n, nn, bn, h in isced])
-        for (code, *_), v in zip(isced, E):
-            db.get(M.IscedField, code).vector = v
+        cip = db.execute(select(M.CipProgram.code, M.CipProgram.title, M.CipProgram.series_title,
+                                M.CipProgram.family_title, M.CipProgram.definition)
+                         .where(M.CipProgram.selectable.is_(True)).order_by(M.CipProgram.code)).all()
+        E = _encode_cached("cip", [T.cip_doc(t, st, ft, d) for _, t, st, ft, d in cip])
+        for (code, *_), v in zip(cip, E):
+            db.get(M.CipProgram, code).vector = v
         occ = db.execute(select(M.OnetOccupation.code, M.OnetOccupation.title, M.OnetOccupation.description)
                          .order_by(M.OnetOccupation.code)).all()
         Ed = _encode_cached("onet_doc", [f"{t}. {d or ''}" for _, t, d in occ])
@@ -224,7 +247,7 @@ def encode_vectors(alt_vectors: bool) -> None:
             o = db.get(M.OnetOccupation, code)
             o.vector_doc, o.vector_title = vd, vt
         db.commit()
-        log.info("Vector: %d ISCED, %d O*NET (tên + mô tả, riêng tên)", len(isced), len(occ))
+        log.info("Vector: %d CIP, %d O*NET (tên + mô tả, riêng tên)", len(cip), len(occ))
         if not alt_vectors:
             return
         from app.services.ai_runtime import runtime
@@ -248,38 +271,87 @@ def encode_vectors(alt_vectors: bool) -> None:
 
 # ---------------------------------------------------------------- gán mã cho hồ sơ đã có
 def backfill() -> dict:
+    """Dataset: gán lại mã cho MỌI hồ sơ từ chữ gốc (*_input, hoặc chữ đang lưu nếu chưa có *_input).
+    Web: chỉ gán cho giá trị chưa có mã (người học đã tự chọn thì giữ nguyên)."""
     T.reset_index()
-    stats = {"field": {}, "career": {}}
+    stats: dict = {"field": {}, "career": {}}
+    count = lambda part, tag: stats[part].__setitem__(tag, stats[part].get(tag, 0) + 1)  # noqa: E731
     with SessionLocal() as db:
         ix = T.index(db)
-        rows = db.execute(select(M.LearnerProfile, M.User.is_dataset_user)
-                          .join(M.User, M.User.id == M.LearnerProfile.user_id)
-                          .where((M.LearnerProfile.field_of_study.is_not(None) & M.LearnerProfile.field_isced_code.is_(None)) |
-                                 (M.LearnerProfile.career_goal.is_not(None) & M.LearnerProfile.career_onet_code.is_(None)
-                                  & M.LearnerProfile.career_soc_major.is_(None)))).all()
-        for p, ds in rows:
+        for p, ds in db.execute(select(M.LearnerProfile, M.User.is_dataset_user)
+                                .join(M.User, M.User.id == M.LearnerProfile.user_id)).all():
             who = "dataset" if ds else "web"
-            if p.field_of_study and not p.field_isced_code:
-                m = T.resolve_field(ix, p.field_of_study)
-                tag = f"{who}:{m.method if m else 'unresolved'}"
-                stats["field"][tag] = stats["field"].get(tag, 0) + 1
-                if m:
-                    p.field_isced_code, p.field_input = m.isced_code, p.field_of_study
-                    p.field_match = "dataset_map" if ds else m.method
-                    if not ds:
-                        p.field_of_study = ix.isced[m.isced_code].name
-            if p.career_goal and not (p.career_onet_code or p.career_soc_major):
-                m = T.resolve_career(ix, p.career_goal)
-                tag = f"{who}:{m.method if m else 'unresolved'}"
-                stats["career"][tag] = stats["career"].get(tag, 0) + 1
-                if m:
-                    p.career_onet_code, p.career_soc_major, p.career_input = m.onet_code, m.soc_major, p.career_goal
-                    p.career_match = "dataset_map" if ds else (m.method if m.onet_code else "soc_major")
-                    if not ds:
-                        p.career_goal = ix.onet[m.onet_code].title if m.onet_code else ix.majors[m.soc_major]
+            # ---- ngành
+            if ds:
+                raw = p.field_input or p.field_of_study
+                if raw:
+                    m = T.resolve_field(ix, raw)
+                    count("field", f"dataset:{m.method if m else 'unresolved'}")
+                    p.field_input = raw
+                    p.field_cip_code, p.field_match = (m.cip_code, m.method) if m else (None, None)
+                    p.field_of_study = ix.cip[m.cip_code].title if m else None
+            elif p.field_of_study and not p.field_cip_code:
+                for t in [x for x in (p.field_input, p.field_of_study) if x]:
+                    m = T.resolve_field(ix, t)
+                    if m:
+                        p.field_cip_code, p.field_input, p.field_match = m.cip_code, t, m.method
+                        p.field_of_study = ix.cip[m.cip_code].title
+                        break
+                count("field", f"web:{m.method if m else 'unresolved'}")
+            # ---- mục tiêu nghề (luôn là 1 nghề O*NET)
+            if ds:
+                raw = p.career_input or p.career_goal
+                if raw:
+                    m = T.resolve_career(ix, raw)
+                    count("career", f"dataset:{m.method if m else 'unresolved'}")
+                    p.career_input = raw
+                    p.career_onet_code, p.career_soc_major, p.career_match = (
+                        (m.onet_code, m.soc_major, m.method) if m else (None, None, None))
+                    p.career_goal = ix.onet[m.onet_code].title if m else None
+            elif p.career_goal and not p.career_onet_code:
+                for t in [x for x in (p.career_input, p.career_goal) if x]:
+                    m = T.resolve_career(ix, t)
+                    if m:
+                        p.career_onet_code, p.career_soc_major, p.career_input = m.onet_code, m.soc_major, t
+                        p.career_match, p.career_goal = m.method, ix.onet[m.onet_code].title
+                        break
+                count("career", f"web:{m.method if m else 'unresolved'}")
         db.commit()
     log.info("Gán mã hồ sơ: ngành %s | mục tiêu %s", stats["field"], stats["career"])
     return stats
+
+
+def sync_text() -> dict:
+    """Văn bản hồ sơ = tên chuẩn của mã; chữ gốc giữ ở *_input; chữ không có mã → chuyển sang *_input."""
+    with engine.begin() as c:
+        n = {
+            "field_renamed": c.execute(text(
+                "UPDATE learner_profiles p SET field_input = COALESCE(p.field_input, p.field_of_study), field_of_study = cp.title "
+                "FROM cip_programs cp WHERE cp.code = p.field_cip_code AND p.field_of_study IS DISTINCT FROM cp.title")).rowcount,
+            "field_uncoded_cleared": c.execute(text(
+                "UPDATE learner_profiles SET field_input = COALESCE(field_input, field_of_study), field_of_study = NULL, "
+                "field_match = NULL WHERE field_cip_code IS NULL AND field_of_study IS NOT NULL")).rowcount,
+            "career_renamed": c.execute(text(
+                "UPDATE learner_profiles p SET career_input = COALESCE(p.career_input, p.career_goal), career_goal = o.title, "
+                "career_soc_major = o.soc_major FROM onet_occupations o WHERE o.code = p.career_onet_code "
+                "AND (p.career_goal IS DISTINCT FROM o.title OR p.career_soc_major IS DISTINCT FROM o.soc_major)")).rowcount,
+            "career_uncoded_cleared": c.execute(text(       # không có nghề cụ thể (kể cả hồ sơ cũ chỉ có nhóm SOC major)
+                "UPDATE learner_profiles SET career_input = COALESCE(career_input, career_goal), career_goal = NULL, "
+                "career_soc_major = NULL, career_match = NULL WHERE career_onet_code IS NULL "
+                "AND (career_goal IS NOT NULL OR career_soc_major IS NOT NULL)")).rowcount,
+        }
+    log.info("Đồng bộ văn bản hồ sơ: %s", n)
+    return n
+
+
+def add_checks() -> None:
+    with engine.begin() as c:
+        for name in OBSOLETE_CHECKS:
+            c.execute(text(f"ALTER TABLE learner_profiles DROP CONSTRAINT IF EXISTS {name}"))
+        for name, cond in CHECKS.items():
+            if not c.execute(text("SELECT 1 FROM pg_constraint WHERE conname = :n"), {"n": name}).scalar():
+                c.execute(text(f"ALTER TABLE learner_profiles ADD CONSTRAINT {name} CHECK ({cond})"))
+    log.info("Ràng buộc: %s", ", ".join(CHECKS))
 
 
 def backup() -> Path:
@@ -304,6 +376,8 @@ def apply(alt_vectors: bool, skip_vectors: bool) -> None:
     if not skip_vectors:
         encode_vectors(alt_vectors)
     backfill()
+    sync_text()
+    add_checks()
     from scripts.init_db import export_ddl
     export_ddl(ROOT.parent / "database" / "schema.sql")
     print(json.dumps(state(), ensure_ascii=False, indent=2))
@@ -313,14 +387,14 @@ def rollback(backup_file: str | None) -> None:
     files = sorted(BACKUP_DIR.glob("taxonomy_migration_*.json"))
     path = Path(backup_file) if backup_file else (files[0] if files else None)   # bản đầu tiên = trước lần apply đầu
     with engine.begin() as c:
+        for name in CHECKS:              # gỡ ràng buộc trước khi trả chữ cũ (có thể chưa có mã) về
+            c.execute(text(f"ALTER TABLE learner_profiles DROP CONSTRAINT IF EXISTS {name}"))
         if path and path.exists():
             rows = json.loads(path.read_text(encoding="utf-8"))["profiles"]
             for r in rows:
                 c.execute(text("UPDATE learner_profiles SET field_of_study = :f, career_goal = :g WHERE user_id = :u"),
                           {"f": r["field_of_study"], "g": r["career_goal"], "u": r["user_id"]})
             log.info("Khôi phục văn bản %d hồ sơ từ %s", len(rows), path.name)
-        for name in CHECKS:
-            c.execute(text(f"ALTER TABLE learner_profiles DROP CONSTRAINT IF EXISTS {name}"))
         for col in NEW_COLUMNS:
             c.execute(text(f"ALTER TABLE learner_profiles DROP COLUMN IF EXISTS {col}"))
         for t in reversed(TABLES):
@@ -330,7 +404,7 @@ def rollback(backup_file: str | None) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("action", choices=["status", "apply", "rollback"])
+    ap.add_argument("action", choices=["status", "apply", "sync", "rollback"])
     ap.add_argument("--alt-vectors", action="store_true", help="mã hóa cả chức danh thay thế (lâu)")
     ap.add_argument("--skip-vectors", action="store_true", help="không mã hóa (chỉ gợi ý theo chữ)")
     ap.add_argument("--backup-file", help="file backup dùng cho rollback (mặc định: bản sớm nhất)")
@@ -339,6 +413,13 @@ def main() -> None:
         print(json.dumps(state(), ensure_ascii=False, indent=2, default=str))
     elif a.action == "apply":
         apply(a.alt_vectors, a.skip_vectors)
+    elif a.action == "sync":
+        backup()
+        sync_text()
+        add_checks()
+        from scripts.init_db import export_ddl
+        export_ddl(ROOT.parent / "database" / "schema.sql")
+        print(json.dumps(state(), ensure_ascii=False, indent=2, default=str))
     else:
         rollback(a.backup_file)
 

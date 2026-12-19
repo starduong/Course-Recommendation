@@ -1,4 +1,4 @@
-"""Ràng buộc Ngành → ISCED-F 2013 và Mục tiêu nghề → O*NET-SOC 2019 (docs/TAXONOMY.md).
+"""Ràng buộc Ngành → CIP 2020 và Mục tiêu nghề → O*NET-SOC 2019 (docs/TAXONOMY.md).
 
 Yêu cầu: đã chạy `python -m scripts.migrate_taxonomy apply`.
 """
@@ -7,6 +7,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from sqlalchemy import text as sql_text
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect
 
@@ -15,7 +16,7 @@ from app.db.session import SessionLocal, engine, ping
 from app.main import app
 from app.services import taxonomy_service as T
 
-pytestmark = pytest.mark.skipif(not ping()[0] or "isced_fields" not in inspect(engine).get_table_names(),
+pytestmark = pytest.mark.skipif(not ping()[0] or "cip_programs" not in inspect(engine).get_table_names(),
                                 reason="DB chưa sẵn sàng hoặc chưa chạy migrate_taxonomy")
 
 
@@ -49,26 +50,48 @@ def test_nganh_key_matches_notebook(raw, key):
 
 
 def test_catalog_sizes(ix):
-    assert len(ix.isced) == 110 and sum(r.selectable for r in ix.isced.values()) == 109
-    assert not ix.isced["9999"].selectable
+    assert len(ix.cip) == 2325 and sum(r.selectable for r in ix.cip.values()) == 2143
+    assert not ix.cip["21.0101"].selectable                     # mã Reserved
+    assert all(ix.cip[c].selectable for c in T.QUY_TAC_NGANH.values())
     assert len(ix.onet) == 1016 and len(ix.majors) == 23
-    assert set(T.QUY_TAC_NGANH.values()) <= set(ix.isced)
+
+
+def test_rules_agree_with_notebook_map():
+    """Quy ước dự án không được lệch bảng tra ngành → CIP của notebook (nganh_cip.json)."""
+    import json
+    from pathlib import Path
+    nb = json.loads((Path(__file__).resolve().parents[1] / "data" / "taxonomy" / "nganh_cip.json").read_text("utf-8"))
+    for raw, v in nb.items():
+        k = T.nganh_key(raw)
+        if k in T.QUY_TAC_NGANH:
+            assert T.QUY_TAC_NGANH[k] == v["cip"], raw
+
+
+def test_every_notebook_field_resolves_to_notebook_code(ix):
+    import json
+    from pathlib import Path
+    nb = json.loads((Path(__file__).resolve().parents[1] / "data" / "taxonomy" / "nganh_cip.json").read_text("utf-8"))
+    for raw, v in nb.items():
+        m = T.resolve_field(ix, raw)
+        assert m and m.cip_code == v["cip"], (raw, m)
 
 
 # ---------------------------------------------------------------- khớp tất định
 @pytest.mark.parametrize("text,code,method", [
-    ("MBA", "0413", "rule"), ("Computer Science", "0613", "rule"), ("Data Science", "0688", "rule"),
-    ("Statistics", "0542", "rule"), ("0613", "0613", "code"),
+    ("MBA", "52.0201", "rule"), ("Computer Science", "11.0701", "rule"), ("Data Science", "30.7001", "rule"),
+    ("Statistics", "27.0501", "rule"), ("11.0701", "11.0701", "code"), ("110701", "11.0701", "code"),
+    ("Sustainable Development", "03.0104", "dataset_map"), ("Cognitive Science", "30.2501", "exact_name"),
+    ("Registered Nurse", "51.3801", "exact_name"),
 ])
 def test_resolve_field(ix, text, code, method):
     m = T.resolve_field(ix, text)
-    assert m and m.isced_code == code and m.method == method
+    assert m and m.cip_code == code and m.method == method, m
 
 
-def test_resolve_field_never_returns_unknown(ix):
-    for text in ("University", "Ph.D.", "dissertation", "9999", "qwzx unknown"):
+def test_resolve_field_never_returns_unselectable(ix):
+    for text in ("University", "Ph.D.", "dissertation", "21.0101", "01.1004", "Reserved", "qwzx unknown"):
         m = T.resolve_field(ix, text)
-        assert m is None or m.isced_code != "9999"
+        assert m is None or ix.cip[m.cip_code].selectable, (text, m)
 
 
 def test_resolve_career(ix):
@@ -76,9 +99,21 @@ def test_resolve_career(ix):
     assert m.method == "exact_title" and m.onet_code == "15-1252.00" and m.soc_major == "15-0000"
     m = T.resolve_career(ix, "15-2051")
     assert m.method == "code" and m.onet_code == "15-2051.00"
-    # câu tự do trong dữ liệu → bảng tra từ notebook Kaggle
-    m = T.resolve_career(ix, "new Data Scientist career")
-    assert m and m.method == "dataset_map" and m.onet_code == "15-2051.00"
+    # câu tự do trong dữ liệu → bảng tra mục tiêu của notebook (mo_ta_nghe.json)
+    m = T.resolve_career(ix, "IT professional development")
+    assert m and m.method == "dataset_map" and m.onet_code == "15-1232.00"
+    # câu mơ hồ ngoài bảng tra notebook → không tự gán (trước đây bảng Kaggle gán tới nhóm / nghề đoán)
+    assert T.resolve_career(ix, "apply to your work") is None
+
+
+def test_every_notebook_goal_resolves_to_notebook_occupation(ix):
+    """Như ngành: mọi mục tiêu gốc trong mo_ta_nghe.json ra đúng nghề notebook đã dùng làm mô tả."""
+    import json
+    from pathlib import Path
+    nb = json.loads((Path(__file__).resolve().parents[1] / "data" / "taxonomy" / "mo_ta_nghe.json").read_text("utf-8"))
+    for raw, v in nb.items():
+        m = T.resolve_career(ix, raw)
+        assert m and m.onet_code and ix.onet[m.onet_code].title == v["ten"], (raw, m)
 
 
 def test_alt_title_unique_only(ix):
@@ -94,18 +129,23 @@ def test_alt_title_unique_only(ix):
 
 # ---------------------------------------------------------------- API tìm ứng viên
 def test_search_endpoints(client):
-    r = client.get("/api/meta/taxonomy/isced/search", params={"q": "MBA", "semantic": False}).json()
-    assert r["items"][0]["code"] == "0413" and r["items"][0]["match"] == "rule"
-    assert all(it["code"] != "9999" for it in r["items"])
+    r = client.get("/api/meta/taxonomy/cip/search", params={"q": "MBA", "semantic": False}).json()
+    assert r["items"][0]["code"] == "52.0201" and r["items"][0]["match"] == "rule"
+    assert r["items"][0]["family_code"] == "52" and r["items"][0]["definition"]
+    r = client.get("/api/meta/taxonomy/cip/search", params={"q": "nursing", "semantic": False}).json()
+    assert all(it["code"].startswith(("51", "60")) or "nurs" in (it["title"] + it["definition"]).lower() for it in r["items"])
     r = client.get("/api/meta/taxonomy/onet/search", params={"q": "Software Developers", "semantic": False}).json()
     assert r["items"][0]["code"] == "15-1252.00" and r["items"][0]["match"] == "exact_title"
-    assert any(m["code"] == "15-0000" for m in r["soc_majors"])
-    assert len(client.get("/api/meta/taxonomy/isced").json()) == 109
+    assert "soc_majors" not in r                     # không còn lựa chọn "chỉ nhóm nghề"
+    fams = client.get("/api/meta/taxonomy/cip/families").json()
+    assert sum(f["n_programs"] for f in fams) == 2143 and all(len(f["code"]) == 2 for f in fams)
+    progs = client.get("/api/meta/taxonomy/cip", params={"family": "11"}).json()
+    assert progs and all(p["family_code"] == "11" and "definition" not in p for p in progs)
     assert len(client.get("/api/meta/taxonomy/soc-majors").json()) == 23
 
 
 def test_semantic_candidates(client):
-    r = client.get("/api/meta/taxonomy/isced/search", params={"q": "deep learning research"}).json()
+    r = client.get("/api/meta/taxonomy/cip/search", params={"q": "deep learning research"}).json()
     if not r["semantic_used"]:
         pytest.skip("encoder / vector chưa sẵn sàng")
     assert any(it["match"] == "semantic" for it in r["items"])
@@ -117,35 +157,37 @@ def test_semantic_candidates(client):
 def test_profile_code_sets_canonical_text(client):
     h = _register(client)
     p = client.put("/api/me/profile", headers=h, json={
-        "field_isced_code": "0613", "field_input": "Software Engg", "field_match": "semantic",
+        "field_cip_code": "14.0903", "field_input": "Software Engg", "field_match": "semantic",
         "career_onet_code": "15-2051.00", "career_soc_major": "15-0000", "career_input": "data scientist"}).json()
-    assert p["field_of_study"] == "Software and applications development and analysis"
+    assert p["field_of_study"] == "Computer Software Engineering"
     assert p["career_goal"] == "Data Scientists"
     t = p["taxonomy"]
-    assert t["field_isced"]["code"] == "0613" and t["field_isced"]["broad_code"] == "06" and t["field_state"] == "ok"
+    assert t["field_cip"]["code"] == "14.0903" and t["field_cip"]["family_code"] == "14" and t["field_state"] == "ok"
     assert t["field_input"] == "Software Engg" and t["field_match"] == "semantic"
     assert t["career_onet"]["code"] == "15-2051.00" and t["career_soc_major"]["code"] == "15-0000"
-    assert "Field of study: Software and applications development and analysis" in p["profile_text"]
+    assert "Field of study: Computer Software Engineering" in p["profile_text"]
 
 
 def test_profile_free_text_must_resolve(client):
     h = _register(client)
     p = client.put("/api/me/profile", headers=h, json={"field_of_study": "Finance", "career_goal": "Web Developers"}).json()
-    assert p["taxonomy"]["field_isced"]["code"] == "0412" and p["taxonomy"]["field_match"] == "rule"
+    assert p["taxonomy"]["field_cip"]["code"] == "52.0801" and p["taxonomy"]["field_match"] == "rule"
     assert p["taxonomy"]["career_onet"]["code"] == "15-1254.00"
     r = client.put("/api/me/profile", headers=h, json={"field_of_study": "qwzx not a field"})
     assert r.status_code == 422 and r.json()["error"]["code"] == "taxonomy_unresolved"
     assert r.json()["error"]["details"]["field"] == "field_of_study"
     # lỗi → không ghi gì
-    assert client.get("/api/me/profile", headers=h).json()["taxonomy"]["field_isced"]["code"] == "0412"
+    assert client.get("/api/me/profile", headers=h).json()["taxonomy"]["field_cip"]["code"] == "52.0801"
 
 
 @pytest.mark.parametrize("body", [
-    {"field_isced_code": "9999"},                                                   # Field unknown không chọn được
-    {"field_isced_code": "1234"},                                                   # ngoài danh mục
+    {"field_cip_code": "21.0101"},                                                  # mã Reserved
+    {"field_cip_code": "01.1004"},                                                  # "Moved to" ở CIP 2020
+    {"field_cip_code": "99.1234"},                                                  # ngoài danh mục
     {"career_onet_code": "99-9999.00"},
     {"career_onet_code": "15-1252.00", "career_soc_major": "13-0000"},              # nghề và nhóm không khớp
     {"career_soc_major": "98-0000"},
+    {"career_soc_major": "15-0000"},                                                # chỉ nhóm nghề: không nhận
 ])
 def test_profile_rejects_codes_outside_catalog(client, body):
     h = _register(client)
@@ -153,57 +195,81 @@ def test_profile_rejects_codes_outside_catalog(client, body):
     assert r.status_code == 422 and r.json()["error"]["code"] == "taxonomy_unresolved", r.text
 
 
-def test_profile_soc_major_only(client):
-    h = _register(client)
-    p = client.put("/api/me/profile", headers=h, json={"career_soc_major": "15-0000", "career_input": "career change to IT"}).json()
-    assert p["career_goal"] == "Computer and Mathematical Occupations"
-    assert p["taxonomy"]["career_onet"] is None and p["taxonomy"]["career_match"] == "soc_major"
-
-
-def test_dataset_user_text_kept_when_unchanged():
-    """Tài khoản dataset: lưu lại cùng mã (không chọn lại) → giữ chữ gốc để vector User Profile khớp notebook.
-    Chạy trên session rồi rollback – không ghi gì vào tài khoản dataset."""
+def test_profile_text_always_canonical():
+    """Mọi hồ sơ (dataset + web): có chữ thì có mã, và chữ = tên chuẩn của mã (CIP / nghề O*NET). Mục tiêu luôn là
+    1 nghề; nhóm SOC major = 2 chữ số đầu của mã nghề. Chữ gốc nằm ở *_input."""
     with SessionLocal() as db:
-        p = (db.query(M.LearnerProfile).join(M.User, M.User.id == M.LearnerProfile.user_id)
-             .join(M.IscedField, M.IscedField.code == M.LearnerProfile.field_isced_code)
-             .filter(M.User.is_dataset_user, M.LearnerProfile.field_of_study != M.IscedField.name).first())
-        if p is None:
-            pytest.skip("không có tài khoản dataset có chữ gốc khác tên chuẩn")
-        text, code = p.field_of_study, p.field_isced_code
-        T.apply_field(db, p, code, text, None, None)
-        assert (p.field_of_study, p.field_isced_code) == (text, code)
-        T.apply_field(db, p, None, text, None, None)          # client cũ chỉ gửi chữ không đổi
-        assert (p.field_of_study, p.field_isced_code) == (text, code)
-        T.apply_field(db, p, code, text, "re-picked", "browse")  # người học chọn lại → đổi sang tên chuẩn
-        assert p.field_of_study == db.get(M.IscedField, code).name and p.field_match == "browse"
-        db.rollback()
+        q = lambda sql: db.execute(sql_text(sql)).scalar()  # noqa: E731
+        assert q("SELECT count(*) FROM learner_profiles WHERE field_of_study IS NOT NULL AND field_cip_code IS NULL") == 0
+        assert q("SELECT count(*) FROM learner_profiles WHERE career_goal IS NOT NULL AND career_onet_code IS NULL") == 0
+        assert q("SELECT count(*) FROM learner_profiles WHERE career_soc_major IS NOT NULL AND career_onet_code IS NULL") == 0
+        assert q("SELECT count(*) FROM learner_profiles p JOIN cip_programs c ON c.code = p.field_cip_code "
+                 "WHERE p.field_of_study IS DISTINCT FROM c.title") == 0
+        assert q("SELECT count(*) FROM learner_profiles p JOIN onet_occupations o ON o.code = p.career_onet_code "
+                 "WHERE p.career_goal IS DISTINCT FROM o.title OR p.career_soc_major IS DISTINCT FROM o.soc_major") == 0
+        names = {r[0] for r in db.execute(sql_text("SELECT conname FROM pg_constraint WHERE conname LIKE 'ck_profile_%'"))}
+        assert {"ck_profile_field_coded", "ck_profile_career_onet", "ck_profile_major_from_onet"} <= names
+        assert "ck_profile_career_coded" not in names
 
 
-def test_legacy_text_must_be_reselected():
-    """Chữ cũ ngoài danh mục (legacy_text) không được giữ khi lưu: gửi lại đúng chữ đó → 422; để trống → xóa.
-    Chạy trên session rồi rollback."""
-    from app.core.errors import AppError
+def test_existing_selection_is_returned_for_display(client):
+    """Tài khoản dataset đã có mã: GET /me/profile trả đủ mã + tên + thứ bậc để giao diện hiện ô đã chọn
+    (không hiện khung tìm); lưu lại không đổi gì thì giữ nguyên mã và tên chuẩn."""
     with SessionLocal() as db:
-        p = db.query(M.LearnerProfile).filter(M.LearnerProfile.career_goal.is_not(None),
-                                              M.LearnerProfile.career_onet_code.is_(None),
-                                              M.LearnerProfile.career_soc_major.is_(None)).first()
-        if p is None:
-            pytest.skip("không có hồ sơ chữ cũ ngoài danh mục")
-        with pytest.raises(AppError) as e:
-            T.apply_career(db, p, None, None, p.career_goal, None, None)
-        assert e.value.code == "taxonomy_unresolved"
-        T.apply_career(db, p, None, None, None, None, None)
-        assert p.career_goal is None
-        db.rollback()
+        u = db.execute(sql_text(
+            "SELECT u.email FROM users u JOIN learner_profiles p ON p.user_id = u.id WHERE u.is_dataset_user "
+            "AND p.field_cip_code IS NOT NULL AND p.career_onet_code IS NOT NULL ORDER BY u.id LIMIT 1")).scalar()
+    from app.core.security import create_access_token
+    with SessionLocal() as db:
+        user = db.query(M.User).filter(M.User.email == u).one()
+        h = {"Authorization": f"Bearer {create_access_token(user.id, user.role)[0]}"}
+    prof = client.get("/api/me/profile", headers=h).json()
+    t = prof["taxonomy"]
+    assert t["field_state"] == "ok" and t["career_state"] == "ok"
+    assert t["field_cip"]["code"] and t["field_cip"]["title"] == prof["field_of_study"] and t["field_cip"]["family_title"]
+    assert t["career_onet"]["code"] and t["career_onet"]["title"] == prof["career_goal"]
+    assert t["career_soc_major"]["code"] == t["career_onet"]["soc_major"]
 
 
-def test_profile_chunks_use_onet_description(client):
-    """Mục tiêu nghề → chunk "career" của mô hình = mô tả nghề O*NET (không phải tên nghề)."""
+def test_profile_chunks_use_descriptions(client):
+    """Như notebook ("mô tả thay tên"): chunk "field" = định nghĩa CIP 2020 của mã ngành, chunk "career" = mô tả nghề
+    O*NET – không phải tên."""
     from app.services.hybrid_service import profile_chunk_texts
     h = _register(client)
-    client.put("/api/me/profile", headers=h, json={"career_onet_code": "15-2051.00", "career_soc_major": "15-0000"})
+    client.put("/api/me/profile", headers=h, json={"field_cip_code": "30.7001", "career_onet_code": "15-2051.00",
+                                                   "career_soc_major": "15-0000"})
     uid = client.get("/api/auth/me", headers=h).json()["id"]
     with SessionLocal() as db:
         texts, src = profile_chunk_texts(db, db.get(M.LearnerProfile, uid))
         desc = db.get(M.OnetOccupation, "15-2051.00").description
+        cip_def = db.get(M.CipProgram, "30.7001").definition
     assert texts["career"] == desc and texts["career"] != "Data Scientists" and src["career"] == "onet_occupations.description"
+    assert texts["field"] == cip_def and texts["field"] != "Data Science, General" and src["field"] == "cip_programs.definition"
+
+
+def test_onet_browse_lists_all_1016_occupations(client):
+    """Duyệt nghề: 23 nhóm SOC major chỉ là bước chọn nhóm; tổng số nghề = 1.016 nghề O*NET-SOC 2019."""
+    majors = client.get("/api/meta/taxonomy/soc-majors").json()
+    assert len(majors) == 23 and sum(m["n_occupations"] for m in majors) == 1016
+    assert len(client.get("/api/meta/taxonomy/onet").json()) == 1016
+    it = client.get("/api/meta/taxonomy/onet", params={"major": "15-0000"}).json()
+    assert len(it) == next(m["n_occupations"] for m in majors if m["code"] == "15-0000")
+    assert all(o["soc_major"] == "15-0000" for o in it) and any(o["code"] == "15-2051.00" for o in it)
+    assert client.get("/api/meta/taxonomy/onet", params={"major": "15"}).status_code == 422
+
+
+def test_onet_codes_follow_soc_2018():
+    """1.016 nghề O*NET-SOC 2019 = 867 nghề chi tiết SOC 2018 (đuôi .00) + 149 nghề con O*NET (đuôi .01…);
+    nghề chi tiết = 7 ký tự đầu của mã, nhóm lớn = 2 chữ số đầu; mọi nghề con đều có nghề gốc .00."""
+    with SessionLocal() as db:
+        q = lambda sql: db.execute(sql_text(sql)).scalar()  # noqa: E731
+        assert q("SELECT count(*) FROM onet_occupations WHERE code LIKE '%.00'") == 867
+        assert q("SELECT count(*) FROM onet_occupations WHERE code NOT LIKE '%.00'") == 149
+        assert q("SELECT count(DISTINCT soc_detailed) FROM onet_occupations") == 867
+        assert q("SELECT count(*) FROM onet_occupations WHERE soc_detailed <> left(code, 7) "
+                 "OR soc_major <> left(code, 2) || '-0000'") == 0
+        assert q("SELECT count(*) FROM onet_occupations o WHERE NOT EXISTS "
+                 "(SELECT 1 FROM onet_occupations b WHERE b.code = o.soc_detailed || '.00')") == 0
+        cols = {r[0] for r in db.execute(sql_text(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'onet_occupations'"))}
+        assert not {"soc_minor", "soc_broad"} & cols      # cấp SOC không suy được từ mã → không lưu

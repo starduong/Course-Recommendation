@@ -1,189 +1,260 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
-import { AlertCircle, ChevronDown } from 'lucide-react'
-import type { ReactNode } from 'react'
-import type { ComponentKey, ComponentScore, MethodGroup, RecItem, RecMode } from '@/types'
-import { Badge, InfoTip, clsx, fmt } from './ui'
-import { CourseMeta, StatusBadge } from './CourseCard'
-import { CourseThumb, PartnerMark } from './visual'
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  AlertCircle,
+  Briefcase,
+  ChevronDown,
+  GraduationCap,
+  Heart,
+  History,
+  Layers,
+  ListChecks,
+  TrendingUp,
+  Trophy,
+} from "lucide-react";
+import type {
+  ComponentKey,
+  DisplayValue,
+  MethodGroup,
+  RecItem,
+  RecMode,
+  WhyKind,
+  WhyLine,
+} from "@/types";
+import { Badge, clsx } from "./ui";
+import { CourseMeta, StatusBadge } from "./CourseCard";
+import { CourseThumb, PartnerMark } from "./visual";
 
 /**
- * Màu định danh cho 5 thành phần của Lai CombSUM – dùng lại các màu đã kiểm tra bằng validator
- * (lightness band, chroma, CVD ΔE ≥ 9.1, normal-vision ΔE ≥ 19.6). Luôn đi kèm nhãn chữ.
+ * Màu định danh cho các thành phần – luôn đi kèm nhãn chữ. Markov / BGE-M3 / BM25 là 3 thành phần của công thức λ;
+ * NCF là chế độ CF riêng.
  */
 export const COMP_COLOR: Record<ComponentKey, string> = {
-  itemknn: '#6250d6', bpr: '#1baf7a', ncf: '#eda100', lexical: '#2a78d6', semantic: '#eb6834',
-}
+  markov: "#7c4dbd",
+  ncf: "#eda100",
+  lexical: "#2a78d6",
+  semantic: "#eb6834",
+};
 export const COMP_SHORT: Record<ComponentKey, string> = {
-  itemknn: 'ItemKNN', bpr: 'BPR-MF', ncf: 'NCF', lexical: 'Lexical (BM25)', semantic: 'Semantic (e5)',
-}
-/** 3 họ mô hình của lai: CF (ItemKNN, BPR-MF, NCF), từ vựng, ngữ nghĩa. */
-export const GROUP_COLOR: Record<MethodGroup, string> = { cf: '#eda100', lexical: '#2a78d6', semantic: '#eb6834' }
-export const GROUP_LABEL: Record<MethodGroup, string> = { cf: 'Collaborative', lexical: 'Lexical', semantic: 'Semantic' }
-export const MODE_LABEL: Record<RecMode, string> = { hybrid: 'Hybrid', cf: 'CF', lexical: 'Lexical', semantic: 'Semantic' }
+  markov: "Markov",
+  ncf: "NCF",
+  lexical: "Lexical (BM25)",
+  semantic: "Semantic (BGE-M3)",
+};
+export const GROUP_COLOR: Record<MethodGroup, string> = {
+  sequence: "#7c4dbd",
+  cf: "#eda100",
+  lexical: "#2a78d6",
+  semantic: "#eb6834",
+};
+export const GROUP_LABEL: Record<MethodGroup, string> = {
+  sequence: "Sequence (Markov)",
+  cf: "Collaborative",
+  lexical: "Lexical",
+  semantic: "Semantic",
+};
+export const MODE_LABEL: Record<RecMode, string> = {
+  hybrid: "Hybrid",
+  markov: "Markov",
+  lexical: "Lexical",
+  semantic: "Semantic",
+};
 
-export function CompDot({ c, className }: { c: ComponentKey; className?: string }) {
-  return <span className={clsx('inline-block h-2 w-2 shrink-0 rounded-full', className)} style={{ background: COMP_COLOR[c] ?? '#94a3b8' }} />
-}
-
-function Bar({ label, color, value, max, dot }: { label: string; color: string; value: number; max: number; dot?: ReactNode }) {
+export function CompDot({
+  c,
+  className,
+}: {
+  c: ComponentKey;
+  className?: string;
+}) {
   return (
-    <div className="grid grid-cols-[minmax(0,128px)_1fr_48px] items-center gap-3 text-xs" title={label}>
-      <span className="flex min-w-0 items-center gap-2 text-slate-600">{dot}<span className="truncate">{label}</span></span>
-      <div className="relative h-1.5 rounded-full bg-slate-100">
-        <div className="absolute -inset-y-0.5 left-1/2 w-px bg-slate-300" />
-        <div className="absolute inset-y-0 rounded-full"
-          style={{
-            background: color, opacity: value < 0 ? 0.5 : 1,
-            left: value >= 0 ? '50%' : `${50 - (Math.abs(value) / max) * 50}%`,
-            width: `${(Math.abs(value) / max) * 50}%`,
-          }} />
-      </div>
-      <span className={clsx('text-right font-mono tnum', value >= 0 ? 'text-slate-700' : 'text-slate-400')}>{value >= 0 ? '+' : ''}{value.toFixed(2)}</span>
-    </div>
-  )
-}
-
-/** Đóng góp vào điểm CombSUM: theo 3 họ (CF / từ vựng / ngữ nghĩa), rồi chi tiết từng mô hình (z-score, trọng số 1). */
-export function ContributionBars({ item }: { item: RecItem }) {
-  const comps = Object.entries(item.components).filter(([, c]) => c) as [ComponentKey, ComponentScore][]
-  const groups = Object.entries(item.groups ?? {}) as [MethodGroup, number][]
-  const max = Math.max(0.5, ...comps.map(([, c]) => Math.abs(c.contribution)), ...groups.map(([, v]) => Math.abs(v)))
-  return (
-    <div className="space-y-2">
-      {groups.length > 1 && <>
-        {groups.map(([g, v]) => <Bar key={g} label={GROUP_LABEL[g]} color={GROUP_COLOR[g]} value={v} max={max}
-          dot={<span className="inline-block h-2 w-2 shrink-0 rounded-sm" style={{ background: GROUP_COLOR[g] }} />} />)}
-        <div className="!my-3 border-t border-dashed border-slate-200" />
-      </>}
-      {comps.map(([k, c]) => <Bar key={k} label={COMP_SHORT[k]} color={COMP_COLOR[k]} value={c.contribution} max={max} dot={<CompDot c={k} />} />)}
-    </div>
-  )
-}
-
-/** Bằng chứng của engine – mỗi dòng là một phép tính thật: người học chung, cặp chunk (từ khóa / cosine), CF nhân tố ẩn. */
-export function EvidenceList({ item }: { item: RecItem }) {
-  if (!item.reasons.length) return null
-  return (
-    <ul className="space-y-2.5 text-[13px] text-slate-600">
-      {item.reasons.map((r, i) => {
-        const ev = r.evidence
-        return (
-          <li key={i} className="flex items-start gap-2.5">
-            <CompDot c={r.component} className="mt-[7px]" />
-            <div className="min-w-0">
-              <p>{r.text}</p>
-              {ev?.terms && ev.terms.length > 0 && (
-                <div className="mt-1 flex flex-wrap gap-1">{ev.terms.map((t) => <span key={t} className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[11px] text-sky-800">{t}</span>)}</div>
-              )}
-              {ev?.family && (
-                <p className="mt-1 text-[11px] text-slate-400">
-                  cặp chunk {ev.query_label} → {ev.doc_label} · hệ số {Number(ev.coef).toFixed(3)} · z {Number(ev.z).toFixed(2)}
-                  {ev.aggregation ? ` · gộp ${ev.aggregation === 'tong' ? 'tổng' : 'max'}` : ''}
-                </p>
-              )}
-              {ev?.doc_snippet && ev.family === 'semantic' && <p className="mt-1 line-clamp-2 text-[11.5px] italic text-slate-400">“{ev.doc_snippet}”</p>}
-            </div>
-          </li>
-        )
-      })}
-    </ul>
-  )
+    <span
+      className={clsx("inline-block h-2 w-2 shrink-0 rounded-full", className)}
+      style={{ background: COMP_COLOR[c] ?? "#94a3b8" }}
+    />
+  );
 }
 
 /**
- * Thẻ gợi ý: 2 bằng chứng mạnh nhất của engine ngay trên thẻ; mục "Why this course" mở ra đóng góp từng mô hình
- * (theo 3 họ CF / từ vựng / ngữ nghĩa) và toàn bộ bằng chứng (cặp chunk, từ khóa chung, cosine, % chuyển tiếp…).
+ * Thẻ gợi ý: badge trên thẻ; mục "Why this course" chỉ gồm "System evidence" – các câu giải thích engine sinh theo
+ * tình huống người học (hồ sơ, khóa đã học, kỹ năng tiên quyết, chuỗi, độ phổ biến).
  */
-export function RecommendationCard({ item, showTech = true }: { item: RecItem; showTech?: boolean }) {
-  const [open, setOpen] = useState(false)
-  const c = item.course
-  const career = item.career_alignment
+export function RecommendationCard({ item }: { item: RecItem; showTech?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const c = item.course;
   return (
     <article className="animate-fade-in overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card transition-shadow hover:shadow-pop">
       <div className="flex gap-4 p-4 sm:gap-5">
-        <Link to={`/courses/${c.id}`} className="hidden shrink-0 sm:block" tabIndex={-1} aria-hidden>
-          <CourseThumb domain={c.domain} title={c.title} seed={c.id} className="h-[104px] w-36 rounded-lg">
-          </CourseThumb>
+        <Link
+          to={`/courses/${c.id}`}
+          className="hidden shrink-0 sm:block"
+          tabIndex={-1}
+          aria-hidden
+        >
+          <CourseThumb
+            domain={c.domain}
+            title={c.title}
+            seed={c.id}
+            className="h-[104px] w-36 rounded-lg"
+          ></CourseThumb>
         </Link>
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
-              <p className="mb-1 flex min-w-0 items-center gap-2 text-xs font-medium text-slate-600"><PartnerMark name={c.partner} className="h-5 w-5 text-[9px]" /><span className="truncate">{c.partner}{c.series && <span className="text-slate-400"> · {c.series} {c.series_order}</span>}</span></p>
-              <Link to={`/courses/${c.id}`} className="text-base font-bold leading-snug text-ink hover:text-brand-700 hover:underline">{c.title}</Link>
+              <p className="mb-1 flex min-w-0 items-center gap-2 text-xs font-medium text-slate-600">
+                <PartnerMark name={c.partner} className="h-5 w-5 text-[9px]" />
+                <span className="truncate">
+                  {c.partner}
+                  {c.series && (
+                    <span className="text-slate-400">
+                      {" "}
+                      · {c.series} {c.series_order}
+                    </span>
+                  )}
+                </span>
+              </p>
+              <Link
+                to={`/courses/${c.id}`}
+                className="text-base font-bold leading-snug text-ink hover:text-brand-700 hover:underline"
+              >
+                {c.title}
+              </Link>
               <CourseMeta course={c} className="mt-1.5" />
             </div>
-            <div className="flex shrink-0 items-start gap-1">
-              <span className="flex h-12 w-12 items-center justify-center rounded-full border-[3px] border-emerald-500 bg-white text-[15px] font-extrabold tnum text-emerald-700" title={`Rank #${item.rank}`} aria-label={`Rank ${item.rank}`}>
+            <div className="flex shrink-0 flex-col items-center gap-1">
+              <span
+                className="flex h-12 w-12 items-center justify-center rounded-full border-[3px] border-emerald-500 bg-white text-[15px] font-extrabold tnum text-emerald-700"
+                title={`Rank #${item.rank}`}
+                aria-label={`Rank ${item.rank}`}
+              >
                 #{item.rank}
               </span>
+              {item.display_value?.kind === "learners" && <RankValue v={item.display_value} />}
             </div>
           </div>
-
 
           <div className="mt-4 flex flex-wrap items-center gap-1.5">
             <StatusBadge status={c.status} />
             {item.missing_prerequisite_skills.length > 0 && (
-              <span title={item.missing_prerequisite_skills.join(', ')}><Badge color="amber"><AlertCircle />{item.missing_prerequisite_skills.length} prerequisite skill{item.missing_prerequisite_skills.length > 1 && 's'}</Badge></span>
+              <span title={item.missing_prerequisite_skills.join(", ")}>
+                <Badge color="amber">
+                  <AlertCircle />
+                  {item.missing_prerequisite_skills.length} prerequisite skill
+                  {item.missing_prerequisite_skills.length > 1 && "s"}
+                </Badge>
+              </span>
             )}
-            {item.interests_matched.slice(0, 3).map((s) => <Badge key={s}>{s}</Badge>)}
-            {item.interests_matched.length > 3 && <span className="text-xs text-slate-400">+{item.interests_matched.length - 3}</span>}
-            <button onClick={() => setOpen((v) => !v)} aria-expanded={open}
-              className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-1 text-[13px] font-semibold text-brand-600 transition-colors hover:bg-brand-50 hover:text-brand-800">
-              Why this course<ChevronDown className={clsx('h-4 w-4 transition-transform', open && 'rotate-180')} />
+            {item.interests_matched.slice(0, 3).map((s) => (
+              <Badge key={s}>{s}</Badge>
+            ))}
+            {item.interests_matched.length > 3 && (
+              <span className="text-xs text-slate-400">
+                +{item.interests_matched.length - 3}
+              </span>
+            )}
+            <button
+              onClick={() => setOpen((v) => !v)}
+              aria-expanded={open}
+              className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-1 text-[13px] font-semibold text-brand-600 transition-colors hover:bg-brand-50 hover:text-brand-800"
+            >
+              Why this course
+              <ChevronDown
+                className={clsx(
+                  "h-4 w-4 transition-transform",
+                  open && "rotate-180",
+                )}
+              />
             </button>
           </div>
         </div>
       </div>
 
       {open && (
-        <div className="grid animate-fade-in gap-8 border-t border-slate-100 bg-brand-50/40 px-5 py-5 sm:pl-[180px] lg:grid-cols-2">
-          <div>
-            <p className="mb-3 flex items-center gap-1.5 text-xs font-medium text-slate-500">
-              Contribution to Relevance Score
-              {showTech && <InfoTip>CombSUM: điểm = z(Σ zᵢ) – mỗi mô hình là z-score theo từng người học trên các khóa chưa học, trọng số bằng nhau. Từ vựng / ngữ nghĩa = z(Σ hệ số · z của từng cặp chunk). Hạng trước re-ranking: {item.position_before_rerank}.</InfoTip>}
-            </p>
-            <ContributionBars item={item} />
-            {showTech && <p className="mt-3 text-xs text-slate-400">Score <span className="font-mono font-medium tnum text-slate-700">{item.score.toFixed(3)}</span></p>}
-            {item.reasons.length > 0 && (
-              <>
-                <p className="mb-2 mt-5 text-xs font-medium text-slate-500">System evidence (computed by the engine)</p>
-                <EvidenceList item={item} />
-              </>
-            )}
-          </div>
-          <div className="space-y-5">
-            <div className="grid grid-cols-2 gap-6">
-              <Metric label="Profile match (semantic)" value={fmt.dec(item.profile_similarity)}
-                hint={item.profile_percentile != null ? `Top ${Math.max(1, 100 - Math.round(item.profile_percentile))}% of candidates` : 'No profile chunks'} />
-              <Metric label="Career Goal similarity" value={fmt.dec(career?.cosine)}
-                hint={career ? `Percentile ${Math.round(career.percentile)}` : 'Not set'} />
-            </div>
-            {item.skills_to_gain.length > 0 && (
-              <div>
-                <p className="mb-2 text-xs font-medium text-slate-500">Skills you’ll gain</p>
-                <div className="flex flex-wrap gap-1.5">{item.skills_to_gain.map((s) => <Badge key={s}>{s}</Badge>)}</div>
-              </div>
-            )}
-            {item.missing_prerequisite_skills.length > 0 && (
-              <div>
-                <p className="mb-2 text-xs font-medium text-slate-500">Missing prerequisite skills</p>
-                <div className="flex flex-wrap gap-1.5">{item.missing_prerequisite_skills.map((s) => <Badge key={s} color="amber">{s}</Badge>)}</div>
-              </div>
-            )}
-          </div>
+        <div className="animate-fade-in border-t border-slate-100 bg-brand-50/40 px-5 py-5 sm:pl-[180px]">
+          <p className="mb-3 text-xs font-medium text-slate-500">System evidence</p>
+          <WhyList lines={item.why ?? []} />
         </div>
       )}
     </article>
-  )
+  );
 }
 
-function Metric({ label, value, hint }: { label: string; value: string; hint: string }) {
+/** Số lượt học dưới #N – chỉ khi tài khoản trống (xếp theo độ phổ biến); điểm của mô hình không hiển thị trên thẻ. */
+function RankValue({ v }: { v: DisplayValue }) {
   return (
-    <div>
-      <p className="text-xs text-slate-500">{label}</p>
-      <p className="mt-0.5 font-mono text-lg font-semibold tnum text-slate-900">{value}</p>
-      <p className="text-xs text-slate-400">{hint}</p>
+    <span
+      className="whitespace-nowrap text-center text-[11px] leading-tight text-slate-500"
+      title="Thứ tự theo số lượt học (tài khoản chưa có hồ sơ / lịch sử)"
+    >
+      <b className="font-semibold tnum text-slate-800">{v.value.toLocaleString("en-US")}</b>
+      <br />
+      learners
+    </span>
+  );
+}
+
+const WHY_ICON: Record<WhyKind, typeof GraduationCap> = {
+  score: Trophy,
+  popularity: TrendingUp,
+  field: GraduationCap,
+  career: Briefcase,
+  interests: Heart,
+  history: History,
+  prereq: ListChecks,
+  series: Layers,
+};
+
+/** Câu giải thích của engine: mỗi dòng = nhãn + 1 câu; dòng tiên quyết / chuỗi có trạng thái đã / chưa đáp ứng. */
+export function WhyList({ lines }: { lines: WhyLine[] }) {
+  if (!lines.length) return <p className="text-[13px] text-slate-400">Không có giải thích cho khóa này.</p>;
+  return (
+    <ul className="space-y-2.5">
+      {lines.map((l, i) => {
+        const Icon = WHY_ICON[l.kind] ?? Layers;
+        const warn = l.ok === false;
+        return (
+          <li key={i} className="flex items-start gap-3 text-[13px] leading-relaxed">
+            <span
+              className={clsx(
+                "mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md",
+                warn ? "bg-amber-100 text-amber-700" : l.ok ? "bg-emerald-100 text-emerald-700" : "bg-white text-brand-600 ring-1 ring-slate-200",
+              )}
+            >
+              <Icon className="h-3.5 w-3.5" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-slate-600">
+                <span className={clsx("mr-1.5 font-semibold", warn ? "text-amber-800" : "text-slate-800")}>{l.label}:</span>
+                {l.text}
+              </p>
+              {typeof l.evidence?.beat_percent === "number" && (
+                <StandingBar pct={l.evidence.beat_percent as number} rank={l.evidence.rank as number | undefined} n={l.evidence.n as number} />
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/**
+ * Vị trí của khóa so với mọi khóa chưa học: thanh = % khóa có giá trị thấp hơn (càng đầy càng tốt), kèm hạng / N.
+ * Dùng cho câu hồ sơ (cosine với ngành / nghề / sở thích).
+ */
+function StandingBar({ pct, rank, n }: { pct: number; rank?: number; n?: number }) {
+  return (
+    <div
+      className="mt-1.5 flex items-center gap-2 text-[11px] text-slate-500"
+      title={rank && n ? `Hạng ${rank} trong ${n} khóa chưa học` : undefined}
+    >
+      <div className="relative h-1.5 w-36 overflow-hidden rounded-full bg-slate-200">
+        <div className="absolute inset-y-0 left-0 rounded-full bg-brand-500" style={{ width: `${pct}%` }} />
+      </div>
+      <span>
+        hơn <b className="font-semibold tnum text-slate-700">{pct}%</b> khóa chưa học
+        {rank && n ? <span className="text-slate-400"> · hạng {rank.toLocaleString("vi-VN")}/{n.toLocaleString("vi-VN")}</span> : null}
+      </span>
     </div>
-  )
+  );
 }

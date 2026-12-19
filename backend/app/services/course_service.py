@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import NotFound
 from app.db import models as M
-from app.db import vector_store
 from app.services.common import card, log_event, user_course_state
 from recsys.text import split_list
 
@@ -81,10 +80,6 @@ def detail(db: Session, course_id: int, user: M.User | None) -> dict:
         if c.prerequisite_source == "spec_prev" and c.series_order and c.series_order > 1:
             p = next((x for x in sc if x.series_order == c.series_order - 1), None)
             pred = card(p, saved, status) if p else None
-    cv = vector_store.course_vector(db, c.id)
-    similar = [] if cv is None else [
-        {"cosine": s, "course": card(x, saved, status)}
-        for x, s in vector_store.nearest_courses(db, cv, 6, exclude_course_ids=[c.id])]
     d.update({
         "content": c.content, "n_modules": c.n_modules, "n_lessons": c.n_lessons,
         "learning_objectives": c.learning_objectives, "skills": split_list(c.skills_text),
@@ -92,7 +87,7 @@ def detail(db: Session, course_id: int, user: M.User | None) -> dict:
         "prerequisite_raw": c.prerequisite_raw, "prerequisite_source": c.prerequisite_source,
         "instructors": c.instructors, "language": c.language, "review_count": c.review_count,
         "in_specialization": c.in_specialization, "rating_user": rating_user, "predecessor": pred,
-        "series_courses": series_courses, "similar": similar,
+        "series_courses": series_courses,
         "modules": _modules(c.content),
     })
     if user:
@@ -121,18 +116,20 @@ def options(db: Session) -> dict:
     rows = db.execute(select(M.LearnerProfile.interests)
                       .join(M.User, M.User.id == M.LearnerProfile.user_id).where(M.User.is_dataset_user)).scalars().all()
     it = Counter(x for i in rows for x in split_list(i))
-    fos = db.execute(select(M.IscedField.code, M.IscedField.name, func.count())
-                     .join(M.LearnerProfile, M.LearnerProfile.field_isced_code == M.IscedField.code)
-                     .group_by(M.IscedField.code, M.IscedField.name).order_by(func.count().desc()).limit(40)).all()
+    cip_cols = (M.CipProgram.code, M.CipProgram.title, M.CipProgram.series_code, M.CipProgram.series_title,
+                M.CipProgram.family_code, M.CipProgram.family_title)
+    fos = db.execute(select(*cip_cols, func.count().label("count"))
+                     .join(M.LearnerProfile, M.LearnerProfile.field_cip_code == M.CipProgram.code)
+                     .group_by(*cip_cols).order_by(func.count().desc()).limit(40)).all()
     cg = db.execute(select(M.OnetOccupation.code, M.OnetOccupation.title, M.OnetOccupation.soc_major, func.count())
                     .join(M.LearnerProfile, M.LearnerProfile.career_onet_code == M.OnetOccupation.code)
                     .group_by(M.OnetOccupation.code, M.OnetOccupation.title, M.OnetOccupation.soc_major)
                     .order_by(func.count().desc()).limit(40)).all()
     return {
         "interests": sorted(set(cats) | set(doms) | {x for x, _ in it.most_common(60)}),
-        "fields_of_study": [n for _, n, _ in fos],
+        "fields_of_study": [r.title for r in fos],
         "career_goals": [t for _, t, _, _ in cg],
-        "popular_fields": [{"code": c, "name": n, "count": k} for c, n, k in fos],
+        "popular_fields": [dict(r._mapping) for r in fos],
         "popular_careers": [{"code": c, "title": t, "soc_major": mj, "count": k} for c, t, mj, k in cg],
         "levels": ["BEGINNER", "INTERMEDIATE", "ADVANCED", "MIXED"],
     }

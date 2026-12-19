@@ -1,8 +1,11 @@
-"""Phía ứng dụng của mô hình lai: nạp phiên bản đang hoạt động từ PostgreSQL, CF trực tuyến, chunk hồ sơ người học.
+"""Phía ứng dụng của mô hình lai (công thức λ · Markov + BGE-M3 + BM25): nạp phiên bản đang hoạt động từ PostgreSQL,
+Markov / độ phổ biến trực tuyến, chunk hồ sơ người học.
 
-- Vector / trọng số BM25 / hệ số hồi quy đọc từ DB (rec_model_versions.is_active); BPR / NCF đọc từ artifacts (kiểm sha256).
-- ItemKNN, độ phổ biến tính từ bảng interactions (chỉ lượt "đã học") – tự tính lại khi có lượt học mới.
-- Chunk hồ sơ (ngành, mục tiêu nghề = MÔ TẢ nghề O*NET, sở thích) lưu ở learner_profile_chunks; vector e5 lưu ở
+- Vector BGE-M3 / trọng số BM25 / thứ tự 54 ô đọc từ DB (rec_model_versions.is_active); XGBoost (xgb_*.json) và NCF
+  (ncf.pt, chế độ CF) đọc từ artifacts (kiểm sha256).
+- Markov: ma trận lượt chuyển đếm từ bảng interactions (chỉ lượt "đã học") – dựng lại khi có lượt học mới; độ phổ biến
+  (phá hòa điểm) cũng vậy.
+- Chunk hồ sơ (ngành, sở thích, mục tiêu nghề = MÔ TẢ nghề O*NET) lưu ở learner_profile_chunks; vector BGE-M3 lưu ở
   learner_profile_chunk_embeddings, chỉ mã hóa lại khi văn bản đổi (so content_sha1).
 """
 from __future__ import annotations
@@ -14,10 +17,9 @@ import threading
 import time
 
 import numpy as np
-import pandas as pd
 import scipy.sparse as sp
 import torch
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy import text as sql_text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -31,6 +33,7 @@ from recsys.hybrid import config as C
 from recsys.hybrid.core import profile_chunks
 from recsys.hybrid.encoder import SemanticEncoderUnavailable, semantic_encoder
 from recsys.hybrid.engine import CourseMeta, HybridBundle, HybridContext, HybridEngine
+from recsys.hybrid.markov import MarkovModel
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +61,9 @@ def active_version(db: Session) -> M.RecModelVersion:
 
 def load_bundle(db: Session) -> HybridBundle:
     mv = active_version(db)
+    if (mv.config or {}).get("method") != "lambda":
+        raise HybridUnavailable(f"Phiên bản {mv.version} dùng phương pháp cũ ({mv.method}) – engine hiện phục vụ công thức λ; "
+                                "kích hoạt một phiên bản hybrid-lambda-* (scripts/build_hybrid → extend_hybrid_catalog)")
     em = db.get(M.EmbeddingModel, mv.embedding_model_id)
     courses = db.execute(select(M.Course.id, M.Course.course_key, M.Course.vector_index).order_by(M.Course.vector_index)).all()
     n = len(courses)
@@ -99,7 +105,7 @@ def load_bundle(db: Session) -> HybridBundle:
     feats = {"lexical": [], "semantic": []}
     for f in db.scalars(select(M.FusionWeight).where(M.FusionWeight.model_version_id == mv.id).order_by(M.FusionWeight.position)):
         feats[f.family].append({"side": f.query_side, "q": f.query_chunk, "d": f.doc_chunk, "agg": f.aggregation,
-                                "coef": f.coef, "fill": f.fill_value})
+                                "importance": f.coef})
     # CF học máy (artifacts, kiểm tra sha256)
     adir = get_settings().artifacts_dir / mv.artifact_dir
     for name, h in mv.artifact_sha256.items():
@@ -107,47 +113,47 @@ def load_bundle(db: Session) -> HybridBundle:
         if not p.exists() or _sha256(p) != h:
             raise HybridUnavailable(f"Artifact {p} thiếu hoặc không khớp sha256")
     users = {int(k): v for k, v in json.loads((adir / "cf_users.json").read_text()).items()}
-    cfi = mv.config["cf"]
-    # BPR / NCF chỉ có vector cho n_cf khóa đầu catalog (vector_index < n_cf) – khóa thêm sau (catalog mở rộng) = cold
+    cfi = mv.config.get("cf") or {}
     n_cf = int(cfi.get("n_items") or n)
     if n_cf > n:
         raise HybridUnavailable(f"Mô hình CF có {n_cf} khóa nhưng DB chỉ có {n}")
-    if n_cf < n and mv.config.get("catalog", {}).get("n_items") != n:
-        raise HybridUnavailable(f"DB có {n} khóa nhưng phiên bản {mv.version} phục vụ {n_cf} – chạy "
-                                "python -m scripts.extend_hybrid_catalog")
-    bpr = CF.BPR(len(users), n_cf, cfi["bpr"]["f"])
-    bpr.load_state_dict(torch.load(adir / "bpr.pt", map_location="cpu", weights_only=True))
-    ncf = CF.NeuMF(len(users), n_cf, cfi["ncf"]["f"])
-    ncf.load_state_dict(torch.load(adir / "ncf.pt", map_location="cpu", weights_only=True))
+    # Chế độ CF (NCF) đã gỡ khỏi ứng dụng (18/12/2026): không nạp ncf.pt; công thức λ không dùng NCF.
+    from recsys.hybrid.content import ContentModel
+    content = {}
+    for fam, c in mv.config["content"].items():
+        if len(feats[fam]) != int(c["n_features"]):
+            raise HybridUnavailable(f"{fam}: {len(feats[fam])} ô trong DB, mô hình XGBoost cần {c['n_features']}")
+        content[fam] = ContentModel(adir / c["model_file"], c["best_iteration"], c["n_features"])
     pair_fill = {fam: {tuple(key.split("|")): float(v) for key, v in d.items()}
                  for fam, d in (mv.config.get("pair_fill") or {}).items()}
-    from recsys.hybrid.ranker import load_ranker
-    ranker = load_ranker(mv.config.get("ranker"), adir)
-    if ranker is not None and not mv.config["ranker"].get("item_stats"):
-        log.warning("Phiên bản %s có tầng xếp hạng 2 nhưng thiếu item_stats (hằng số chuẩn hóa lúc học) – tắt tầng 2 "
-                    "để tránh lệch đặc trưng giữa huấn luyện và phục vụ", mv.version)
-        ranker = None
+    C.apply_cf_labels(cfi)
+    fm = mv.config["formula"]
     return HybridBundle(version=mv.version, method=mv.method, metrics=mv.metrics, config=mv.config,
                         course_ids=[k for _, k, _ in courses], chunk_text=text, HAS=HAS, E=E, D=D, vocab=vocab,
-                        k1=mv.bm25_k1, b=mv.bm25_b, features=feats, bpr=bpr.eval(), ncf=ncf.eval(), cf_users=users,
-                        tokenizer=mv.tokenizer, embedding_model=em.name, pair_fill=pair_fill, ranker=ranker,
-                        mmr=mv.config.get("mmr"))
+                        k1=mv.bm25_k1, b=mv.bm25_b, features=feats, content=content, mu=float(fm["mu"]),
+                        beta=float(fm["beta"]), ncf=None, cf_users=users, tokenizer=mv.tokenizer,
+                        embedding_model=em.name, pair_fill=pair_fill)
 
 
-def cf_matrices(db: Session, n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """ItemKNN S, phổ biến, số người học chung – từ mọi lượt 'đã học' hiện có (không chỉ dữ liệu gốc).
-
-    Đọc thẳng số nguyên qua driver: nhanh hơn nhiều so với dựng ORM Row.
-    """
+def popularity(db: Session, n: int) -> np.ndarray:
+    """log(1 + số lượt 'đã học') của từng khóa – từ mọi lượt hiện có (không chỉ dữ liệu gốc); chỉ dùng phá hòa điểm."""
     rows = db.connection().exec_driver_sql(
-        "SELECT i.user_id, c.vector_index "
-        "FROM interactions i JOIN courses c ON c.id = i.course_id WHERE i.status = ANY(%(s)s)",
-        {"s": list(M.LEARNED_STATUSES)}).fetchall()
-    a = np.array([tuple(r) for r in rows], dtype=np.int64).reshape(-1, 2)   # np.array(Row) chậm ~40 lần
-    h = pd.DataFrame({"i": a[:, 1]})
-    h["u"] = np.unique(a[:, 0], return_inverse=True)[1] if len(a) else np.zeros(0, np.int64)
-    nu = int(h.u.max()) + 1 if len(h) else 1
-    return CF.itemknn_pop(h, nu, n)
+        "SELECT c.vector_index, count(*) FROM interactions i JOIN courses c ON c.id = i.course_id "
+        "WHERE i.status = ANY(%(s)s) GROUP BY c.vector_index", {"s": list(M.LEARNED_STATUSES)}).fetchall()
+    cnt = np.zeros(n, np.float32)
+    for vi, c in rows:
+        cnt[int(vi)] = c
+    return np.log1p(cnt).astype(np.float32)
+
+
+def markov_model(db: Session, n: int) -> MarkovModel:
+    """Ma trận lượt chuyển từ mọi lượt "đã học" trong DB: hai khóa liền nhau trong lịch sử một người (ngày, rồi id)."""
+    import pandas as pd
+    rows = db.connection().exec_driver_sql(
+        "SELECT i.user_id, c.vector_index, i.interaction_date, i.id FROM interactions i JOIN courses c ON c.id = i.course_id "
+        "WHERE i.status = ANY(%(s)s)", {"s": list(M.LEARNED_STATUSES)}).fetchall()
+    df = pd.DataFrame(rows, columns=["u", "i", "ngay", "ord"])
+    return MarkovModel.from_history(df, n)
 
 
 def interactions_stamp(db: Session) -> tuple:
@@ -169,7 +175,8 @@ def catalog(db: Session) -> list[CourseMeta]:
 
 
 class HybridRuntime:
-    """Một engine lai dùng chung trong tiến trình; tự nạp lại khi đổi phiên bản hoặc có lượt học mới (CF trực tuyến)."""
+    """Một engine lai dùng chung trong tiến trình; tự nạp lại khi đổi phiên bản; dựng lại Markov / độ phổ biến khi có
+    lượt học mới."""
 
     def __init__(self):
         self._engine: HybridEngine | None = None
@@ -186,12 +193,12 @@ class HybridRuntime:
                 if self._engine is None or self._engine.B.version != mv_ver:
                     t = time.time()
                     B = load_bundle(db)
-                    self._engine = HybridEngine(B, catalog(db), *cf_matrices(db, B.n_items))
+                    self._engine = HybridEngine(B, catalog(db), popularity(db, B.n_items), markov_model(db, B.n_items))
                     self._stamp, self.loaded_at, self.error = stamp, time.time(), None
                     log.info("Nạp mô hình lai %s trong %.1fs", B.version, time.time() - t)
                 elif stamp != self._stamp:
                     e = self._engine
-                    e.set_cf(*cf_matrices(db, e.n))
+                    e.set_online(popularity(db, e.n), markov_model(db, e.n))
                     self._stamp = stamp
             except HybridUnavailable as ex:
                 self.error = str(ex)
@@ -208,23 +215,22 @@ hybrid_runtime = HybridRuntime()
 
 # ====================================================================== chunk hồ sơ người học
 PROFILE_SQL = """
-    SELECT p.user_id, u.dataset_user_id, p.field_of_study, p.field_isced_code, p.interests,
-           o.description AS career_description, COALESCE(o.title, g.name) AS career_name
+    SELECT p.user_id, u.dataset_user_id, p.field_cip_code, cp.definition AS field_description, cp.title AS field_name,
+           p.interests, o.description AS career_description, o.title AS career_name
     FROM learner_profiles p
     JOIN users u ON u.id = p.user_id
+    LEFT JOIN cip_programs cp ON cp.code = p.field_cip_code
     LEFT JOIN onet_occupations o ON o.code = p.career_onet_code
-    LEFT JOIN soc_major_groups g ON g.code = p.career_soc_major
     WHERE {where}
 """
 
 
 def _chunks_of(r) -> tuple[dict[str, str], dict[str, str]]:
-    """Một dòng PROFILE_SQL → (chunk, nguồn). Chỉ giá trị THUỘC DANH MỤC (có mã) mới thành chunk – chữ cũ chưa chọn lại
-    mã (legacy_text) không đưa vào mô hình."""
-    ch = profile_chunks(r.field_of_study if r.field_isced_code else None, r.interests, r.career_description,
-                        r.career_name)
-    src = {"field": "learner_profiles.field_of_study",
-           "career": "onet_occupations.description" if r.career_description else "soc_major_groups.name",
+    """Một dòng PROFILE_SQL → (chunk, nguồn). Chỉ giá trị THUỘC DANH MỤC (có mã) mới thành chunk. Ngành = định nghĩa CIP 2020 của mã, nghề = mô tả O*NET (notebook: "mô tả
+    thay tên"); không có mô tả thì dùng tên."""
+    ch = profile_chunks(r.field_description, r.field_name, r.interests, r.career_description, r.career_name)
+    src = {"field": "cip_programs.definition" if r.field_description else "cip_programs.title",
+           "career": "onet_occupations.description" if r.career_description else "onet_occupations.title",
            "interests": "learner_profiles.interests"}
     return {k: v for k, v in ch.items() if v}, src
 
@@ -244,7 +250,7 @@ def dataset_profile_chunks(db: Session) -> dict[int, dict[str, str]]:
 
 
 def sync_profile_chunks(db: Session, user_id: int, encode: bool = True) -> tuple[dict[str, str], dict[str, np.ndarray]]:
-    """Đồng bộ chunk hồ sơ + vector e5 (chỉ mã hóa chunk mới / đã đổi). Trả (chunk, vector)."""
+    """Đồng bộ chunk hồ sơ + vector BGE-M3 (chỉ mã hóa chunk mới / đã đổi). Trả (chunk, vector)."""
     p = db.get(M.LearnerProfile, user_id)
     texts, src = profile_chunk_texts(db, p)
     cur = {c.chunk_key: c for c in db.scalars(select(M.LearnerProfileChunk).where(M.LearnerProfileChunk.user_id == user_id))}
@@ -295,9 +301,5 @@ def build_context(db: Session, user: M.User) -> HybridContext:
     return HybridContext(history=history(db, user.id), profile_chunks=texts, profile_vecs=vecs,
                          dataset_user_id=user.dataset_user_id if user.is_dataset_user else None,
                          interests=split_list(p.interests), current_skills=known, career_goal=p.career_goal,
+                         field_name=p.field_of_study,
                          cache_key=f"u{user.id}")
-
-
-def clear_profile_chunks(db: Session, user_id: int) -> None:
-    db.execute(delete(M.LearnerProfileChunk).where(M.LearnerProfileChunk.user_id == user_id))
-    db.commit()

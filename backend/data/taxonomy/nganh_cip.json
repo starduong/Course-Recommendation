@@ -1,0 +1,278 @@
+{
+ "Accountancy": {
+  "ten": "Accounting",
+  "cip": "52.0301"
+ },
+ "Accounting": {
+  "ten": "Accounting",
+  "cip": "52.0301"
+ },
+ "Applied Artificial Intelligence and Data Analytics": {
+  "ten": "Data Science",
+  "cip": "30.7001"
+ },
+ "Biology": {
+  "ten": "Biology",
+  "cip": "26.0101"
+ },
+ "Business Administration": {
+  "ten": "Business Administration",
+  "cip": "52.0201"
+ },
+ "Computer Engineering": {
+  "ten": "Computer Engineering",
+  "cip": "14.0901"
+ },
+ "Computer Science": {
+  "ten": "Computer Science",
+  "cip": "11.0701"
+ },
+ "Data Science": {
+  "ten": "Data Science",
+  "cip": "30.7001"
+ },
+ "Economics": {
+  "ten": "Economics",
+  "cip": "45.0601"
+ },
+ "Education": {
+  "ten": "Education",
+  "cip": "13.0101"
+ },
+ "Electrical Engineering": {
+  "ten": "Electrical Engineering",
+  "cip": "14.1001"
+ },
+ "Electrical Power Systems": {
+  "ten": "Electrical Engineering",
+  "cip": "14.1001"
+ },
+ "Engineering": {
+  "ten": "Engineering",
+  "cip": "14.0101"
+ },
+ "English Education": {
+  "ten": "English Language and Literature",
+  "cip": "23.0101"
+ },
+ "English Literature": {
+  "ten": "English Literature",
+  "cip": "23.0101"
+ },
+ "English as a second language": {
+  "ten": "English Language and Literature",
+  "cip": "23.0101"
+ },
+ "Environmental Science": {
+  "ten": "Environmental Science",
+  "cip": "03.0104"
+ },
+ "Finance": {
+  "ten": "Finance",
+  "cip": "52.0801"
+ },
+ "Financial Accounting": {
+  "ten": "Accounting",
+  "cip": "52.0301"
+ },
+ "Fine Arts": {
+  "ten": "Fine Arts",
+  "cip": "50.0701"
+ },
+ "Foreign Languages": {
+  "ten": "Foreign Languages",
+  "cip": "16.0101"
+ },
+ "Graphic Design": {
+  "ten": "Graphic Design",
+  "cip": "50.0409"
+ },
+ "Information Systems": {
+  "ten": "Information Systems",
+  "cip": "11.0401"
+ },
+ "Information Technology": {
+  "ten": "Information Technology",
+  "cip": "11.0103"
+ },
+ "Linguistics": {
+  "ten": "Linguistics",
+  "cip": "16.0102"
+ },
+ "MBA": {
+  "ten": "Business Administration",
+  "cip": "52.0201"
+ },
+ "Marketing": {
+  "ten": "Marketing",
+  "cip": "52.1401"
+ },
+ "Mathematics": {
+  "ten": "Mathematics",
+  "cip": "27.0101"
+ },
+ "Mechanical Engineering": {
+  "ten": "Mechanical Engineering",
+  "cip": "14.1901"
+ },
+ "Medicine": {
+  "ten": "Medicine",
+  "cip": "51.1201"
+ },
+ "Microbiology": {
+  "ten": "Biology",
+  "cip": "26.0101"
+ },
+ "Music": {
+  "ten": "Music",
+  "cip": "50.0901"
+ },
+ "Nursing": {
+  "ten": "Nursing",
+  "cip": "51.3801"
+ },
+ "Oral Medicine and Radiology": {
+  "ten": "Medicine",
+  "cip": "51.1201"
+ },
+ "Physics": {
+  "ten": "Physics",
+  "cip": "40.0801"
+ },
+ "Psychology": {
+  "ten": "Psychology",
+  "cip": "42.0101"
+ },
+ "Public Health": {
+  "ten": "Public Health",
+  "cip": "51.2201"
+ },
+ "Social Sciences": {
+  "ten": "Social Sciences",
+  "cip": "45.0101"
+ },
+ "Software Engineering": {
+  "ten": "Software Engineering",
+  "cip": "14.0903"
+ },
+ "Statistics": {
+  "ten": "Statistics",
+  "cip": "27.0501"
+ },
+ "Statistics and Research": {
+  "ten": "Statistics",
+  "cip": "27.0501"
+ },
+ "Sustainable Development": {
+  "ten": "Environmental Science",
+  "cip": "03.0104"
+ },
+ "TESOL": {
+  "ten": "Education",
+  "cip": "13.0101"
+ },
+ "accounting": {
+  "ten": "Accounting",
+  "cip": "52.0301"
+ },
+ "anthropology": {
+  "ten": "Social Sciences",
+  "cip": "45.0101"
+ },
+ "automotive engineering": {
+  "ten": "Mechanical Engineering",
+  "cip": "14.1901"
+ },
+ "biological science": {
+  "ten": "Biology",
+  "cip": "26.0101"
+ },
+ "biology": {
+  "ten": "Biology",
+  "cip": "26.0101"
+ },
+ "business": {
+  "ten": "Business Administration",
+  "cip": "52.0201"
+ },
+ "communication and electronics engineering": {
+  "ten": "Electrical Engineering",
+  "cip": "14.1001"
+ },
+ "computer networks": {
+  "ten": "Information Technology",
+  "cip": "11.0103"
+ },
+ "computer science": {
+  "ten": "Computer Science",
+  "cip": "11.0701"
+ },
+ "data analytics": {
+  "ten": "Data Science",
+  "cip": "30.7001"
+ },
+ "data science": {
+  "ten": "Data Science",
+  "cip": "30.7001"
+ },
+ "economics": {
+  "ten": "Economics",
+  "cip": "45.0601"
+ },
+ "education": {
+  "ten": "Education",
+  "cip": "13.0101"
+ },
+ "electrical engineering": {
+  "ten": "Electrical Engineering",
+  "cip": "14.1001"
+ },
+ "engineering": {
+  "ten": "Engineering",
+  "cip": "14.0101"
+ },
+ "home economics": {
+  "ten": "Economics",
+  "cip": "45.0601"
+ },
+ "marketing": {
+  "ten": "Marketing",
+  "cip": "52.1401"
+ },
+ "marketing, Innovation for Development": {
+  "ten": "Marketing",
+  "cip": "52.1401"
+ },
+ "math": {
+  "ten": "Mathematics",
+  "cip": "27.0101"
+ },
+ "mathematics": {
+  "ten": "Mathematics",
+  "cip": "27.0101"
+ },
+ "medicine": {
+  "ten": "Medicine",
+  "cip": "51.1201"
+ },
+ "music": {
+  "ten": "Music",
+  "cip": "50.0901"
+ },
+ "power electronics": {
+  "ten": "Electrical Engineering",
+  "cip": "14.1001"
+ },
+ "probability and statistics": {
+  "ten": "Statistics",
+  "cip": "27.0501"
+ },
+ "public health": {
+  "ten": "Public Health",
+  "cip": "51.2201"
+ },
+ "statistics": {
+  "ten": "Statistics",
+  "cip": "27.0501"
+ }
+}

@@ -97,13 +97,3 @@ export function DomainChip({ domain, active, onClick, count }: { domain: string;
     ? <button type="button" onClick={onClick} aria-pressed={active} className={clsx(cls, 'hover:-translate-y-px hover:shadow-pop')} style={style}>{body}</button>
     : <span className={cls} style={style}>{body}</span>
 }
-
-/** Pill điểm Match (percentile) có màu theo mức. */
-export function MatchPill({ value, className }: { value: number; className?: string }) {
-  const v = Math.round(value)
-  const tone = v >= 90 ? 'bg-emerald-500' : v >= 70 ? 'bg-brand-600' : 'bg-slate-500'
-  return (
-    <span className={clsx('inline-flex h-6 items-center gap-1 rounded-full px-2 text-xs font-bold tnum text-white shadow-sm', tone, className)}
-      title="Match: percentile rank among candidate courses">{v}% match</span>
-  )
-}

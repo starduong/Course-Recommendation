@@ -40,35 +40,47 @@
 | Khóa học | `GET /api/courses?q=&domain=&subdomain=&level=&series=&skill=&sort=&page=&page_size=` | Danh sách có lọc, sắp xếp, phân trang |
 | | `GET /api/courses/facets`, `GET /api/courses/{id}` | Giá trị lọc; chi tiết + Similar Courses (BGE). Mục *Next Courses* (Markov) đã gỡ 07/12/2026 |
 | | `GET /api/meta/profile-options` | Gợi ý cho form hồ sơ: `interests`, `fields_of_study`, `career_goals`, `popular_fields`, `popular_careers` (theo mã), `levels` (không còn `education_levels`, `skills`) |
-| | `GET /api/meta/taxonomy/isced` · `…/isced/search?q=` | Danh mục ISCED-F 2013 (109 mã chọn được) / ứng viên cho chữ người học gõ – xem [TAXONOMY.md](TAXONOMY.md) |
-| | `GET /api/meta/taxonomy/onet/search?q=` · `…/soc-majors` | Ứng viên nghề O*NET-SOC 2019 (+ nhóm SOC major để lùi) / 23 nhóm nghề lớn |
-| AI | `GET /api/recommendations?k=&mode=hybrid\|cf\|lexical\|semantic` | Top-K + bằng chứng engine (`reasons[].text/evidence`: % chuyển tiếp, người học chung, cặp chunk + thuật ngữ chung / cosine) + `components` (z từng mô hình) + `groups` (CF / từ vựng / ngữ nghĩa) + timings + `run_id`. `preset=lai_tat_ca` cũ = `mode=hybrid`. Xem [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) |
-| | `GET /api/recommendations/insights?k=&mode=` | Kết quả như trên cộng toàn bộ pipeline (+ `fusion`: hệ số các cặp chunk) |
-| | `GET /api/recommendations/compare?k=` | 4 danh sách cạnh nhau (hybrid, cf, lexical, semantic), không lưu |
-| | `GET /api/recommendations/presets` | 4 chế độ + kết quả val/test của phiên bản đang chạy + số tham chiếu notebook (coursera) |
-| | `GET /api/recommendations/benchmark` | Kết quả mọi phương pháp của phiên bản đang chạy (val/test, theo nhóm người học) + so cặp đôi kèm KTC 95% |
+| | `GET /api/meta/taxonomy/cip?family=` · `…/cip/families` · `…/cip/search?q=` | Danh mục CIP 2020 (2.143 mã 6 chữ số chọn được, lọc theo nhóm 2 chữ số) / các nhóm / ứng viên cho chữ người học gõ – xem [TAXONOMY.md](TAXONOMY.md) |
+| | `GET /api/meta/taxonomy/onet/search?q=` · `…/onet?major=` · `…/soc-majors` | Ứng viên nghề O*NET-SOC 2019 / danh mục 1.016 nghề (lọc theo nhóm) / 23 nhóm nghề lớn kèm số nghề |
+| AI | `GET /api/recommendations?k=&mode=hybrid\|cf\|lexical\|semantic` | Top-K + câu giải thích `why[]` (panel Why this course) + bằng chứng engine (`reasons[].text/evidence`: % chuyển tiếp, người học chung, cặp chunk + thuật ngữ chung / cosine) + `components` (z từng mô hình) + `groups` (CF / từ vựng / ngữ nghĩa) + timings + `run_id`. `preset=lai_tat_ca` cũ = `mode=hybrid`. Xem [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) |
+| | `GET /api/recommendations/compare?k=` | Tab Compare: các chế độ cạnh nhau (hybrid, cf, markov, lexical, semantic), không lưu; kèm `ranking` (mọi khóa chưa học theo thứ tự điểm Hybrid, từ vị trí 1 đến khóa cuối của Top-K: `position`, z của Markov / BGE-M3 / BM25, `display` = điểm cùng số chữ số thập phân với panel Why, `final_rank` = hạng #r của danh sách, lý do bị loại, `why_score` = câu “Xếp hạng” của panel Why), `decimals`, `popularity_only` và `formula` (λ, n_u, μ, β) |
+| | `GET /api/recommendations/presets` | 5 chế độ + kết quả val/test của phiên bản đang chạy + số tham chiếu notebook |
 | | `GET /api/recommendations/runs` | Lịch sử gợi ý của tôi |
-| Admin | `GET /api/admin/stats`, `/users`, `/courses`, `/activity`, `/system` | Thống kê (`interactions.not_learned`), quản lý, trạng thái, kiểm chứng parity |
-| | `GET /api/admin/manual-test` | Chạy gợi ý cho 3 test case trong `.env` (chỉ đọc, không ghi log). Xem [RECOMMENDATION_MANUAL_TEST.md](RECOMMENDATION_MANUAL_TEST.md) |
-| | `PATCH /api/admin/users/{id}`, `PATCH /api/admin/courses/{id}`, `POST /api/admin/system/reload-engine` | Đổi quyền / khóa tài khoản, ẩn / hiện khóa học, nạp lại engine |
+| Admin | `GET /api/admin/users`, `/courses`, `/activity` | Danh sách người dùng, khóa học (kèm số lần được gợi ý), nhật ký gợi ý |
+| | `PATCH /api/admin/users/{id}`, `PATCH /api/admin/courses/{id}` | Đổi quyền / khóa tài khoản, ẩn / hiện khóa học |
 | Hệ thống | `GET /api/health` | DB, engine, encoder |
 
 ## Bằng chứng của một khóa trong `GET /api/recommendations`
 
 ```jsonc
 {
-  "rank": 1, "course": {/* thẻ khóa học */}, "score": 2.41,
-  "components": {"itemknn": {"z": 3.1, "contribution": 3.1, "label": "ItemKNN", "group": "cf"}, /* … 5 mô hình */},
-  "groups": {"cf": 6.8, "lexical": 2.1, "semantic": 1.7},
+  "rank": 1, "position_before_rerank": 5, "course": {/* thẻ khóa học */}, "score": 16.382,
+  "match_percentile": 99.9, "n_candidates": 4110,
+  "components": {
+    "markov":   {"z": 17.00, "weight": 0.9596, "contribution": 16.309, "label": "Markov (order-1)", "group": "sequence"},
+    "semantic": {"z": 2.07,  "weight": 0.0121, "contribution": 0.025,  "label": "BGE-M3 · 54 cells · XGBoost", "group": "semantic"},
+    "lexical":  {"z": 1.67,  "weight": 0.0283, "contribution": 0.047,  "label": "BM25 · 54 cells · XGBoost", "group": "lexical"}
+  },
+  "summary": {"driver": "markov", "shares": {"markov": 0.9956, "semantic": 0.0015, "lexical": 0.0029}, "level_deferred": false},
+  "rerank_detail": {"score_rank": 5, "held_back": {"chain": 2}, "reordered": 0},
+  "substitute_for": {"id": 13, "title": "Using Python to Access Web Data", "kind": "chain", "reason": "Chưa học khóa trước trong chuỗi …" /* … */},
   "reasons": [
-    {"component": "itemknn", "text": "379 người học cả “Foundations: Data, Data, Everywhere” và khóa này (độ tương đồng cosine 0.49)",
-     "evidence": {"from_course_key": "…", "co_learners": 379, "cosine": 0.49}},
-    {"component": "lexical", "text": "Từ khóa chung giữa mô tả của “…” và mô tả của khóa này: tableau, data visualization",
-     "evidence": {"family": "lexical", "side": "course", "query_chunk": "description", "doc_chunk": "description",
-                  "coef": 0.21, "z": 2.4, "terms": ["tableau", "data visualization"], "bm25": 18.7}}
+    {"component": "markov", "order": 0,
+     "text": "Sau “Capstone: Retrieving, Processing, and Visualizing Data with Python”, 24/604 lượt học tiếp (4.0%) chọn khóa này – đứng thứ 6 trong 155 khóa được học tiếp",
+     "evidence": {"from_course": "Capstone: …", "from_id": 15, "transitions": 24, "out_transitions": 604, "probability": 0.0397,
+                  "next_rank": 6, "n_next": 155, "recency_weight": 1.0, "share": 0.712, "n_u": 1186.5, "lambda": 0.9596}},
+    {"component": "semantic", "order": 0,
+     "text": "Mô tả của khóa này gần nghĩa với mô tả của “Capstone: …” (cosine 0.77, thuộc top 1% khóa gần nhất)",
+     "evidence": {"family": "semantic", "side": "course", "query_chunk": "description", "doc_chunk": "description",
+                  "from_id": 15, "cosine": 0.765, "top_percent": 1, "shap_share": 0.778 /* + shap, z, query_snippet, doc_snippet … */}}
   ]
 }
 ```
+
+Ví dụ thật của người học `users.id = 184` (λ_u = 0,9596); `from_id` / `substitute_for.id` là id DB của khóa (15 = “Capstone…”, 13 = “Using Python to Access Web Data”) để
+liên kết tới trang khóa học. Ý nghĩa từng trường: [WHY_THIS_COURSE.md](WHY_THIS_COURSE.md) §3–§5, ví dụ đầy đủ §8. Kết quả còn có `formula` =
+`{mu, beta, n_u, lambda}` của người học. Ở `mode=cf`, lý do NCF có thêm `embedding_cosine`, `top_percent`, `co_learners`,
+`from_learners`.
 
 Tầng giải thích rule-based và AI (Gemini, endpoint `…/ai-explanations`) đã **gỡ ngày 07/12/2026**.
 Chức năng Semantic Search (`POST /api/search`, `GET /api/me/searches`) cũng đã **gỡ ngày 07/12/2026**.
@@ -80,7 +92,6 @@ Chức năng Semantic Search (`POST /api/search`, `GET /api/me/searches`) cũng 
   "field_of_study": "Statistics",
   "interests": ["Electrical Engineering", "Probability and Statistics"],
   "career_goal": "Data Scientists",
-  "learning_history_note": null,
   "knowledge": {
     "source": "courses.ky_nang_dat_duoc",
     "skills": [{"name": "Spreadsheet Software", "n_courses": 10, "completed": true,
@@ -94,13 +105,14 @@ Chức năng Semantic Search (`POST /api/search`, `GET /api/me/searches`) cũng 
 ```
 
 - `knowledge` chỉ đọc. Nó được tổng hợp từ `ky_nang_dat_duoc` của các khóa có `status ∈ {in_progress, completed}`.
-- `PUT /api/me/profile` nhận `{field_isced_code?, field_input?, field_match?, career_onet_code?, career_soc_major?, career_input?, career_match?, field_of_study?, interests[], career_goal?, learning_history_note, onboarding_completed?}`.
+- `PUT /api/me/profile` nhận `{field_cip_code?, field_input?, field_match?, career_onet_code?, career_soc_major?, career_input?, career_match?, field_of_study?, interests[], career_goal?, onboarding_completed?}`.
   - Ngành và mục tiêu **bị ràng buộc theo danh mục**. Khi gửi mã, máy chủ tự đặt `field_of_study` / `career_goal` bằng tên chuẩn.
   - Nếu chỉ gửi chữ, chữ đó phải khớp tất định. Nếu không, trả **422 `taxonomy_unresolved`** kèm `details.candidates`.
   - Mã ngoài danh mục, hoặc mã `9999`, cũng trả 422. Xem [TAXONOMY.md](TAXONOMY.md).
-- Response có thêm khối `taxonomy`: `field_isced` {code, name, narrow_*, broad_*}, `career_onet`, `career_soc_major`, `*_input`, `*_match(_label)`, `field_state` / `career_state` (`ok` | `legacy_text` | `empty`).
-- Các trường cũ (`education_level`, `learning_goals`, `current_knowledge`, `current_skills`, `desired_skills`) bị bỏ qua nếu client vẫn gửi.
+- Response có thêm khối `taxonomy`: `field_cip` {code, title, definition, series_*, family_*}, `career_onet`, `career_soc_major`, `*_input`, `*_match(_label)`, `field_state` / `career_state` (`ok` | `empty`).
+- Các trường cũ (`education_level`, `learning_goals`, `current_knowledge`, `current_skills`, `desired_skills`, `learning_history_note`) bị bỏ qua nếu client vẫn gửi; các cột này đã gỡ khỏi DB ngày 17/12/2026.
+- `profile_text` được ghép khi đọc (không lưu). `has_vector` / `vector_*` đọc từ `learner_profile_chunk_embeddings`.
 - Độ hoàn thiện tính trên 4 mục: Field of Study, Interests, Career Goal, Completed Courses.
 
-- Khóa của `components`: `itemknn`, `bpr`, `ncf`, `lexical`, `semantic` (Markov đã bỏ 07/12/2026). Tên hiển thị nằm ở `label`.
+- Khóa của `components`: `markov`, `semantic`, `lexical` (chế độ hybrid) và `ncf` (chế độ cf). Tên hiển thị nằm ở `label`.
 - `career_alignment.level` trả về `Cao` / `Trung bình` / `Thấp`; giao diện hiển thị thành High / Medium / Low.

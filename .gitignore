@@ -11,8 +11,8 @@ backend/backups/
 .pytest_cache/
 frontend/.env
 *.log
-frontend_src_backup_before_redesign/
 
-# trọng số BPR/NCF của mô hình lai – dựng lại bằng: python -m scripts.build_hybrid
+# mô hình lai (XGBoost, NCF) – dựng lại bằng build_hybrid + extend_hybrid_catalog / publish_cf_kaggle
 backend/artifacts/hybrid/
 backend/artifacts/taxonomy_*.npy
+backend/artifacts/cache/
