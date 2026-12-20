@@ -178,7 +178,7 @@ CREATE TABLE interactions (
 	updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
 	PRIMARY KEY (id), 
 	CONSTRAINT uq_interaction_user_course UNIQUE (user_id, course_id), 
-	CONSTRAINT ck_interaction_status CHECK (status IN ('in_progress', 'completed', 'not_learned')), 
+	CONSTRAINT ck_interaction_status CHECK (status IN ('completed', 'not_learned')), 
 	CONSTRAINT ck_interaction_source CHECK (source IN ('dataset', 'web')), 
 	CONSTRAINT ck_interaction_split CHECK (dataset_split IS NULL OR dataset_split IN ('train', 'val', 'test', 'cf')), 
 	CONSTRAINT ck_interaction_rating CHECK (rating IS NULL OR rating BETWEEN 0 AND 5), 

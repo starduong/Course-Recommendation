@@ -4,16 +4,18 @@
 Gợi ý dùng **công thức λ · Markov + BGE-M3 + BM25** theo mục 3b của `BaoCao54_Final_can_bang.ipynb`; **NCF** là chế độ CF
 riêng. Phương pháp và kết quả: [docs/HYBRID_RECOMMENDER.md](docs/HYBRID_RECOMMENDER.md).
 
-> **Dữ liệu:** catalog **4.114 khóa** (278 khóa của notebook, gồm 100 khóa Udemy, + 3.836 khóa tiếng Anh). Có 20.544 người
-> học dataset; lượt học trong DB gồm cả 21.413 lượt CF nhập từ `data_cf_4114`, nên **NCF và DB dùng cùng lịch sử** (không
-> gợi ý lại khóa đã học). Chi tiết: [docs/CATALOG_4K.md](docs/CATALOG_4K.md).
+> **Dữ liệu:** catalog **4.114 khóa** (278 khóa của notebook, gồm 100 khóa Udemy, + 3.836 khóa tiếng Anh). DB có **78.512
+> người học dataset, 359.642 lượt học thật** – đủ bộ `data_cf_4114` (review Coursera, người học ≥ 3 khóa), phủ 4.095/4.114
+> khóa: 20.544 người của tập đánh giá (train/val/test trên 278 khóa giữ nguyên) + 57.968 người bổ sung chỉ có lịch sử (hồ
+> sơ trống). **NCF và DB dùng cùng lịch sử** (không gợi ý lại khóa đã học). Chi tiết: [docs/CATALOG_4K.md](docs/CATALOG_4K.md),
+> [docs/DEMO.md](docs/DEMO.md).
 > Ngành / nghề chỉ nhận giá trị trong danh mục CIP 2020 / O*NET; chunk ngành = định nghĩa CIP, chunk nghề = mô tả O*NET; gợi ý có luật chuỗi, kỹ năng đầu
 > vào (luật chỉ loại khóa, thứ tự = điểm giảm dần): [docs/RECOMMENDATION_RULES.md](docs/RECOMMENDATION_RULES.md).
 
 ```mermaid
 flowchart LR
   UP["User Profile<br/>3 chunk: ngành · sở thích · mục tiêu nghề (mô tả O*NET)"] --> LEX & SEM
-  LH["Learning History<br/>Completed / In Progress"] --> MK & LEX & SEM & NC
+  LH["Learning History<br/>Completed"] --> MK & LEX & SEM & NC
   MK["Markov bậc 1<br/>đếm từ bảng interactions"]
   LEX["BM25<br/>54 ô chunk → XGBoost"]
   SEM["BGE-M3<br/>54 ô chunk → XGBoost"]
@@ -26,7 +28,7 @@ flowchart LR
 
 | Thành phần | Cách tính | Vai trò |
 |---|---|---|
-| Markov bậc 1 | Xác suất chuyển khóa → khóa, đếm từ `interactions`, trọng số gần đây 0,5^k | λ_u = n_u/(n_u+μ), μ = 50 |
+| Markov bậc 1 | Xác suất chuyển khóa → khóa, đếm từ `interactions`, trọng số gần đây 0,5^k | λ_u = λmax·n_u/(n_u+μ), μ = 50, λmax = 0,4 |
 | BM25 · 54 ô | 6 chunk khóa: 36 ô lịch sử + 18 ô hồ sơ, ghép bằng XGBoost LambdaMART | (1−λ_u)·(1−β), β = 0,5 (chọn trên val, trùng notebook) |
 | BGE‑M3 · 54 ô | `BAAI/bge-m3` (1.024 chiều) trên cùng 54 ô, XGBoost | (1−λ_u)·β |
 | NCF (NeuMF) | sampled softmax, f = 128, huấn luyện trên Kaggle cho 4.114 khóa; người mới: fold-in | chế độ `cf` |
@@ -104,7 +106,8 @@ Các lệnh chạy trong `backend/`, theo thứ tự:
 .venv\Scripts\python -m scripts.import_data                     # courses / users / interactions; --force để import lại
 .venv\Scripts\python -m scripts.migrate_taxonomy apply          # danh mục CIP 2020 / O*NET + gán mã hồ sơ (docs/TAXONOMY.md)
 .venv\Scripts\python -m scripts.migrate_hybrid apply            # bảng vector theo chunk (docs/VECTOR_DB.md)
-.venv\Scripts\python -m scripts.migrate_cf_history apply        # nhập lượt CF của data_cf_4114 để DB khớp với NCF
+.venv\Scripts\python -m scripts.migrate_cf_history apply        # nhập lượt CF của data_cf_4114 cho 20.544 người cũ
+.venv\Scripts\python -m scripts.migrate_cf_users apply          # nạp 57.968 người học + 240.508 lượt còn lại của data_cf_4114 (~15 giây)
 .venv\Scripts\python -m scripts.encode_bge_m3_chunks            # vector BGE-M3 cho mọi chunk (bộ đệm; CPU ~6 giờ, chạy tiếp được)
 .venv\Scripts\python -m scripts.build_hybrid                    # học BM25/XGBoost/μ/β trên 278 khóa + đánh giá (~8 phút)
 .venv\Scripts\python -m scripts.extend_hybrid_catalog --from-build logs\hybrid_eval_<ts>.pkl   # xuất bản lên 4.114 khóa + kích hoạt

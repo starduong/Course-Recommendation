@@ -53,7 +53,7 @@ Mô hình chấm điểm **mọi** khóa chưa học. Sau đó engine duyệt c�
 ### 2.0 Nguyên tắc: chỉ loại, không đảo thứ tự (13/12/2026)
 
 - Luật chỉ **loại** khóa không đủ điều kiện; khóa còn lại giữ đúng thứ tự điểm, k khóa đầu là Top-k.
-- Vì vậy ở **mọi chế độ**, khóa #1 có điểm cao nhất trong các khóa đủ điều kiện, #2 cao thứ hai, … Câu *Xếp hạng* trong panel Why this course nêu công thức điểm có số thật và so sánh với khóa liền trên / liền dưới; thẻ gợi ý hiện con số đó dưới vòng hạng (xem [WHY_THIS_COURSE.md](WHY_THIS_COURSE.md) §11).
+- Vì vậy ở **mọi chế độ**, khóa #1 có điểm cao nhất trong các khóa đủ điều kiện, #2 cao thứ hai, … Câu *Xếp hạng* trong panel Why this course nêu điểm của chế độ (vd. "Điểm Hybrid = 1.09") và so sánh với khóa liền trên; thẻ gợi ý hiện con số đó dưới vòng hạng (xem [WHY_THIS_COURSE.md](WHY_THIS_COURSE.md) §11).
 - Đã bỏ ba bước từng làm hạng hiển thị khác thứ tự điểm: **khóa thay thế** (bước kế tiếp của chuỗi / khóa bắc cầu), **đa dạng hóa MMR**, **ưu tiên cấp độ**. Phần mô tả các bước này bên dưới được giữ lại như lịch sử thiết kế, đánh dấu *(đã bỏ)*.
 
 ### 2.1 Chuỗi khóa học (yêu cầu 4)
@@ -70,7 +70,7 @@ Mô hình chấm điểm **mọi** khóa chưa học. Sau đó engine duyệt c�
 
 ### 2.2 Kỹ năng đầu vào (yêu cầu 3a)
 
-- **Kỹ năng hiện có** của người học = *Knowledge & Skills* trên hồ sơ, tức hợp các kỹ năng đạt được (`ky_nang_dat_duoc`) của mọi khóa đã học (in_progress, completed). Kỹ năng tự khai báo đã bỏ từ trước (`profile_skills` ngừng dùng).
+- **Kỹ năng hiện có** của người học = *Knowledge & Skills* trên hồ sơ, tức hợp các kỹ năng đạt được (`ky_nang_dat_duoc`) của mọi khóa đã học (completed). Kỹ năng tự khai báo đã bỏ từ trước (`profile_skills` ngừng dùng).
 - **Yêu cầu** của khóa = danh sách `yeu_cau_dau_vao`.
   - 2.132 / 4.014 khóa có yêu cầu, trung bình 8,3 kỹ năng (trung vị 6, tối đa 21).
   - Nhãn kỹ năng cùng bộ từ vựng với kỹ năng đạt được: 2.016 / 2.029 nhãn yêu cầu được ít nhất một khóa trong catalog dạy, chiếm 99,85% số lần xuất hiện.

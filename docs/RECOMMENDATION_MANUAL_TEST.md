@@ -67,7 +67,7 @@ Quy tắc được cài trong `select_cases()`. Quy tắc này xác định và 
   - Knowledge & Skills trên User Profile.
   - Bộ lọc "Hide Completed Courses" của Semantic Search.
   - Trạng thái trên thẻ khóa học.
-- Định nghĩa "đã học" nằm ở `LEARNED_STATUSES = ("in_progress", "completed")` trong `backend/app/db/models.py`.
+- Định nghĩa "đã học" nằm ở `LEARNED_STATUSES = ("completed",)` (bỏ `in_progress` từ 20/12/2026; bảng số lượt bên dưới là số liệu lúc chạy test) trong `backend/app/db/models.py`.
 - Tính năng này được kiểm tra bởi `test_not_learned_course_returns_to_candidates` và `test_knowledge_skills_follow_learned_courses`.
 
 ## 4. Phân tích kết quả

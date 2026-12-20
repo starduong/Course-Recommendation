@@ -62,10 +62,13 @@ Trên các nền tảng học trực tuyến như Coursera, người học phả
 | Khóa học của tập dữ liệu đánh giá                             |        278 (178 Coursera + 100 Udemy) |
 | Khóa học Coursera phổ biến bổ sung                            |                                 3.836 |
 | **Tổng catalog phục vụ trên web**                             |                             **4.114** |
-| Người học trong bộ dữ liệu                                    | 20.544 (14.237 Coursera + 6.307 Udemy) |
-| Lượt học của tập dữ liệu đánh giá                             |                                97.719 |
-| Lượt học bổ sung từ dữ liệu huấn luyện CF (cùng người học)    |                                21.413 |
-| Số khóa đã có lượt học                                        |                          3.247 / 4.114 |
+| Người học của tập dữ liệu đánh giá                            | 20.544 (14.237 Coursera + 6.307 Udemy) |
+| Người học bổ sung (review Coursera, ≥ 3 khóa, hồ sơ trống)     |                                57.968 |
+| **Tổng người học**                                            |                             **78.512** |
+| Lượt học của tập dữ liệu đánh giá (train / val / test)         |                                97.719 |
+| Lượt học bổ sung (dữ liệu CF `data_cf_4114`)                  |                               261.921 |
+| **Tổng lượt học** (gồm 2 lượt tạo trên web)                   |                            **359.642** |
+| Số khóa đã có lượt học                                        |                          4.095 / 4.114 |
 | Chuỗi khóa học (specialization)                               |                 280 chuỗi, 1.184 khóa |
 
 Mỗi khóa học có đầy đủ thông tin như trên nền tảng gốc:
@@ -84,14 +87,14 @@ Mô hình lai kết hợp ba nguồn tín hiệu bằng **công thức λ**:
 3. **Từ vựng (BM25):** so khớp theo từ khóa trên cùng các cặp nội dung đó.
 
 ```
-điểm(u, i) = λ_u · z_Markov + (1 − λ_u) · [ β · z_BGE-M3 + (1 − β) · z_BM25 ],   λ_u = n_u / (n_u + μ)
+điểm(u, i) = λ_u · z_Markov + (1 − λ_u) · [ β · z_BGE-M3 + (1 − β) · z_BM25 ],   λ_u = λmax · n_u / (n_u + μ)
 ```
 
 Ý nghĩa của các đại lượng:
 
 - `n_u` đo lượng bằng chứng chuỗi đứng sau lịch sử của người học, tức số lượt học tiếp từ các khóa họ đã học, có trọng số theo thời gian.
-- Khi `n_u` lớn, λ_u tiến về 1 và Markov chiếm ưu thế. Với người mới hoặc lịch sử ít người đi tiếp, λ_u tiến về 0 và điểm dựa vào nội dung.
-- μ = 50 và β = 0,5 được chọn trên tập validation.
+- Khi `n_u` lớn, λ_u tăng dần nhưng không vượt λmax, nên nội dung và hồ sơ luôn giữ ít nhất 1 − λmax của điểm. Với người mới hoặc lịch sử ít người đi tiếp, λ_u tiến về 0 và điểm dựa vào nội dung.
+- μ = 50, β = 0,5 và λmax = 0,4 được chọn trên tập validation. Trần λmax được thêm ngày 20/12/2026: với dạng gốc không trần, λ trung vị là 0,91 nên Markov gần như quyết định toàn bộ xếp hạng. Có trần, λ trung vị là 0,36 và nDCG@10 trên test tăng từ 0,5507 lên 0,5548 (KTC 95% của chênh lệch: [+0,0026; +0,0056]).
 
 Sau khi tính điểm, hệ thống **loại** các khóa người học chưa đủ điều kiện: chưa học khóa trước trong chuỗi, hoặc thiếu kỹ năng đầu vào. Các khóa còn lại **giữ nguyên thứ tự điểm**, nên khóa #1 luôn là khóa có điểm cao nhất. Mọi gợi ý đều có **bằng chứng giải thích** lấy trực tiếp từ phép tính xếp hạng.
 
@@ -105,9 +108,9 @@ Ngoài mô hình lai (chế độ mặc định), ứng dụng còn cho xem riê
 | ----------------- | --------------------------------------------------------------------------------------------------------------- |
 | Trang chủ         | Giới thiệu hệ thống, duyệt theo lĩnh vực, đăng ký / đăng nhập / dùng tài khoản demo                             |
 | Courses           | Tìm kiếm, lọc (lĩnh vực, lĩnh vực con, cấp độ, chuỗi, kỹ năng), sắp xếp 4.114 khóa học                          |
-| Chi tiết khóa học | Thông tin đầy đủ, đề cương, yêu cầu đầu vào, chuỗi khóa học; đánh dấu _Start learning_ / _Completed_            |
+| Chi tiết khóa học | Thông tin đầy đủ, đề cương, yêu cầu đầu vào, chuỗi khóa học; đánh dấu _Completed_                               |
 | User Profile      | Khai báo ngành (CIP 2020), mục tiêu nghề (O\*NET-SOC), sở thích; xem Knowledge & Skills tích lũy                |
-| Learning History  | Danh sách khóa đã học và đang học                                                                               |
+| Learning History  | Danh sách khóa đã học                                                                                           |
 | Recommendations   | Gợi ý Top-5 / 10 / 20 theo 5 chế độ (Hybrid, CF, Markov, Lexical, Semantic), tab Compare, giải thích từng gợi ý |
 | Admin             | Quản trị người dùng, khóa học, tình trạng mô hình                                                               |
 
@@ -176,7 +179,7 @@ Lịch sử học là **đầu vào quan trọng nhất** của bộ máy gợi 
 - ngày học;
 - nguồn (dữ liệu gốc hoặc tạo trên web).
 
-Người học bổ sung lịch sử bằng nút _Start learning_ / _Completed_ ở trang chi tiết khóa học, hoặc đổi trạng thái ngay trong trang Learning History.
+Người học bổ sung lịch sử bằng nút _Completed_ ở trang chi tiết khóa học, hoặc đổi trạng thái ngay trong trang Learning History.
 
 ![Trang Learning History](images/05_learning_history.png)
 
@@ -220,7 +223,7 @@ _Hình 2.3. Sơ đồ quan hệ các bảng lưu hồ sơ, lịch sử học và
 
 **b) Lịch sử học: lưu dạng quan hệ.** Bảng `interactions` có các cột `user_id`, `course_id`, `status`, `rating`, `date`, `source`, với ràng buộc duy nhất theo cặp (người học, khóa học).
 
-- Trạng thái `completed` / `in_progress` được tính là **đã học**.
+- Trạng thái `completed` được tính là **đã học** (ứng dụng chỉ có một trạng thái này).
 - Trạng thái `not_learned` giữ lại bản ghi để truy vết nhưng không đưa vào gợi ý.
 
 Lịch sử học **không cần một vector riêng**. Khi gợi ý, hệ thống dùng chính **các vector chunk của những khóa đã học** (mục c) để so với khóa ứng viên. Ma trận Markov cũng được đếm từ bảng này. Vì vậy, thêm một khóa vào lịch sử thì lần gợi ý tiếp theo phản ánh ngay, không phải mã hóa lại gì.
@@ -233,7 +236,7 @@ Lịch sử học **không cần một vector riêng**. Khi gợi ý, hệ thố
 Hai bảng quản lý mô hình:
 
 - **`embedding_models`** quản lý mô hình mã hóa và số chiều. Trigger trong cơ sở dữ liệu kiểm tra mọi vector phải đúng số chiều của mô hình.
-- **`rec_model_versions`**: mỗi lần huấn luyện tạo một phiên bản mô hình, lưu tham số (μ, β, BM25), đường dẫn và mã băm của mô hình XGBoost / NCF, cùng kết quả đánh giá. Tại mỗi thời điểm chỉ một phiên bản được kích hoạt để phục vụ (hiện là `hybrid-lambda-20261213-125022`).
+- **`rec_model_versions`**: mỗi lần huấn luyện tạo một phiên bản mô hình, lưu tham số (μ, β, λmax, BM25), đường dẫn và mã băm của mô hình XGBoost / NCF, cùng kết quả đánh giá. Tại mỗi thời điểm chỉ một phiên bản được kích hoạt để phục vụ (hiện là `hybrid-lambda-20261220-213451`).
 
 ---
 
@@ -327,7 +330,7 @@ Nút _Why this course_ mở danh sách **bằng chứng của hệ thống** (Sy
 
 | Dòng                 | Khi nào xuất hiện                    | Nội dung                                                                                                                                       |
 | -------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Xếp hạng**         | Luôn có, đứng đầu                    | Công thức điểm với số thật (trọng số × z của từng mô hình = điểm), so với khóa liền trên / liền dưới, số khóa điểm cao hơn đã bị loại          |
+| **Xếp hạng**         | Luôn có, đứng đầu                    | Điểm của chế độ (vd. "Điểm Hybrid = 1.09") và vị trí so với khóa liền trên; phân rã trọng số × z xem ở tab Compare                              |
 | Ngành học            | Đã khai báo ngành                    | Mức gần giữa định nghĩa ngành và nội dung khóa: % khóa chưa học bị vượt, hạng, cosine BGE-M3, từ khóa BM25 chung                               |
 | Mục tiêu nghề        | Đã khai báo mục tiêu nghề            | Như trên, với mô tả nghề O\*NET                                                                                                                |
 | Sở thích             | Đã khai báo sở thích                 | Như trên, kèm chủ đề của khóa trùng với sở thích                                                                                                |
@@ -336,13 +339,14 @@ Nút _Why this course_ mở danh sách **bằng chứng của hệ thống** (Sy
 | Chuỗi khóa học       | Khóa thuộc một chuỗi                 | Vị trí trong chuỗi, khóa trước đã học hay chưa                                                                                                  |
 | Phổ biến             | Tài khoản trống (thay cho Xếp hạng)  | Số lượt học của khóa trên hệ thống                                                                                                              |
 
-Hình 3.3 là giải thích cho khóa #1 _Introduction to HTML5_. Dòng **Xếp hạng** cho thấy đóng góp của từng mô hình vào điểm:
+Hình 3.3 là giải thích cho khóa #1 _Introduction to HTML5_. Dòng **Xếp hạng** ghi gọn điểm và vị trí:
 
 ```
-Điểm Hybrid = 0,964 × 34,30 (z_Markov) + 0,018 × 1,01 (z_BGE-M3) + 0,018 × 0,52 (z_BM25) = 33,10
+Điểm Hybrid = 33,10; cao nhất trong các khóa bạn đủ điều kiện học → xếp #1.
 ```
 
-Hầu hết điểm đến từ Markov. Các dòng tiếp theo là bằng chứng cụ thể:
+Phân rã điểm (xem ở bảng z của tab Compare) là 0,964 × 34,30 (z_Markov) + 0,018 × 1,01 (z_BGE-M3) + 0,018 × 0,52
+(z_BM25) = 33,10, nên hầu hết điểm đến từ Markov. Các dòng tiếp theo là bằng chứng cụ thể:
 
 - Mô tả của khóa gần ngành _Computer Science_ hơn 68% số khóa chưa học.
 - Khóa gần sở thích của người học hơn 87% số khóa chưa học.

@@ -113,7 +113,7 @@ sequenceDiagram
   rect rgb(248, 250, 252)
   U->>API: GET ?k=10
   API->>PS: build_context(user)
-  PS->>DB: User Profile, interactions (status in_progress / completed)
+  PS->>DB: User Profile, interactions (status = completed)
   PS->>DB: Knowledge & Skills = ky_nang_dat_duoc của khóa đã học
   PS->>E: (nếu 3 trường hồ sơ đổi) mã hóa BGE-M3, lưu cột vector(1024)
   API->>E: recommend(ctx, weights)
@@ -130,7 +130,7 @@ sequenceDiagram
 | Bước | Cài đặt | Nguồn trong notebook |
 |---|---|---|
 | User Profile embedding | `profile_text()` tạo chuỗi "Field of study: …. Interests: …. Career goal: …." rồi mã hóa bằng BGE-M3, không dùng chỉ dẫn truy vấn | ô 8 |
-| Lịch sử học | Chỉ các lượt có `status ∈ {in_progress, completed}`. Recency weight `w = 0.5^(số khóa lùi về trước)` | hàm `wmat` (`gan_day_1`) |
+| Lịch sử học | Chỉ các lượt có `status = completed`. Recency weight `w = 0.5^(số khóa lùi về trước)` | hàm `wmat` (`gan_day_1`) |
 | Course embedding | BGE-M3 trên `van_ban`, 512 token đầu, chuẩn hóa L2 | ô 7 (`firstp`) |
 | CBF | BM25 (`G = Q·Dᵀ`, k1 = 0.9, b = 1.0); BGE (Σ wⱼ·cos); User Profile (BGE) | ô 6, 7, 8 |
 | CF | NCF (NeuMF), Markov Order-1 | ô 11, 12 |
@@ -162,7 +162,7 @@ sequenceDiagram
 
 **Cách tổng hợp Knowledge & Skills** (`profile_service.knowledge_skills`):
 
-1. Lấy các khóa có lượt học `status ∈ {in_progress, completed}`.
+1. Lấy các khóa có lượt học `status = completed`.
 2. Tách `ky_nang_dat_duoc` theo `;`.
 3. Chuẩn hóa từng nhãn: giải mã HTML, gộp khoảng trắng, bỏ dấu câu thừa.
 4. Gộp trùng không phân biệt hoa thường, giữ cách viết gặp nhiều nhất.
@@ -175,8 +175,7 @@ Hệ thống không còn nhận kỹ năng tự khai báo ("Current Skills"), tr
 
 | Giá trị | Nhãn UI | Được xem là "đã học"? |
 |---|---|---|
-| `completed` | Completed | Có |
-| `in_progress` | In Progress | Có |
+| `completed` | Completed | Có – trạng thái “đã học” duy nhất (bỏ `in_progress` từ 20/12/2026, các lượt cũ đã gộp vào `completed`) |
 | `not_learned` | Not Learned | **Không**. Bản ghi được giữ (không xóa lịch sử) nhưng bị loại khỏi lịch sử gợi ý, Knowledge & Skills, bộ lọc "Hide Completed Courses" và trạng thái trên thẻ khóa học |
 
 Hằng số `LEARNED_STATUSES` nằm trong [`app/db/models.py`](../backend/app/db/models.py) và là nguồn duy nhất cho định nghĩa "đã học".

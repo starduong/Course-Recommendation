@@ -26,7 +26,7 @@ function CoursesTab() {
         <span className="shrink-0 text-xs tnum text-slate-400">{q.data?.length ?? 0} courses</span>
       </div>
       {q.isLoading ? <ListSkeleton /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : q.data!.length === 0 ? (
-        <EmptyState icon={<HistoryIcon />} title="No courses" description="Open a course and click Start learning or Completed to add it here."
+        <EmptyState icon={<HistoryIcon />} title="No courses" description="Open a course and click Completed to add it here."
           action={<Link to="/courses"><Button variant="outline" size="sm">Browse courses</Button></Link>} />
       ) : (
         <div className="overflow-x-auto">

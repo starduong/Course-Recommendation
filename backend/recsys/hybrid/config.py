@@ -1,9 +1,9 @@
 """Cấu hình phương pháp lai **công thức λ · Markov + BGE-M3 + BM25** (BaoCao54_Final_can_bang.ipynb, mục 3b).
 
-    điểm(u, i) = λ_u · Markov(u, i) + (1 − λ_u) · [β · ngữ nghĩa(u, i) + (1 − β) · BM25(u, i)],   λ_u = n_u / (n_u + μ)
+    điểm(u, i) = λ_u · Markov(u, i) + (1 − λ_u) · [β · ngữ nghĩa(u, i) + (1 − β) · BM25(u, i)],   λ_u = λmax · n_u / (n_u + μ)
 
 Hằng số chép từ ô 2 của notebook. Giá trị CHỌN TRÊN VAL (k1/b của BM25 chunk, cách gộp tổng/max từng ô, mô hình XGBoost
-ghép 54 ô, μ, β, cấu hình NCF) KHÔNG đặt tay ở đây – scripts/build_hybrid.py học lại trên dữ liệu của notebook
+ghép 54 ô, μ, β, λmax, cấu hình NCF) KHÔNG đặt tay ở đây – scripts/build_hybrid.py học lại trên dữ liệu của notebook
 (data_Final_can_bang) theo đúng quy trình và ghi vào database / artifacts.
 
 Các chế độ phục vụ: hybrid (công thức λ), cf (NCF – chế độ riêng, không thuộc công thức), markov, lexical (BM25 · 54 ô

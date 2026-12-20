@@ -19,10 +19,11 @@ from .session import Base
 NOW = func.timezone("UTC", func.now())
 
 # Trạng thái lượt học (interactions.status).
-# - in_progress / completed: "đã học" -> thuộc lịch sử dùng cho gợi ý, Knowledge & Skills, bộ lọc khóa đã học.
+# - completed: "đã học" -> thuộc lịch sử dùng cho gợi ý, Knowledge & Skills, bộ lọc khóa đã học. Ứng dụng chỉ có MỘT
+#   trạng thái đã học (từ 20/12/2026 bỏ in_progress – mọi lượt in_progress cũ đã gộp thành completed).
 # - not_learned: "chưa học" -> bản ghi được GIỮ LẠI (không xóa lịch sử) nhưng bị loại khỏi mọi tính toán
-#   như thể người học chưa học khóa này. Học lại (enroll) sẽ chuyển về in_progress / completed.
-LEARNED_STATUSES = ("in_progress", "completed")
+#   như thể người học chưa học khóa này. Học lại (enroll / Mark completed) sẽ chuyển về completed.
+LEARNED_STATUSES = ("completed",)
 NOT_LEARNED = "not_learned"
 INTERACTION_STATUSES = (*LEARNED_STATUSES, NOT_LEARNED)
 _in = lambda col, keys: f"{col} IN ({', '.join(repr(k) for k in keys)})"  # noqa: E731  – CHECK col IN (…)
@@ -225,7 +226,7 @@ class Interaction(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), nullable=False)
-    status: Mapped[str] = mapped_column(String(12), nullable=False)  # in_progress | completed | not_learned
+    status: Mapped[str] = mapped_column(String(12), nullable=False)  # completed | not_learned
     rating: Mapped[int | None] = mapped_column(Integer)
     interaction_date: Mapped[date] = mapped_column(Date, nullable=False)
     source: Mapped[str] = mapped_column(String(10), nullable=False, default="web")  # dataset | web

@@ -50,9 +50,9 @@ Số dòng và dung lượng đo ngày 17/12/2026, sau VACUUM FULL. Dung lượn
 
 | Bảng | Dòng | Dung lượng | Vai trò |
 |---|---:|---:|---|
-| `users` | 20.546 | 5,8 MB | Tài khoản: 20.544 người học của bộ dữ liệu (`is_dataset_user`, `dataset_user_id` = userId gốc), người đăng ký trên web, admin |
-| `learner_profiles` | 20.546 | 2,8 MB | Hồ sơ: ngành (`field_cip_code` → CIP 2020), mục tiêu nghề (`career_onet_code` → O\*NET-SOC), sở thích; `*_input` / `*_match` = chữ đã gõ và cách ra mã |
-| `interactions` | 119.135 | 17 MB | **Lịch sử học**, đầu vào của gợi ý và ma trận Markov. Unique (user, course) |
+| `users` | 78.514 | 25 MB | Tài khoản: 78.512 người học của bộ dữ liệu (`is_dataset_user`, `dataset_user_id` = userId gốc; 20.544 của tập đánh giá + 57.968 bổ sung từ `data_cf_4114`), người đăng ký trên web, admin |
+| `learner_profiles` | 78.514 | 8,4 MB | Hồ sơ (người học bổ sung: hồ sơ trống): ngành (`field_cip_code` → CIP 2020), mục tiêu nghề (`career_onet_code` → O\*NET-SOC), sở thích; `*_input` / `*_match` = chữ đã gõ và cách ra mã |
+| `interactions` | 359.642 | 51 MB | **Lịch sử học**, đầu vào của gợi ý và ma trận Markov. Unique (user, course) |
 | `saved_courses` | 0 | – | Khóa đã lưu (nút Lưu trên giao diện); không ảnh hưởng điểm gợi ý |
 | `activity_logs` | 887 | 0,3 MB | Nhật ký sự kiện (đăng nhập, xem khóa, gợi ý, cập nhật hồ sơ…) |
 | `recommendation_runs` / `recommendation_items` | 411 / 3.505 | 1 MB | Mỗi lần gợi ý: chế độ, **trọng số (JSONB)**, độ trễ; từng khóa với điểm và **đóng góp từng thành phần (JSONB)** |
@@ -93,8 +93,7 @@ Số dòng và dung lượng đo ngày 17/12/2026, sau VACUUM FULL. Dung lượn
 
 | Giá trị | Ý nghĩa | Thuộc lịch sử gợi ý / Knowledge & Skills? |
 |---|---|---|
-| `completed` | Đã hoàn thành | Có |
-| `in_progress` | Đang học | Có |
+| `completed` | Đã học (trạng thái “đã học” duy nhất) | Có |
 | `not_learned` | **Chưa học**: bản ghi được giữ để truy vết và có thể khôi phục | Không |
 
 "Đã học" được định nghĩa bằng hằng số `LEARNED_STATUSES` trong `app/db/models.py`, và mọi truy vấn lịch sử đều lọc theo hằng số này.
@@ -102,7 +101,7 @@ Số dòng và dung lượng đo ngày 17/12/2026, sau VACUUM FULL. Dung lượn
 Các cột khác của bảng:
 
 - `source`: `dataset` (bộ dữ liệu) hoặc `web` (người dùng tạo trên web).
-- `dataset_split`: `train` / `val` / `test` (97.719 lượt của tập đánh giá), `cf` (21.413 lượt bổ sung từ dữ liệu CF, `migrate_cf_history`), hoặc NULL với lượt tạo trên web.
+- `dataset_split`: `train` / `val` / `test` (97.719 lượt của tập đánh giá), `cf` (261.921 lượt ngoài giao thức đánh giá: 21.413 lượt của người cũ – `migrate_cf_history` – và 240.508 lượt của 57.968 người bổ sung – `migrate_cf_users`), hoặc NULL với lượt tạo trên web.
 - `rating`: 0–5, trong đó 0 nghĩa là lượt của bộ dữ liệu không có đánh giá sao.
 
 ### Dữ liệu tính khi đọc (không lưu)
@@ -162,6 +161,9 @@ Các script migration chạy một lần đã xóa khỏi `scripts/` sau khi ch�
 | 19/11/2026 | Chuyển 15 bảng từ SQL Server sang PostgreSQL (giữ nguyên ID) | – |
 | 07/12/2026 | Gỡ `ai_explanations`, `search_logs`; thêm chỉ mục cho 10 khóa ngoại; vector hồ sơ nguyên khối đặt NULL | `_archive\app_backups_20261212\` |
 | 12/12/2026 | Nhập 21.413 lượt CF của `data_cf_4114` (`migrate_cf_history`, còn trong `scripts/`) | `_archive\app_backups_20261212\cf_history_20261212_195744\interactions_before.dump` |
+| 20/12/2026 | Bỏ trạng thái `in_progress`: 35.868 lượt gộp vào `completed` (không đổi lịch sử gợi ý vì trước đó “đã học” đã gồm cả hai), CHECK `ck_interaction_status` = `completed` / `not_learned` (`scripts/migrate_drop_in_progress.py`) | – |
+| 20/12/2026 | Xuất bản `hybrid-lambda-20261220-213451` (công thức λ có trần λmax = 0,4, `build_hybrid` → `extend_hybrid_catalog`), rồi `migrate_db_optimize prune --keep 0` xóa bản `125022` (CASCADE từ điển BM25, vector BM25 chunk, 54 ô). Tái tạo bản cũ: `extend_hybrid_catalog --from-build logs/hybrid_eval_20261213_124944.pkl` | – |
+| 20/12/2026 | Nạp đủ `data_cf_4114`: +57.968 người học (hồ sơ trống) và +240.508 lượt `cf` (`scripts/migrate_cf_users.py`, một giao dịch, COPY); DB 371 → 430 MB. Gỡ: `python -m scripts.migrate_cf_users rollback` | – (không sao lưu theo yêu cầu) |
 | 13/12/2026 | Xóa 10 phiên bản CombSUM, vector e5 và mô hình e5 | `_archive\app_backups_20261212\pre_cleanup_20261213\courserec_full.dump` |
 | **17/12/2026** | **Tối ưu lược đồ** (`scripts/migrate_db_optimize.py`), chi tiết bên dưới | `_archive\app_backups_20261217\optimize_20261217_210236\courserec_before.dump` |
 

@@ -7,7 +7,7 @@ Luồng cho MỘT người học (mọi khóa chưa học là ứng viên – x�
  3. Mô-đun nội dung (bước 7), mỗi họ BM25 / BGE-M3:
       54 ô = 36 ô lịch sử (chunk khóa đã học × chunk ứng viên, gộp tổng / max) + 18 ô hồ sơ (chunk hồ sơ × chunk khóa)
       → z từng ô (zt) → XGBoost LambdaMART → điểm → ztk.
- 4. Lai: điểm = λ_u·Markov + (1 − λ_u)·[β·BGE-M3 + (1 − β)·BM25], λ_u = n_u / (n_u + μ) (μ, β chọn trên val).
+ 4. Lai: điểm = λ_u·Markov + (1 − λ_u)·[β·BGE-M3 + (1 − β)·BM25], λ_u = λmax·n_u / (n_u + μ) (μ, β, λmax chọn trên val).
     Người chưa có lượt chuyển nào (n_u = 0, vd. người mới) → λ = 0 → chỉ dùng nội dung.
  5. Chế độ CF: NCF (NeuMF) – người trong dữ liệu dùng vector đã học, người mới fold-in từ lịch sử. Không thuộc công thức.
  6. Luật (chỉ LOẠI, không đổi thứ tự – 13/12/2026): bỏ khóa đã học / đang ẩn / trùng tên / chưa học khóa trước trong
@@ -76,6 +76,7 @@ class HybridBundle:
     embedding_model: str
     pair_fill: dict[str, dict[tuple[str, str], float]] = field(default_factory=dict)
     Q: dict[str, sp.csr_matrix] = field(default_factory=dict)
+    lam_max: float = 1.0                     # trần của λ (config.formula.lambda_max; 1 = không trần)
 
     def __post_init__(self):
         for k, Dk in self.D.items():
@@ -183,9 +184,9 @@ class HybridEngine:
         self.div_vec = DV.item_vectors(bundle.E, bundle.HAS)
         self._fold_cache: OrderedDict[str, dict[str, np.ndarray]] = OrderedDict()
         self._lock = threading.Lock()
-        log.info("Engine %s: %d khóa, %d thuật ngữ, %d / %d ô nội dung, μ=%s β=%s, Markov %d lượt chuyển, CF người: %d",
+        log.info("Engine %s: %d khóa, %d thuật ngữ, %d / %d ô nội dung, μ=%s β=%s λmax=%s, Markov %d lượt chuyển, CF người: %d",
                  bundle.version, self.n, len(bundle.vocab), len(bundle.features["lexical"]), len(bundle.features["semantic"]),
-                 bundle.mu, bundle.beta, self._markov.n_transitions, len(bundle.cf_users))
+                 bundle.mu, bundle.beta, bundle.lam_max, self._markov.n_transitions, len(bundle.cf_users))
 
     # ================================================================== dữ liệu trực tuyến
     def set_online(self, pop: np.ndarray, markov: MarkovModel) -> None:
@@ -299,7 +300,7 @@ class HybridEngine:
         if need_ncf:
             raw["ncf"], cf_mode = self._ncf(ctx, hidx)
             Z["ncf"] = ztk(raw["ncf"][None], seen)[0]
-        lam_u = float(lam(n_u, self.B.mu))
+        lam_u = float(lam(n_u, self.B.mu, self.B.lam_max))
         return {"hidx": hidx, "hw": hw, "hdates": hdates, "Wd": Wd, "seen": seen, "raw": raw, "Z": Z, "G": G,
                 "cells": cells, "rows": rows, "cf_mode": cf_mode, "pop": self._pop, "n_u": n_u, "lambda": lam_u,
                 "markov_rows": (mk.P[hidx].toarray(), mk.M[hidx].toarray(), mk.t[hidx]) if hidx else None,
@@ -315,7 +316,8 @@ class HybridEngine:
     def mode_score(self, X: dict, mode: str) -> np.ndarray:
         Z, seen = X["Z"], X["seen"]
         if mode == "hybrid":
-            return formula(Z["markov"], X["n_u"], Z["semantic"], Z["lexical"], self.B.mu, self.B.beta).astype(np.float32)
+            return formula(Z["markov"], X["n_u"], Z["semantic"], Z["lexical"], self.B.mu, self.B.beta,
+                           self.B.lam_max).astype(np.float32)
         comp = C.MODES[mode]["components"][0]
         s = Z[comp].copy()
         if comp == "ncf" and X["cf_cold"].any():
@@ -447,7 +449,7 @@ class HybridEngine:
             "rerank": {"apply_prereq": apply_prereq, "prereq_min_coverage": C.PREREQ_MIN_COVERAGE,
                        "n_known_skills": len(covered), "blocked": counts, "complete_scan": bool(trace)},
             "weights": {c: round(wts[c], 4) for c in comps},
-            "formula": {"mu": self.B.mu, "beta": self.B.beta, "n_u": round(X["n_u"], 3), "lambda": round(X["lambda"], 4)}
+            "formula": {"mu": self.B.mu, "beta": self.B.beta, "lambda_max": self.B.lam_max, "n_u": round(X["n_u"], 3), "lambda": round(X["lambda"], 4)}
             if mode == "hybrid" else None,
             "active_components": [c for c in comps if c in X["Z"] and np.ptp(X["Z"][c][~X["seen"][0]]) > 1e-6] if m else [],
             "timings": T, "cold_start": len(X["hidx"]) == 0, "popularity_only": pure_pop, "has_profile_vector": has_profile,
@@ -891,11 +893,7 @@ class HybridEngine:
                 "evidence": {"series": c.series, "position": k_, "total": n_, "previous_idx": int(p),
                              "previous": self.cat[p].title, "previous_learned": done}}
 
-    WHY_HELD_LABEL = {"chain": "chưa học khóa trước trong chuỗi", "skills": "thiếu kỹ năng đầu vào",
-                      "hidden": "đang bị ẩn", "duplicate": "trùng tên khóa đã chọn"}
-    WHY_RAW_LABEL = {"markov": "Σ w·P (xác suất học tiếp sau các khóa bạn đã học)",
-                     "lexical": "điểm XGBoost ghép 54 ô BM25", "semantic": "điểm XGBoost ghép 54 ô BGE-M3",
-                     "ncf": "điểm NeuMF"}
+    WHY_SCORE_NAME = {"markov": "Markov", "lexical": "BM25", "semantic": "BGE-M3", "ncf": "NCF"}
 
     @staticmethod
     def _display_decimals(vals: list[float]) -> int:
@@ -905,18 +903,11 @@ class HybridEngine:
             d += 1
         return d
 
-    @staticmethod
-    def _num(x: float, d: int) -> str:
-        return f"({x:.{d}f})" if x < 0 else f"{x:.{d}f}"
-
     def _score_formula(self, i: int, X: dict, mode: str, s: np.ndarray, d: int) -> str:
-        """Cách tính điểm của chế độ cho khóa i, có số thật: Hybrid = công thức λ; chế độ đơn = z-score của điểm thô."""
+        """Điểm của chế độ cho khóa i, gọn: "Điểm Hybrid = 1.09" / "Điểm Markov = 2.31" (yêu cầu 20/12/2026: bỏ công
+        thức chi tiết và số thành phần – phần đóng góp từng mô hình vẫn có trong evidence["contribution"])."""
         if mode == "hybrid":
-            w = self.weights(X, mode)
-            Z = X["Z"]
-            terms = " + ".join(f"{w[c_]:.3f}×{self._num(float(Z[c_][i]), 2)}" for c_ in ("markov", "semantic", "lexical"))
-            return (f"Điểm Hybrid = λ·z_Markov + (1−λ)·β·z_BGE-M3 + (1−λ)·(1−β)·z_BM25 = {terms} = "
-                    f"{float(s[i]):.{d}f}")
+            return f"Điểm Hybrid = {float(s[i]):.{d}f}"
         c_ = C.MODES[mode]["components"][0]
         raw = X["raw"][c_]
         mask = ~X["seen"][0] & np.isfinite(raw)
@@ -924,19 +915,18 @@ class HybridEngine:
             if X["cf_cold"][i]:
                 return f"Khóa chưa có trong mô hình NCF nên nhận điểm sàn {float(s[i]):.{d}f}"
             mask &= ~X["cf_cold"]
-        mu, sd = float(raw[mask].mean()), float(raw[mask].std())
-        name = C.MODES[mode]["label"]
+        sd = float(raw[mask].std())
+        name = self.WHY_SCORE_NAME.get(c_, c_)
         if sd <= 1e-6:
             return (f"Điểm {name} = 0 cho mọi khóa: mô hình chưa có tín hiệu cho bạn (vd. chưa có lịch sử học), nên thứ "
                     f"tự do số lượt học quyết định")
-        g = lambda x: f"({x:.4g})" if x < 0 else f"{x:.4g}"                     # noqa: E731
-        return (f"Điểm {name} = z-score của {self.WHY_RAW_LABEL[c_]} = ({g(float(raw[i]))} − {g(mu)}) / {sd:.4g} = "
-                f"{float(s[i]):.{d}f}")
+        return f"Điểm {name} = {float(s[i]):.{d}f}"
 
     def _why_score(self, i: int, rank: int, pos: int, s: np.ndarray, X: dict, mode: str, held: dict,
                    vals: list, d: int, cnt: np.ndarray, final: list, pure_pop: bool) -> dict:
-        """Câu đầu tiên của panel: CON SỐ quyết định thứ hạng (điểm của chế độ; tài khoản trống: số lượt học), cách tính
-        nó, và vị trí so với khóa ngay trên / ngay dưới – danh sách luôn giảm dần theo con số này."""
+        """Câu đầu tiên của panel: CON SỐ quyết định thứ hạng (điểm của chế độ; tài khoản trống: số lượt học) và vị trí
+        so với khóa ngay trên – danh sách luôn giảm dần theo con số này. Mẫu gọn (20/12/2026): không nêu công thức chi
+        tiết, khóa ngay dưới hay số khóa bị loại (các số này vẫn nằm trong evidence)."""
         v = vals[rank - 1]
         fmt_ = (lambda x: self._vn(int(x))) if pure_pop else (lambda x: f"{x:.{d}f}")
         unit = " lượt học" if pure_pop else ""
@@ -944,7 +934,7 @@ class HybridEngine:
             head = (f"Bạn chưa có hồ sơ và lịch sử học nên điểm cá nhân của mọi khóa bằng 0; thứ tự theo số lượt học "
                     f"trên hệ thống: khóa này có {fmt_(v)} lượt học")
         else:
-            head = self._score_formula(i, X, mode, s, d) + " (z: 0 = mức trung bình của các khóa chưa học)"
+            head = self._score_formula(i, X, mode, s, d)
         parts = [head]
         def tie(j: int) -> str:
             return (f" – bằng nhau, khóa nhiều lượt học hơn đứng trước ({self._vn(int(cnt[final[j][1]]))} so với "
@@ -956,16 +946,7 @@ class HybridEngine:
             pos_txt = (f"thấp hơn khóa #{rank - 1} ({fmt_(prev)}{unit})" if abs(prev - v) > 1e-9
                        else f"bằng khóa #{rank - 1} ({fmt_(prev)}{unit}){tie(rank - 2)}")
             pos_txt += f" → xếp #{rank}"
-        if rank < len(vals):
-            nxt = vals[rank]
-            pos_txt += (f"; khóa #{rank + 1} thấp hơn ({fmt_(nxt)}{unit})" if abs(nxt - v) > 1e-9
-                        else f"; khóa #{rank + 1} bằng điểm nhưng ít lượt học hơn")
         parts.append(pos_txt)
-        nh = sum(held.values())
-        if nh:
-            parts.append(f"{self._vn(nh)} khóa có {'nhiều lượt học hơn' if pure_pop else 'điểm cao hơn'} đã bị loại vì bạn "
-                         f"chưa đủ điều kiện ("
-                         + ", ".join(f"{self._vn(c_)} {self.WHY_HELD_LABEL[k_]}" for k_, c_ in held.items()) + ")")
         ev = {"value": v, "display": fmt_(v), "score": round(float(s[i]), 6), "score_rank": pos + 1, "final_rank": rank,
               "held_back": held, "learners": int(cnt[i])}
         if not pure_pop:

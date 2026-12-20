@@ -143,7 +143,7 @@ def main() -> None:
         for split in ("train", "val", "test"):
             d = pd.read_csv(data / f"{split}.csv")
             irows = [dict(user_id=umap[int(r.userId)], course_id=cmap[r.courseId],
-                          status="completed" if int(r.hoan_thanh) == 1 else "in_progress", rating=int(r.rating),
+                          status="completed", rating=int(r.rating),  # ứng dụng chỉ có một trạng thái "đã học"
                           interaction_date=pd.Timestamp(r.ngay).date(), source="dataset", dataset_split=split)
                      for r in d.itertuples()]
             for ch in chunks(irows):

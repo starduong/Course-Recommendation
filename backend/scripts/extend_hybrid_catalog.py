@@ -84,8 +84,9 @@ def main() -> None:
     missing = [f for f in CF_FILES if not (src_dir / f).exists()]
     if missing:
         raise SystemExit(f"Phiên bản {src.version} thiếu {missing} – cần mô hình NCF Kaggle")
-    log.info("Build %s (%d khóa, k1=%s b=%s, μ=%s β=%s) → catalog %d khóa; NCF chép từ %s", bp.name, n_build,
-             B["lex"]["k1"], B["lex"]["b"], B["mu"], B["beta"], n, src.version)
+    log.info("Build %s (%d khóa, k1=%s b=%s, μ=%s β=%s λmax=%s) → catalog %d khóa; NCF chép từ %s", bp.name,
+             n_build, B["lex"]["k1"], B["lex"]["b"], B["mu"], B["beta"], B.get("lmax"), n, src.version)
+    lmax = float(B.get("lmax") or 1.0)
 
     # ---------------------------------------------------------------- chunk
     ch = [course_chunks(r.ten, r.ky_nang_dat_duoc, r.muc_tieu_hoc_tap, r.yeu_cau_dau_vao, r.mo_ta, r.noi_dung)
@@ -185,8 +186,8 @@ def main() -> None:
             "method": "lambda", "source_notebook": C.NOTEBOOK_SOURCE, "data_dir": str(s.data_dir),
             "trained_on": B["data_dir"], "trained_from": bp.name,
             "components": list(C.HYBRID_COMPONENTS),
-            "formula": {"mu": float(B["mu"]), "beta": float(B["beta"]), "fixed_baseline": B["fixed"],
-                        "text": "λ_u·Markov + (1−λ_u)·[β·BGE-M3 + (1−β)·BM25], λ_u = n_u/(n_u+μ)"},
+            "formula": {"mu": float(B["mu"]), "beta": float(B["beta"]), "lambda_max": lmax, "fixed_baseline": B["fixed"],
+                        "text": "λ_u·Markov + (1−λ_u)·[β·BGE-M3 + (1−β)·BM25], λ_u = λmax·n_u/(n_u+μ)"},
             "content": content_cfg, "semantic_model": C.SEM_MODEL,
             "markov": {"source": "interactions (LEARNED_STATUSES), đếm trực tuyến lúc phục vụ"},
             "course_chunks": list(C.COURSE_KEYS), "profile_chunks": list(B["PKEYS"]),

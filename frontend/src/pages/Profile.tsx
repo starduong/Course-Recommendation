@@ -15,8 +15,8 @@ import type { InteractionStatus, Knowledge, KnowledgeSkill, Profile as ProfileT,
 
 const empty: ProfileInput = { field_of_study: '', interests: [], career_goal: '' }
 
-export const STATUS_LABEL: Record<InteractionStatus, string> = { completed: 'Completed', in_progress: 'In Progress', not_learned: 'Not Learned' }
-export const STATUS_TONE: Record<InteractionStatus, 'green' | 'brand' | 'slate'> = { completed: 'green', in_progress: 'brand', not_learned: 'slate' }
+export const STATUS_LABEL: Record<InteractionStatus, string> = { completed: 'Completed', not_learned: 'Not Learned' }
+export const STATUS_TONE: Record<InteractionStatus, 'green' | 'slate'> = { completed: 'green', not_learned: 'slate' }
 
 const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 

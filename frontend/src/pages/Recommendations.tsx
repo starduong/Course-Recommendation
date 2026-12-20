@@ -8,7 +8,7 @@ import { Button, Card, CardHeader, EmptyState, ErrorState, InfoTip, PageHeader, 
 import type { CompareResponse, ComponentKey, MethodGroup, RecMode } from '@/types'
 
 const MODE_INFO: Record<RecMode, string> = {
-  hybrid: 'Công thức λ (BaoCao54, mục 3b): λ·Markov + (1−λ)·[β·BGE-M3 + (1−β)·BM25], λ = n/(n+μ) – càng nhiều lượt học tiếp từ các khóa bạn đã học thì càng nghiêng về Markov; chưa có thì chỉ dùng nội dung.',
+  hybrid: 'Công thức λ (BaoCao54, mục 3b): λ·Markov + (1−λ)·[β·BGE-M3 + (1−β)·BM25], λ = λmax·n/(n+μ) – càng nhiều lượt học tiếp từ các khóa bạn đã học thì càng nghiêng về Markov nhưng không vượt λmax, nên nội dung luôn giữ phần còn lại; chưa có thì chỉ dùng nội dung.',
   markov: 'Markov bậc 1: xác suất học tiếp khóa này sau các khóa bạn đã học (đếm lượt chuyển của mọi người học), khóa gần nhất nặng nhất.',
   lexical: 'Từ vựng: BM25 trên 6 chunk (tên, kỹ năng, mục tiêu học, yêu cầu đầu vào, mô tả, nội dung) – 36 ô khóa đã học × khóa ứng viên + 18 ô hồ sơ, ghép bằng XGBoost LambdaMART.',
   semantic: 'Ngữ nghĩa: BGE-M3 trên cùng 6 chunk – 36 ô + 18 ô hồ sơ, ghép bằng XGBoost LambdaMART.',
@@ -117,7 +117,7 @@ function BlendTable({ d }: { d: CompareResponse }) {
     <Card className="overflow-x-auto">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-100 px-5 py-3.5">
         <h2 className="flex items-center gap-2 text-[15px] font-semibold text-slate-900">λ formula · z-score blend
-          <InfoTip>Cùng phép tính với danh sách Hybrid và câu “Xếp hạng” trong Why this course. zᵢ = (sᵢ − mean) / std tính theo từng người trên các khóa chưa học; điểm Hybrid = λ·z_Markov + (1−λ)·β·z_BGE-M3 + (1−λ)·(1−β)·z_BM25, λ = n_u/(n_u+μ). Các khóa xếp theo điểm giảm dần (bằng điểm → nhiều lượt học hơn đứng trước); khóa không đủ điều kiện bị loại, khóa còn lại giữ nguyên thứ tự và nhận hạng #1, #2, …</InfoTip>
+          <InfoTip>Cùng phép tính với danh sách Hybrid và câu “Xếp hạng” trong Why this course. zᵢ = (sᵢ − mean) / std tính theo từng người trên các khóa chưa học; điểm Hybrid = λ·z_Markov + (1−λ)·β·z_BGE-M3 + (1−λ)·(1−β)·z_BM25, λ = λmax·n_u/(n_u+μ). Các khóa xếp theo điểm giảm dần (bằng điểm → nhiều lượt học hơn đứng trước); khóa không đủ điều kiện bị loại, khóa còn lại giữ nguyên thứ tự và nhận hạng #1, #2, …</InfoTip>
         </h2>
       </div>
       {pop && <p className="border-b border-slate-100 px-5 py-2.5 text-[13px] text-slate-500">Chưa có hồ sơ và lịch sử học: điểm cá nhân của mọi khóa bằng 0, thứ tự theo số lượt học.</p>}

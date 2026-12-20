@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { CheckCircle2, PlayCircle, Star } from 'lucide-react'
+import { CheckCircle2, Star } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { CourseCard as Course } from '@/types'
 import { Badge, LevelBadge, clsx, fmt } from './ui'
@@ -7,7 +7,6 @@ import { CourseThumb, PartnerMark, domainTheme } from './visual'
 
 export function StatusBadge({ status }: { status: Course['status'] }) {
   if (status === 'completed') return <Badge color="green"><CheckCircle2 />Completed</Badge>
-  if (status === 'in_progress') return <Badge color="brand"><PlayCircle />In Progress</Badge>
   return null
 }
 

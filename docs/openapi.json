@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "CourseRec AI – API",
-    "description": "Hệ thống gợi ý khóa học cá nhân hóa dựa trên biểu diễn ngữ nghĩa (BGE-M3 + BM25 + NCF + Chuyển tiếp).",
+    "description": "Hệ thống gợi ý khóa học cá nhân hóa dựa trên biểu diễn ngữ nghĩa (công thức λ: Markov + BGE-M3 + BM25).",
     "version": "1.0.0"
   },
   "paths": {
@@ -93,8 +93,7 @@
         "tags": [
           "Auth"
         ],
-        "summary": "Danh sách tài khoản demo (người học thật của bộ dữ liệu)",
-        "description": "Chọn các người học có hồ sơ đầy đủ 3 trường và lịch sử dài để minh họa luồng CF + CBF.",
+        "summary": "3 tài khoản demo (người học thật của bộ dữ liệu, docs/DEMO.md Phần 2)",
         "operationId": "demo_accounts_api_auth_demo_accounts_get",
         "responses": {
           "200": {
@@ -372,7 +371,7 @@
         "tags": [
           "Learner"
         ],
-        "summary": "Lịch sử học (đang học / đã hoàn thành)",
+        "summary": "Lịch sử học (đã hoàn thành / Not Learned)",
         "operationId": "my_courses_api_me_courses_get",
         "security": [
           {
@@ -388,7 +387,6 @@
               "anyOf": [
                 {
                   "enum": [
-                    "in_progress",
                     "completed",
                     "not_learned"
                   ],
@@ -1283,7 +1281,7 @@
         "tags": [
           "Courses & AI"
         ],
-        "summary": "Gợi ý khóa học: công thức λ · Markov + BGE-M3 + BM25 (mode=hybrid) hoặc 1 trong 4 mô hình (cf, markov, lexical, semantic)",
+        "summary": "Gợi ý khóa học: công thức λ · Markov + BGE-M3 + BM25 (mode=hybrid) hoặc 1 trong 3 thành phần (markov, lexical, semantic)",
         "operationId": "recommendations_api_recommendations_get",
         "security": [
           {
@@ -1312,7 +1310,6 @@
                 {
                   "enum": [
                     "hybrid",
-                    "cf",
                     "markov",
                     "lexical",
                     "semantic"
@@ -1372,7 +1369,7 @@
         "tags": [
           "Courses & AI"
         ],
-        "summary": "Compare: các chế độ cạnh nhau (lai, CF, Markov, từ vựng, ngữ nghĩa) + bảng công thức λ của Hybrid (không lưu)",
+        "summary": "Compare: các chế độ cạnh nhau (lai, Markov, từ vựng, ngữ nghĩa) + bảng công thức λ của Hybrid (không lưu)",
         "operationId": "compare_api_recommendations_compare_get",
         "security": [
           {
@@ -1420,7 +1417,7 @@
         "tags": [
           "Courses & AI"
         ],
-        "summary": "5 chế độ gợi ý + kết quả đánh giá val/test",
+        "summary": "4 chế độ gợi ý + kết quả đánh giá val/test",
         "operationId": "presets_api_recommendations_presets_get",
         "responses": {
           "200": {
@@ -1896,12 +1893,9 @@
           },
           "status": {
             "type": "string",
-            "enum": [
-              "in_progress",
-              "completed"
-            ],
+            "const": "completed",
             "title": "Status",
-            "default": "in_progress"
+            "default": "completed"
           },
           "rating": {
             "anyOf": [
@@ -1942,7 +1936,6 @@
               {
                 "type": "string",
                 "enum": [
-                  "in_progress",
                   "completed",
                   "not_learned"
                 ]

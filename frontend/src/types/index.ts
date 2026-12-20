@@ -105,8 +105,8 @@ export interface ProfileOptions {
 }
 
 
-/** Trạng thái "đã học" (dùng cho gợi ý). */
-export type CourseStatus = 'in_progress' | 'completed'
+/** Trạng thái "đã học" (dùng cho gợi ý) – ứng dụng chỉ có một trạng thái: completed. */
+export type CourseStatus = 'completed'
 /** Trạng thái lưu trong interactions; not_learned = bản ghi được giữ nhưng xem như chưa học. */
 export type InteractionStatus = CourseStatus | 'not_learned'
 export type MethodGroup = 'sequence' | 'cf' | 'lexical' | 'semantic'
@@ -164,8 +164,8 @@ export interface Facets { domains: Facet[]; subdomains: Facet[]; levels: Facet[]
 /** Thành phần: Markov, BGE-M3 (semantic), BM25 (lexical) – 3 thành phần của công thức λ; NCF – chế độ CF riêng. */
 export type ComponentKey = 'markov' | 'ncf' | 'lexical' | 'semantic'
 export type RecMode = 'hybrid' | 'markov' | 'lexical' | 'semantic'
-/** Công thức λ của lần gợi ý: λ = n_u / (n_u + μ). */
-export interface FormulaInfo { mu: number; beta: number; n_u: number; lambda: number }
+/** Công thức λ của lần gợi ý: λ = λmax · n_u / (n_u + μ). */
+export interface FormulaInfo { mu: number; beta: number; lambda_max: number; n_u: number; lambda: number }
 
 export interface ComponentScore {
   weight: number

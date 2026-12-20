@@ -7,7 +7,7 @@ Tài liệu này mô tả panel **Why this course** trên thẻ gợi ý (trang 
 - các con số đó liên hệ thế nào với thứ hạng gợi ý: **khóa #1 có điểm cao nhất, #2 cao thứ hai, …** ở mọi chế độ
   (mục 11).
 
-Nội dung áp dụng cho phiên bản mô hình `hybrid-lambda-20261213-125022` (μ = 50, β = 0,5) và catalog 4.114 khóa.
+Nội dung áp dụng cho phiên bản mô hình `hybrid-lambda-20261220-213451` (μ = 50, β = 0,5, λmax = 0,4) và catalog 4.114 khóa.
 
 **Nguyên tắc chung**
 
@@ -54,8 +54,8 @@ Mỗi dòng của danh sách gồm:
 
 Ngoài panel, thẻ gợi ý vẫn giữ:
 
-- hạng `#n`, và **ngay dưới** là con số quyết định hạng đó (`display_value`): điểm của chế độ đang xem (vd. `46.97
-  score`), hoặc số lượt học khi tài khoản trống (vd. `1,647 learners`). Đọc từ trên xuống, con số này luôn giảm dần;
+- hạng `#n`, và **ngay dưới** là con số quyết định hạng đó (`display_value`): điểm của chế độ đang xem (vd. `23.89
+  score`), hoặc số lượt học khi tài khoản trống (vd. `2,650 learners`). Đọc từ trên xuống, con số này luôn giảm dần;
 - badge chủ đề khớp sở thích, tối đa 3 badge;
 - badge vàng "n prerequisite skills" khi còn thiếu kỹ năng.
 
@@ -191,7 +191,7 @@ loại, `N` = số khóa có chunk đó, `df` = số khóa có chunk đó chứa
 
 ### 4.4 "Khóa chưa học" và "khóa đã học"
 
-- **Khóa đã học** = khóa có lượt tương tác trạng thái `in_progress` (đang học) hoặc `completed` (đã xong). Trạng thái
+- **Khóa đã học** = khóa có lượt tương tác trạng thái `completed` (trạng thái “đã học” duy nhất). Trạng thái
   `not_learned` không tính.
 - **Khóa chưa học** = 4.114 khóa trừ đi các khóa đã học. Người có 4 khóa đã học thì còn 4.110 khóa chưa học.
 
@@ -419,7 +419,7 @@ chữ thường và khoảng trắng. Câu hiện 4 kỹ năng đầu, thêm "�
 
 ### 6.2 Câu Markov: lượt học tiếp thật trên hệ thống
 
-> **Khóa đã học**: Sau "Excel Skills for Business: Intermediate II", 325/691 lượt học tiếp (47%) trên hệ thống đã chọn
+> **Khóa đã học**: Sau "Excel Skills for Business: Intermediate II", 424/932 lượt học tiếp (45%) trên hệ thống đã chọn
 > khóa này.
 
 **Dữ liệu.** Ma trận chuyển tiếp được đếm từ **mọi** lượt "đã học" trong bảng `interactions`, gồm cả người học trong
@@ -427,9 +427,9 @@ dataset và người dùng web (`hybrid_service.markov_model`). Với mỗi ngư
 Mỗi cặp khóa liền nhau `a → b` là một **lượt chuyển**.
 
 ```
-M[j, i] = số lượt chuyển j → i              ("325")
-t_j     = Σ_k M[j, k]                       số lượt chuyển ĐI RA từ j ("691")
-P[j, i] = M[j, i] / t_j                     xác suất học tiếp i sau j ("47%")
+M[j, i] = số lượt chuyển j → i              ("424")
+t_j     = Σ_k M[j, k]                       số lượt chuyển ĐI RA từ j ("932")
+P[j, i] = M[j, i] / t_j                     xác suất học tiếp i sau j ("45%")
 ```
 
 **Chọn khóa nguồn** (`_markov_evidence`): mỗi khóa đã học có trọng số gần đây `w_j = 0,5^k`, với k = số khóa học sau
@@ -438,14 +438,16 @@ nhất vào điểm Markov `Σ_j w_j · P[j, i]`.
 
 | Khóa đã học | w | M | t | P | w · P |
 |---|---:|---:|---:|---:|---:|
-| Data Science Math Skills | 0,125 | 0 | 221 | 0 | 0 |
-| Excel … Intermediate I | 0,25 | 87 | 877 | 0,0992 | 0,0248 |
-| **Excel … Intermediate II** | 0,5 | **325** | **691** | **0,4703** | **0,2352** ← chọn |
-| The Science of Success | 1 | 0 | 32 | 0 | 0 |
+| Data Science Math Skills | 0,125 | 0 | 530 | 0 | 0 |
+| Excel … Intermediate I | 0,25 | 133 | 1.366 | 0,0974 | 0,0243 |
+| **Excel … Intermediate II** | 0,5 | **424** | **932** | **0,4549** | **0,2275** ← chọn |
+| The Science of Success | 1 | 0 | 217 | 0 | 0 |
+
+(Số liệu đo lại ngày 20/12/2026, sau khi nạp đủ 359.642 lượt học.)
 
 Cách ghi phần trăm (`_fmt_pct`):
 
-- ≥ 10%: số nguyên (47%);
+- ≥ 10%: số nguyên (45%);
 - từ 0,1% đến dưới 10%: một chữ số thập phân (3.1%);
 - dưới 0,1%: ghi "<0.1%".
 
@@ -468,7 +470,7 @@ Hàm `_why_prereq(i)`. Câu này **luôn có** trên mọi khóa.
 
 ```
 R = kỹ năng yêu cầu của khóa i       (courses.required_skills_text, tách theo ';', bỏ trùng)
-K = ∪ kỹ năng đạt được của mọi khóa đã học (in_progress + completed)
+K = ∪ kỹ năng đạt được của mọi khóa đã học (completed)
     (= mục Knowledge & Skills của trang hồ sơ; người chưa học khóa nào có K = ∅)
 đáp ứng   = { r ∈ R : chuẩn hóa(r) ∈ chuẩn hóa(K) }      chuẩn hóa = chữ thường + gộp khoảng trắng
 còn thiếu = R \ đáp ứng
@@ -500,28 +502,25 @@ Hàm `_why_series(i)`. Câu chỉ có khi khóa thuộc một chuỗi (cột `co
 chuỗi S    = các khóa có cùng series, sắp theo (series_order, vector_index)
 k          = vị trí của khóa i trong S (bắt đầu từ 1)        N = |S|
 khóa trước = phần tử thứ k − 1 của S
-"đã học"   = khóa trước có trong lịch sử học (in_progress hoặc completed)
+"đã học"   = khóa trước có trong lịch sử học (completed)
 ```
 
 **Liên hệ với luật xếp hạng.** Luật chuỗi chặn khóa có khóa liền trước chưa học. Khóa trong chuỗi còn phải qua luật kỹ
 năng đầu vào như mọi khóa khác (mục 7): đã học khóa trước không miễn kiểm tra kỹ năng. Vì vậy khóa giữa chuỗi chỉ xuất hiện
 trong danh sách khi khóa liền trước đã học, và câu luôn là ✅. Câu ⚠️ chỉ thấy khi tắt luật.
 
-"Đã học" bao gồm cả **đang học** (`in_progress`): người đang học khóa 3 đã được gợi ý khóa 4.
-
 ## 9. Câu Phổ biến và thứ tự của tài khoản trống
 
 ### 9.1 Câu
 
 > **Phổ biến**: Bạn chưa có hồ sơ và lịch sử học nên điểm cá nhân của mọi khóa bằng 0; thứ tự theo số lượt học trên hệ
-> thống: khóa này có 1.647 lượt học; cao nhất trong các khóa bạn đủ điều kiện học → xếp #1; khóa #2 thấp hơn (1.638 lượt
-> học); 6 khóa có nhiều lượt học hơn đã bị loại vì bạn chưa đủ điều kiện (6 chưa học khóa trước trong chuỗi).
+> thống: khóa này có 2.650 lượt học; cao nhất trong các khóa bạn đủ điều kiện học → xếp #1.
 
 Câu chỉ xuất hiện khi người học **không có lịch sử học và không có chunk hồ sơ nào**. Đây là dạng "tài khoản trống" của
 câu Xếp hạng (cùng hàm `_why_score`, mục 11): con số quyết định thứ hạng là **số lượt học** thay cho điểm.
 
 ```
-lượt học(k) = số dòng interactions của khóa k có status ∈ {in_progress, completed}
+lượt học(k) = số dòng interactions của khóa k có status = completed
               (mọi người dùng: dataset + web; đếm lại mỗi khi có lượt học mới)
 ```
 
@@ -536,25 +535,30 @@ Với tài khoản trống (`popularity_only = true` trong response), engine:
 2. **vẫn áp luật** chuỗi và kỹ năng tiên quyết: khóa giữa chuỗi và khóa có yêu cầu kỹ năng bị loại;
 3. lấy k khóa đầu tiên còn lại. Luật chỉ loại khóa, không chèn hay đảo khóa nào (giống mọi chế độ khác, mục 11.3).
 
-Kết quả: danh sách đúng bằng **k khóa hợp lệ có nhiều lượt học nhất**, số trên thẻ giảm dần 1,647 → 1,638 → 1,172 → …
+Kết quả: danh sách đúng bằng **k khóa hợp lệ có nhiều lượt học nhất**, số trên thẻ giảm dần 2,650 → 2,077 → 1,788 → …
 Test kiểm tra điều này (`test_cold_start_without_profile_falls_back_to_popularity`).
 
-**Vì sao câu ghi "6 khóa có nhiều lượt học hơn đã bị loại".** Số liệu ngày 13/12/2026: 6 khóa nhiều lượt học nhất đều
-là **khóa giữa chuỗi**, nên người mới chưa học được.
+**Khóa nhiều lượt học hơn nhưng bị loại.** Số liệu ngày 20/12/2026 (sau khi nạp đủ `data_cf_4114`): 6 khóa nhiều lượt
+học nhất đều là **khóa giữa chuỗi**, nên người mới chưa học được. Câu Phổ biến không còn ghi con số này (mẫu gọn, mục 11);
+số vẫn có trong `evidence.held_back` và các khóa hiện mờ, gạch ngang ở bảng *λ formula · z-score blend* (tab Compare).
 
 | Hạng | Khóa | Lượt học | Lý do bị loại |
 |---:|---|---:|---|
-| 1 | System Administration and IT Infrastructure Services | 2.386 | khóa 4/5 chuỗi Google IT Support |
-| 2 | The Bits and Bytes of Computer Networking | 2.221 | khóa 2/5 chuỗi Google IT Support |
-| 3 | Operating Systems and You: Becoming a Power User | 1.962 | khóa 3/5 chuỗi Google IT Support |
-| 4 | Improving Deep Neural Networks … | 1.729 | khóa 2/5 chuỗi Deep Learning |
-| 5 | IT Security: Defense against the digital dark arts | 1.718 | khóa 5/5 chuỗi Google IT Support |
-| 6 | Convolutional Neural Networks | 1.694 | khóa 4/5 chuỗi Deep Learning |
-| **7** | **Python for Data Science, AI & Development** | **1.647** | hợp lệ → **#1 của tài khoản mới** |
-| 8 | Technical Support Fundamentals | 1.638 | hợp lệ (khóa 1/5 chuỗi Google IT Support) → #2 |
+| 1 | The Bits and Bytes of Computer Networking | 3.197 | khóa 2/5 chuỗi Google IT Support |
+| 2 | System Administration and IT Infrastructure Services | 3.141 | khóa 4/5 chuỗi Google IT Support |
+| 3 | Improving Deep Neural Networks … | 2.991 | khóa 2/5 chuỗi Deep Learning |
+| 4 | Operating Systems and You: Becoming a Power User | 2.777 | khóa 3/5 chuỗi Google IT Support |
+| 5 | Convolutional Neural Networks | 2.759 | khóa 4/5 chuỗi Deep Learning |
+| 6 | Structuring Machine Learning Projects | 2.675 | khóa 3/5 chuỗi Deep Learning |
+| **7** | **Python for Data Science, AI & Development** | **2.650** | hợp lệ → **#1 của tài khoản mới** |
+| 8 | Using Python to Access Web Data | 2.614 | khóa 3/5 chuỗi Python for Everybody |
+| 9 | IT Security: Defense against the digital dark arts | 2.361 | khóa 5/5 chuỗi Google IT Support |
+| 10 | Neural Networks and Deep Learning | 2.103 | khóa mở đầu chuỗi nhưng yêu cầu kỹ năng đầu vào (Machine Learning, Python Programming…) |
+| 11 | Python Data Structures | 2.085 | khóa 2/5 chuỗi Python for Everybody |
+| 12 | Technical Support Fundamentals | 2.077 | hợp lệ (khóa 1/5 chuỗi Google IT Support) → #2 |
 
-Số lượt học thay đổi khi người dùng web học thêm khóa. Toàn hệ thống hiện có 119.132 lượt học trên 3.247 khóa có ít nhất
-một lượt.
+Số lượt học thay đổi khi người dùng web học thêm khóa. Toàn hệ thống hiện có 359.642 lượt học của 78.512 người trên 4.095
+khóa có ít nhất một lượt.
 
 ## 10. Ví dụ đầy đủ
 
@@ -564,18 +568,19 @@ Người học `users.id = 1068` (dataset):
 - Sở thích "Data Analysis, Business Essentials, Math and Logic";
 - 4 khóa đã học.
 
-Ở chế độ `hybrid`: n_u = 624,4, nên **λ = 624,4 / (624,4 + 50) = 0,926**.
+Ở chế độ `hybrid`: n_u = 0,125·530 + 0,25·1.366 + 0,5·932 + 1·217 = 1.090,75, nên
+**λ = 0,4 × 1.090,75 / (1.090,75 + 50) = 0,383** (λmax = 0,4).
 
 **#1 · Excel Skills for Business: Advanced**
 
 | | Câu | Nguồn số liệu |
 |---|---|---|
-| 🏆 | Điểm Hybrid = λ·z_Markov + (1−λ)·β·z_BGE-M3 + (1−λ)·(1−β)·z_BM25 = 0.926×50.46 + 0.037×2.40 + 0.037×4.41 = 46.97 (z: 0 = mức trung bình của các khóa chưa học); cao nhất trong các khóa bạn đủ điều kiện học → xếp #1; khóa #2 thấp hơn (11.84). | 11.1–11.2 |
+| 🏆 | Điểm Hybrid = 23.89; cao nhất trong các khóa bạn đủ điều kiện học → xếp #1. | 11.1–11.2 |
 | 🎓 | Ngành học "Data Science, General": khá sát – kỹ năng đạt được của khóa gần ngành của bạn hơn 94% số khóa chưa học (hạng 220/4.110, cosine BGE-M3 0.70); từ khóa chung: analytics, mathematics, data, analysis. | 5.1: best 0,7028 ở `skills`; 5.2: cao = 219, thấp = 3.890; 5.4 |
 | 💼 | Mục tiêu nghề "Data Scientists" (mô tả nghề O*NET): khá sát – kỹ năng đạt được của khóa gần mục tiêu nghề của bạn hơn 94% số khóa chưa học (hạng 220/4.110, cosine BGE-M3 0.70); từ khóa chung: analytics, visualization software, processing, data. | best 0,7046 |
 | ♥ | Sở thích "Data Analysis, Business Essentials, Math and Logic": trùng chủ đề của khóa (Business Essentials, Data Analysis); rất sát – kỹ năng đạt được của khóa gần sở thích của bạn hơn 97% số khóa chưa học (hạng 106/4.110, cosine BGE-M3 0.68); từ khóa chung: business, data analysis, essentials, logic. | best 0,6840; cao = 105 |
 | 🕘 | Bạn đã học "Excel Skills for Business: Intermediate II": nội dung gần với khóa này (cosine 0.89); cùng kỹ năng: Microsoft Excel, Spreadsheet Software, Excel Formulas, Excel Macros. | 6.1 |
-| 🕘 | Sau "Excel Skills for Business: Intermediate II", 325/691 lượt học tiếp (47%) trên hệ thống đã chọn khóa này. | 6.2 |
+| 🕘 | Sau "Excel Skills for Business: Intermediate II", 424/932 lượt học tiếp (45%) trên hệ thống đã chọn khóa này. | 6.2 |
 | ☑ ✅ | Khóa yêu cầu 14 kỹ năng đầu vào (…) – bạn đã đáp ứng đủ 14/14 (theo kỹ năng của các khóa bạn đã học). | 7: 44 kỹ năng đã có ⊇ 14 yêu cầu |
 | ▤ ✅ | Khóa thứ 4/4 của chuỗi "Excel Skills for Business". Khóa trước (thứ 3) là "Excel Skills for Business: Intermediate II" – bạn đã học, nên đủ điều kiện học khóa này. | 8 |
 
@@ -583,7 +588,7 @@ Các tình huống khác đã chạy trên engine thật bằng cách tách hồ
 
 | Tình huống | Câu trên mỗi khóa Top-10 |
 |---|---|
-| Không gì cả | Phổ biến · Tiên quyết · (Chuỗi); thứ tự 1.647 → 1.638 → 1.172 → … lượt học, giảm dần |
+| Không gì cả | Phổ biến · Tiên quyết · (Chuỗi); thứ tự 2.650 → 2.077 → 1.788 → … lượt học, giảm dần |
 | Chỉ Ngành | Xếp hạng · Ngành · Tiên quyết · (Chuỗi) |
 | Chỉ Nghề | Xếp hạng · Nghề · Tiên quyết · (Chuỗi) |
 | Chỉ Sở thích | Xếp hạng · Sở thích · Tiên quyết · (Chuỗi) |
@@ -601,54 +606,53 @@ không chèn khóa thay thế, không đa dạng hóa (MMR), không sắp theo c
 
 > khóa #1 có điểm cao nhất trong các khóa bạn đủ điều kiện học, #2 cao thứ hai, … — ở mọi chế độ.
 
-Khi trình bày chỉ cần một câu: *"khóa này đứng #1 vì điểm của nó (46.97) cao nhất; điểm đó tính bằng công thức …"*.
+Khi trình bày chỉ cần một câu: *"khóa này đứng #1 vì điểm của nó (23.89) cao nhất trong các khóa bạn đủ điều kiện học"*.
 
-Câu gồm ba phần, nối bằng dấu chấm phẩy:
+**Mẫu gọn (từ 20/12/2026)** — câu gồm hai phần, nối bằng dấu chấm phẩy, giống nhau ở mọi chế độ:
 
-1. **Cách tính điểm**, có số thật (11.1);
-2. **Vị trí so với khóa liền trên và liền dưới** (11.2);
-3. *(nếu có)* **Số khóa điểm cao hơn đã bị loại** và lý do (11.3).
+1. **Điểm của chế độ**: `Điểm Hybrid = x` / `Điểm Markov = x` / `Điểm BM25 = x` / `Điểm BGE-M3 = x` (11.1);
+2. **Vị trí so với khóa liền trên** (11.2).
+
+Câu **không** còn ghi công thức chi tiết (trọng số × z), mốc "(z: 0 = …)", khóa liền dưới hay số khóa bị loại. Các số đó
+vẫn có trong `evidence` (`contribution`, `held_back`) và hiện đầy đủ ở bảng **λ formula · z-score blend** (tab Compare).
 
 Ví dụ thật (người học 1068, chế độ Hybrid):
 
-> **Xếp hạng**: Điểm Hybrid = λ·z_Markov + (1−λ)·β·z_BGE-M3 + (1−λ)·(1−β)·z_BM25 = 0.926×50.46 + 0.037×2.40 +
-> 0.037×4.41 = 46.97 (z: 0 = mức trung bình của các khóa chưa học); cao nhất trong các khóa bạn đủ điều kiện học → xếp
-> #1; khóa #2 thấp hơn (11.84).
+> **Xếp hạng**: Điểm Hybrid = 23.89; cao nhất trong các khóa bạn đủ điều kiện học → xếp #1.
 
-> **Xếp hạng** (khóa #5 *Creative Thinking*): Điểm Hybrid = … = 5.96 (…); thấp hơn khóa #4 (7.68) → xếp #5; khóa #6
-> thấp hơn (5.73); 3 khóa có điểm cao hơn đã bị loại vì bạn chưa đủ điều kiện (1 thiếu kỹ năng đầu vào, 2 chưa học khóa
-> trước trong chuỗi).
+> **Xếp hạng** (khóa #5 *Introduction to Personal Branding*): Điểm Hybrid = 2.36; thấp hơn khóa #4 (2.84) → xếp #5.
+
+> **Xếp hạng** (chế độ Markov): Điểm Markov = 56.97; cao nhất trong các khóa bạn đủ điều kiện học → xếp #1.
 
 ### 11.1 Điểm của từng chế độ
 
 Mỗi chế độ có **một** con số điểm; danh sách sắp theo con số đó. Mọi điểm đều ở đơn vị **z-score theo từng người, trên
 các khóa chưa học**: trừ trung bình, chia độ lệch chuẩn, không kẹp. Vì vậy **z = 0 là mức trung bình** của các khóa
-chưa học, z = 3 là cao hơn trung bình 3 độ lệch chuẩn. Câu ghi "(z: 0 = mức trung bình của các khóa chưa học)" để người
-nghe có mốc so sánh.
+chưa học, z = 3 là cao hơn trung bình 3 độ lệch chuẩn.
 
 | Chế độ | Điểm | Câu trong panel |
 |---|---|---|
-| **Hybrid** | `λ·z_Markov + (1−λ)·β·z_BGE-M3 + (1−λ)·(1−β)·z_BM25`, λ = n_u / (n_u + 50), β = 0,5 | `Điểm Hybrid = λ·z_Markov + … = w₁×z₁ + w₂×z₂ + w₃×z₃ = điểm` |
-| **CF** (NCF) | z của điểm NeuMF | `Điểm Collaborative Filtering · NCF … = z-score của điểm NeuMF = (raw − mean) / sd = điểm` |
-| **Markov** | z của Σ w·P (xác suất học tiếp sau các khóa đã học) | `Điểm Markov … = z-score của Σ w·P … = (raw − mean) / sd = điểm` |
-| **Lexical** | z của đầu ra XGBoost trên 54 ô BM25 | `Điểm Lexical … = z-score của điểm XGBoost ghép 54 ô BM25 = (raw − mean) / sd = điểm` |
-| **Semantic** | z của đầu ra XGBoost trên 54 ô BGE-M3 | `Điểm Semantic … = z-score của điểm XGBoost ghép 54 ô BGE-M3 = (raw − mean) / sd = điểm` |
+| **Hybrid** | `λ·z_Markov + (1−λ)·β·z_BGE-M3 + (1−λ)·(1−β)·z_BM25`, λ = 0,4 · n_u / (n_u + 50), β = 0,5 | `Điểm Hybrid = điểm` |
+| **Markov** | z của Σ w·P (xác suất học tiếp sau các khóa đã học) | `Điểm Markov = điểm` |
+| **Lexical** | z của đầu ra XGBoost trên 54 ô BM25 | `Điểm BM25 = điểm` |
+| **Semantic** | z của đầu ra XGBoost trên 54 ô BGE-M3 | `Điểm BGE-M3 = điểm` |
 
-`mean` và `sd` lấy trên **mọi khóa chưa học** của người đó (CF: bỏ khóa chưa có trong mô hình NCF). Số âm được đặt trong
-ngoặc, vd. `(8.142 − (-4.141)) / 3.04 = 4.04`.
+`mean` và `sd` lấy trên **mọi khóa chưa học** của người đó. Panel chỉ hiện con số cuối; phần tính tay dưới đây dùng
+khi cần giải thích (số liệu lấy ở bảng z của tab Compare).
 
-**Tính tay ví dụ #1 Hybrid** (n_u = 624,4 → λ = 624,4 / 674,4 = 0,926; (1 − λ)·0,5 = 0,037):
+**Tính tay ví dụ #1 Hybrid** (n_u = 1.090,75 → λ = 0,4 × 1.090,75 / 1.140,75 = 0,383; (1 − λ)·0,5 = 0,309):
 
 | Thành phần | Trọng số | z | Trọng số × z |
 |---|---:|---:|---:|
-| Markov | 0,926 | 50,46 | 46,72 |
-| BGE-M3 | 0,037 | 2,40 | 0,09 |
-| BM25 | 0,037 | 4,41 | 0,16 |
-| **Điểm Hybrid** | | | **46,97** |
+| Markov | 0,383 | 56,97 | 21,79 |
+| BGE-M3 | 0,309 | 2,40 | 0,74 |
+| BM25 | 0,309 | 4,41 | 1,36 |
+| **Điểm Hybrid** | | | **23,89** |
 
 Ba tích cộng lại đúng bằng điểm (test `test_why_one_sentence_per_filled_profile_field` kiểm tra `contribution` cộng lại
-= `score`). Điểm lớn như 46,97 thường do Markov: z của Markov không bị kẹp, và khóa được rất nhiều người học tiếp sau khóa
-bạn đã học sẽ vọt hẳn lên.
+= `score`). Điểm lớn như 23,89 thường do Markov: z của Markov không bị kẹp, và khóa được rất nhiều người học tiếp sau khóa
+bạn đã học sẽ vọt hẳn lên. Trọng số Markov thì bị chặn ở λmax = 0,4, nên khi z_Markov của các khóa gần nhau (đuôi danh
+sách) thì phần nội dung quyết định thứ tự.
 
 **Trường hợp đặc biệt** (câu ghi rõ):
 
@@ -663,7 +667,6 @@ bạn đã học sẽ vọt hẳn lên.
 | #1 | "cao nhất trong các khóa bạn đủ điều kiện học → xếp #1" |
 | #r, điểm thấp hơn khóa #r−1 | "thấp hơn khóa #r−1 (điểm của khóa đó) → xếp #r" |
 | #r, điểm **bằng** khóa #r−1 | "bằng khóa #r−1 (x) – bằng nhau, khóa nhiều lượt học hơn đứng trước (a so với b lượt) → xếp #r" |
-| có khóa #r+1 | "; khóa #r+1 thấp hơn (y)" hoặc "; khóa #r+1 bằng điểm nhưng ít lượt học hơn" |
 
 Luật phá hòa: điểm bằng nhau thì khóa **nhiều lượt học hơn** đứng trước (`np.lexsort((−pop, −score))`). Ví dụ thật ở
 chế độ Markov: #8 *Wind Energy*, #9 *Understanding Research Methods*, #10 *A Life of Happiness and Fulfillment* cùng
@@ -673,7 +676,10 @@ z = 6.00; câu của #9 ghi "bằng khóa #8 (6.00) – bằng nhau, khóa nhi�
 số, engine tăng lên 3, 4, … (tối đa 6) cho cả danh sách (`_display_decimals`). Ví dụ chế độ Semantic: 2.628 và 2.627, nên
 cả danh sách hiện 3 chữ số. Nhờ vậy con số trên thẻ luôn **giảm ngặt** trừ khi hai điểm thật sự bằng nhau.
 
-### 11.3 "N khóa có điểm cao hơn đã bị loại"
+### 11.3 Khóa điểm cao hơn bị loại (không ghi trong câu, xem ở tab Compare)
+
+Từ 20/12/2026 câu Xếp hạng không còn ghi "N khóa có điểm cao hơn đã bị loại …"; số này vẫn nằm trong
+`evidence.held_back`, và bảng **λ formula · z-score blend** hiện các khóa bị loại (mờ, gạch ngang, di chuột xem lý do).
 
 Vòng lọc duyệt mọi khóa chưa học theo điểm giảm dần và loại khóa:
 
@@ -684,7 +690,7 @@ Vòng lọc duyệt mọi khóa chưa học theo điểm giảm dần và loại
 | `hidden` | đang bị ẩn (admin ẩn khóa) |
 | `duplicate` | trùng tên khóa đã chọn |
 
-Khóa còn lại giữ nguyên thứ tự; k khóa đầu tiên là Top-k. Câu của khóa #r đếm các khóa bị loại **có điểm cao hơn nó**.
+Khóa còn lại giữ nguyên thứ tự; k khóa đầu tiên là Top-k. `held_back` của khóa #r đếm các khóa bị loại **có điểm cao hơn nó**.
 Vì vậy "hạng theo điểm" `p` (vị trí trong mọi khóa chưa học, `position_before_rerank`) luôn bằng
 `r + số khóa điểm cao hơn bị loại`.
 
@@ -692,20 +698,21 @@ Vì vậy "hạng theo điểm" `p` (vị trí trong mọi khóa chưa học, `p
 
 | p | Khóa | Điểm | Kết quả |
 |---:|---|---:|---|
-| 1 | Excel Skills for Business: Advanced | 46,97 | **#1** |
-| 2 | Mindshift | 11,84 | **#2** |
-| 3 | Introduction to Psychology | 11,38 | **#3** |
-| 4 | Successful Career Development | 11,30 | loại: thiếu 13/14 kỹ năng đầu vào |
-| 5 | Excel Skills for Business: Essentials | 7,68 | **#4** (1 khóa điểm cao hơn bị loại) |
-| 6 | System Administration and IT Infrastructure Services | 6,14 | loại: chưa học khóa 3 của chuỗi Google IT Support |
-| 7 | The Bits and Bytes of Computer Networking | 6,04 | loại: chưa học khóa 1 của chuỗi Google IT Support |
-| 8 | Creative Thinking: Techniques and Tools | 5,96 | **#5** (3 khóa bị loại: 1 kỹ năng, 2 chuỗi) |
-| 9 | New Models of Business in Society | 5,75 | loại: chưa học khóa trước trong chuỗi |
-| 10 | Grammar and Punctuation | 5,73 | **#6** |
-| 11 | Teach English Now! Lesson Design … | 5,71 | loại: chưa học khóa trước trong chuỗi |
-| 12 | Success | 5,66 | **#7** |
+| 1 | Excel Skills for Business: Advanced | 23,89 | **#1** |
+| 2 | Mindshift | 6,97 | **#2** |
+| 3 | Excel Skills for Business: Essentials | 5,22 | **#3** |
+| 4 | Excel Fundamentals for Data Analysis | 2,84 | **#4** |
+| 5 | Introduction to Data Analytics | 2,68 | loại: thiếu 2/3 kỹ năng đầu vào (Web Development, Computer Literacy) |
+| 6 | Introduction to Personal Branding | 2,36 | **#5** (1 khóa điểm cao hơn bị loại) |
+| 7 | Successful Career Development | 2,26 | loại: thiếu 13/14 kỹ năng đầu vào |
+| 8 | Introduction to Programming with MATLAB | 2,24 | **#6** (2 khóa bị loại) |
+| 9 | Learning How to Learn | 2,12 | **#7** |
+| 10 | Data Visualization in Excel | 2,09 | loại: thiếu 7/11 kỹ năng đầu vào |
+| 11 | Science of Exercise | 2,05 | **#8** (3 khóa bị loại) |
+| 12 | The Arts and Science of Relationships | 2,04 | **#9** |
+| 13 | Data Analytics Foundations | 2,03 | **#10** |
 
-Cột Điểm của các khóa được chọn giảm dần đúng theo #1 → #7.
+Cột Điểm của các khóa được chọn giảm dần đúng theo #1 → #10 (số đo lại ngày 20/12/2026, công thức có trần λmax).
 
 ### 11.4 Con số trên thẻ (`display_value`)
 
@@ -713,8 +720,8 @@ Thẻ gợi ý hiện con số quyết định hạng ngay dưới vòng `#r`:
 
 | Tình huống | `display_value.kind` | Thẻ hiện | Giảm dần theo |
 |---|---|---|---|
-| Có hồ sơ hoặc lịch sử | `score` | `46.97` / `score` | điểm của chế độ đang xem |
-| Tài khoản trống | `learners` | `1,647` / `learners` | số lượt học |
+| Có hồ sơ hoặc lịch sử | `score` | `23.89` / `score` | điểm của chế độ đang xem |
+| Tài khoản trống | `learners` | `2,650` / `learners` | số lượt học |
 
 Đổi chế độ (tab Hybrid / CF / Markov / Lexical / Semantic) thì con số đổi theo điểm của chế độ đó, và danh sách vẫn giảm
 dần (test `test_display_value_decreases_with_rank_in_every_mode`, chạy cả 5 chế độ).
@@ -724,14 +731,14 @@ dần (test `test_display_value_decreases_with_rank_in_every_mode`, chạy cả 
 Câu Xếp hạng cho biết **vì sao** khóa đứng ở hạng này. Các câu khác cho biết khóa **liên hệ thế nào** với bạn. Hai loại
 câu bổ sung cho nhau:
 
-- Khi **lịch sử học tiếp** (Markov) chiếm gần hết điểm, như #1 ở trên (46,72 / 46,97), lý do chính nằm ở câu Markov của
-  mục 6.2 (325/691 lượt học tiếp). Các câu hồ sơ khi đó chỉ cho biết khóa có hợp hồ sơ hay không.
+- Khi **lịch sử học tiếp** (Markov) chiếm phần lớn điểm, như #1 ở trên (21,79 / 23,89), lý do chính nằm ở câu Markov của
+  mục 6.2 (424/932 lượt học tiếp). Các câu hồ sơ khi đó chỉ cho biết khóa có hợp hồ sơ hay không.
 - Khi **nội dung** (BGE-M3 + BM25) chiếm phần lớn, thường là người mới có hồ sơ nhưng chưa học khóa nào nên λ = 0, các
   câu hồ sơ phản ánh sát lý do xếp hạng.
 - Câu hồ sơ dùng phép đo đơn giản, kiểm tra được bằng tay: cosine chunk gần nhất và hạng. Phép đo này có cùng nguồn với
   18 ô hồ sơ của XGBoost (cùng vector BGE-M3, cùng từ điển BM25), nhưng **không phải** giá trị XGBoost đã dùng để chấm
-  điểm. Vì thế một khóa có thể đứng hạng cao mà câu hồ sơ ghi "chỉ liên quan thấp". Ví dụ: *Grammar and Punctuation* lên
-  hạng #6 nhờ Markov dù xa ngành Data Science.
+  điểm. Vì thế một khóa có thể đứng hạng cao mà câu hồ sơ ghi "chỉ liên quan thấp". Ví dụ: *Science of Exercise* lên
+  hạng #8 nhờ Markov (z 5,18) dù z BM25 âm (−0,43) – xa ngành Data Science.
 
 ## 12. Định dạng JSON (`items[].why`)
 
@@ -778,8 +785,8 @@ Các trường dưới đây vẫn được trả về để phân tích và ki�
 | Test (`backend/tests/test_hybrid.py`) | Kiểm tra |
 |---|---|
 | `test_cold_start_without_profile_falls_back_to_popularity` | Tài khoản trống: `popularity_only`; thứ tự = 10 khóa **hợp lệ** nhiều lượt học nhất, giảm dần; câu đầu tiên là `popularity`; không có khóa giữa chuỗi / khóa có yêu cầu kỹ năng |
-| `test_why_one_sentence_per_filled_profile_field` (5 tổ hợp) | Mỗi trường hồ sơ đã điền có **đúng một** câu, trường chưa điền không có câu; đúng 1 câu `prereq`; không có câu `popularity` / `history`; câu đầu là `score`, bắt đầu bằng công thức λ, có "xếp #r" đúng hạng, tổng đóng góp = điểm; câu hồ sơ ghi đúng "hơn X%" và 1 ≤ hạng ≤ N |
-| `test_display_value_decreases_with_rank_in_every_mode` (5 chế độ) | Con số trên thẻ giảm dần theo #1, #2, …; hai điểm khác nhau không hiện trùng; câu Xếp hạng bắt đầu bằng "Điểm", chứa con số đó, chứa "xếp #r"; chỉ #1 có "cao nhất" |
+| `test_why_one_sentence_per_filled_profile_field` (5 tổ hợp) | Mỗi trường hồ sơ đã điền có **đúng một** câu, trường chưa điền không có câu; đúng 1 câu `prereq`; không có câu `popularity` / `history`; câu đầu là `score`, dạng gọn "Điểm Hybrid = x" (không λ, không "bị loại"), có "xếp #r" đúng hạng, tổng đóng góp trong evidence = điểm; câu hồ sơ ghi đúng "hơn X%" và 1 ≤ hạng ≤ N |
+| `test_display_value_decreases_with_rank_in_every_mode` (5 chế độ) | Con số trên thẻ giảm dần theo #1, #2, …; hai điểm khác nhau không hiện trùng; câu Xếp hạng bắt đầu bằng "Điểm", chứa con số đó, chứa "xếp #r"; chỉ #1 có "cao nhất"; không nhắc khóa #r+1, không có "z-score" |
 | `test_rerank_rules_hold` | Mọi khóa Top-10 đủ điều kiện chuỗi và kỹ năng; `position_before_rerank` tăng dần và điểm giảm dần (luật chỉ loại, không đảo thứ tự) |
 | `test_why_history_prereq_and_series` | Có lịch sử thì có câu `history`; chuỗi: khóa thứ 3 khi đã học khóa 2 → ✅, vị trí 3, khóa trước đúng; khi chưa học khóa 2 → ⚠️ "CHƯA"; câu tiên quyết đếm đúng số thiếu |
 | `test_api.py::test_dataset_user_uses_ncf` | Endpoint compare trả bảng `ranking` cho tab Compare – khóa Top-K trùng đúng id, hạng, điểm hiển thị và câu “Xếp hạng” với `/api/recommendations` |
@@ -805,5 +812,5 @@ Các số trong mục 5, 6 và 10 được in lại từ engine đang phục v�
   này hiếm (99,85% số lần xuất hiện của nhãn yêu cầu có khóa dạy đúng nhãn đó), nhưng vẫn có thể xảy ra.
 - **Câu Markov phụ thuộc dữ liệu đang có.** Số lượt (M, t) đếm trên toàn bộ `interactions` hiện tại, nên thay đổi khi có
   người học mới. Khóa ít người học (vd. khóa Udemy mới thêm) hầu như không có câu Markov.
-- **Câu hồ sơ không phải phân rã điểm** (mục 11.5). Thành phần nào quyết định thứ hạng thì xem câu Xếp hạng (công thức
-  có số thật) hoặc bảng z ở tab Compare.
+- **Câu hồ sơ không phải phân rã điểm** (mục 11.5). Thành phần nào quyết định thứ hạng thì xem bảng z
+  (λ formula · z-score blend) ở tab Compare.

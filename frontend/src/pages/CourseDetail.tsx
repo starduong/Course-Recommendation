@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, BarChart2, Check, CheckCircle2, ChevronDown, Clock, Layers, PlayCircle, Star, Trash2 } from 'lucide-react'
+import { ArrowLeft, BarChart2, Check, ChevronDown, Clock, Layers, Star, Trash2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { CourseThumb, DomainChip, PartnerMark } from '@/components/visual'
 import { api } from '@/api/endpoints'
@@ -32,15 +32,11 @@ export default function CourseDetail() {
           {c.domain && <div className="mt-4 flex flex-wrap gap-2">{c.domain.split('; ').map((d) => <DomainChip key={d} domain={d} />)}</div>}
 
         <div className="mt-6 flex flex-wrap items-center gap-2">
-          {!c.status && <>
-            <Button size="lg" className="px-7" onClick={() => enroll.mutate({ id: c.id, status: 'in_progress' })} loading={enroll.isPending}><PlayCircle className="h-4 w-4" />Start learning</Button>
-            <Button size="lg" variant="outline" onClick={() => enroll.mutate({ id: c.id, status: 'completed' })} disabled={enroll.isPending}><Check className="h-4 w-4" />Completed</Button>
-          </>}
+          {!c.status && <Button size="lg" className="px-7" onClick={() => enroll.mutate({ id: c.id, status: 'completed' })} loading={enroll.isPending}><Check className="h-4 w-4" />Completed</Button>}
           {c.status && <div className="flex h-11 items-center gap-3 rounded-md border border-slate-200 bg-white px-3">
             <StatusBadge status={c.status} />
             <Stars value={c.rating_user} onChange={(r) => update.mutate({ id: c.id, rating: r })} />
           </div>}
-          {c.status === 'in_progress' && <Button size="lg" onClick={() => update.mutate({ id: c.id, status: 'completed' })} loading={update.isPending}><CheckCircle2 className="h-4 w-4" />Mark completed</Button>}
           {c.status && <Menu items={[{ label: 'Remove from history', icon: <Trash2 />, danger: true, onClick: () => remove.mutate(c.id) }]} />}
         </div>
         <p className="mt-3 text-[13px] tnum text-slate-600"><b className="font-bold text-ink">{fmt.compact(c.enrollment_count)}</b> already enrolled<span className="text-slate-400" title="Learners in dataset"> · {fmt.num(c.learners_in_data)} in dataset</span></p>

@@ -43,7 +43,7 @@ def enroll(db: Session, user_id: int, data: EnrollIn) -> dict:
         if data.interaction_date:
             it.interaction_date = data.interaction_date
     db.commit()
-    log_event(db, user_id, "complete" if data.status == "completed" else "enroll", c.id)
+    log_event(db, user_id, "complete", c.id)
     return {"course_id": c.id, "status": it.status, "rating": it.rating, "date": it.interaction_date}
 
 

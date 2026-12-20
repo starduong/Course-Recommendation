@@ -30,9 +30,9 @@
 | | `GET/PUT /api/auth/me`, `PUT /api/auth/me/password`, `POST /api/auth/logout` | Tài khoản |
 | User Profile | `GET/PUT /api/me/profile` | Xem dưới. PUT tự mã hóa lại vector khi 3 trường hồ sơ đổi |
 | | `GET /api/me/profile/representation` | Văn bản hồ sơ, vector (32 chiều đầu), chuẩn, khóa gần nhất |
-| Lịch sử học | `GET /api/me/courses?status=` | `status ∈ {in_progress, completed, not_learned}`; bỏ trống thì trả tất cả |
-| | `POST /api/me/courses` | `{course_id, status: in_progress\|completed, rating?, interaction_date?}`. Nếu bản ghi đã có (kể cả `not_learned`) thì cập nhật, giữ ngày gốc nếu không gửi ngày |
-| | `PATCH /api/me/courses/{id}` | `{status?: in_progress\|completed\|not_learned, rating?}`. `not_learned` giữ bản ghi nhưng loại khỏi lịch sử gợi ý (ghi log `mark_not_learned`) |
+| Lịch sử học | `GET /api/me/courses?status=` | `status ∈ {completed, not_learned}`; bỏ trống thì trả tất cả |
+| | `POST /api/me/courses` | `{course_id, status: completed, rating?, interaction_date?}` (ứng dụng chỉ có một trạng thái “đã học”). Nếu bản ghi đã có (kể cả `not_learned`) thì cập nhật, giữ ngày gốc nếu không gửi ngày |
+| | `PATCH /api/me/courses/{id}` | `{status?: completed\|not_learned, rating?}`. `not_learned` giữ bản ghi nhưng loại khỏi lịch sử gợi ý (ghi log `mark_not_learned`) |
 | | `DELETE /api/me/courses/{id}` | Chỉ xóa được lượt học tạo trên web; lịch sử gốc trả `409 dataset_history` |
 | | `GET /api/me/saved`, `PUT/DELETE /api/me/saved/{id}` | Khóa đã lưu |
 | | `GET /api/me/activity?page=&event=` | Nhật ký hoạt động |
@@ -104,7 +104,7 @@ Chức năng Semantic Search (`POST /api/search`, `GET /api/me/searches`) cũng 
 }
 ```
 
-- `knowledge` chỉ đọc. Nó được tổng hợp từ `ky_nang_dat_duoc` của các khóa có `status ∈ {in_progress, completed}`.
+- `knowledge` chỉ đọc. Nó được tổng hợp từ `ky_nang_dat_duoc` của các khóa có `status = completed`.
 - `PUT /api/me/profile` nhận `{field_cip_code?, field_input?, field_match?, career_onet_code?, career_soc_major?, career_input?, career_match?, field_of_study?, interests[], career_goal?, onboarding_completed?}`.
   - Ngành và mục tiêu **bị ràng buộc theo danh mục**. Khi gửi mã, máy chủ tự đặt `field_of_study` / `career_goal` bằng tên chuẩn.
   - Nếu chỉ gửi chữ, chữ đó phải khớp tất định. Nếu không, trả **422 `taxonomy_unresolved`** kèm `details.candidates`.

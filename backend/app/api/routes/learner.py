@@ -30,8 +30,8 @@ def representation(user: M.User = Depends(current_user), db: Session = Depends(g
     return profile_service.representation(db, user)
 
 
-@router.get("/courses", summary="Lịch sử học (đang học / đã hoàn thành)")
-def my_courses(status: Literal["in_progress", "completed", "not_learned"] | None = None, user: M.User = Depends(current_user),
+@router.get("/courses", summary="Lịch sử học (đã hoàn thành / Not Learned)")
+def my_courses(status: Literal["completed", "not_learned"] | None = None, user: M.User = Depends(current_user),
                db: Session = Depends(get_db)):
     return interaction_service.my_courses(db, user.id, status)
 

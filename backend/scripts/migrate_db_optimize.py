@@ -51,7 +51,7 @@ DROP_COLUMNS = {
     "courses": ("embedding_text", "selection_group"),
 }
 CHECKS = {  # tên → (bảng, biểu thức); trùng với models.py
-    "ck_interaction_status": ("interactions", "status IN ('in_progress', 'completed', 'not_learned')"),
+    "ck_interaction_status": ("interactions", "status IN ('completed', 'not_learned')"),
     "ck_interaction_source": ("interactions", "source IN ('dataset', 'web')"),
     "ck_interaction_split": ("interactions", "dataset_split IS NULL OR dataset_split IN ('train', 'val', 'test', 'cf')"),
     "ck_interaction_rating": ("interactions", "rating IS NULL OR rating BETWEEN 0 AND 5"),

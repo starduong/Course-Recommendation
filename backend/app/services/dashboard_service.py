@@ -36,7 +36,6 @@ def learner_dashboard(db: Session, user: M.User) -> dict:
                                          "completeness", "missing_fields", "has_vector", "onboarding_completed")},
         "stats": {"suitable_courses": n_suitable, "history": len(learned),
                   "completed": sum(1 for h in hist if h["status"] == "completed"),
-                  "in_progress": sum(1 for h in hist if h["status"] == "in_progress"),
                   "saved": n_saved},
         "recommendations": rec["items"],
         "cold_start": rec["cold_start"],
@@ -44,7 +43,6 @@ def learner_dashboard(db: Session, user: M.User) -> dict:
         "skills_acquired": [{"name": x["name"], "count": x["n_courses"]} for x in know["skills"][:12]],
         "n_skills_acquired": know["n_skills"],
         "recommended_skill_count": len(rec_skills),
-        "in_progress": [h for h in learned if h["status"] == "in_progress"][:5],
         "saved": interaction_service.saved(db, user.id)[:4],
         "recent_activity": interaction_service.activity(db, user.id, 1, 8)["items"],
     }

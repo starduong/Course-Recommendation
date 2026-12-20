@@ -179,7 +179,7 @@ Trạng thái 13/12/2026 (sau `migrate_taxonomy apply`):
 | Mục tiêu, dataset chưa có mã: 72 | Câu ngoài bảng tra notebook, phần lớn không nêu nghề (*apply to your work*, *strengthen my career*, *show off to potential employers*…). Chữ gốc ở `career_input`, `career_goal` = NULL; không tạo chunk mục tiêu |
 | Web | Mọi hồ sơ có ngành / mục tiêu đều có mã |
 
-Mô hình đang phục vụ: `hybrid-lambda-20261213-125022` ([HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) §5).
+Mô hình đang phục vụ: `hybrid-lambda-20261220-213451` ([HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) §5).
 
 **Hạn chế:**
 

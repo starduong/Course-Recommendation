@@ -132,7 +132,8 @@ def load_bundle(db: Session) -> HybridBundle:
                         course_ids=[k for _, k, _ in courses], chunk_text=text, HAS=HAS, E=E, D=D, vocab=vocab,
                         k1=mv.bm25_k1, b=mv.bm25_b, features=feats, content=content, mu=float(fm["mu"]),
                         beta=float(fm["beta"]), ncf=None, cf_users=users, tokenizer=mv.tokenizer,
-                        embedding_model=em.name, pair_fill=pair_fill)
+                        embedding_model=em.name, pair_fill=pair_fill,
+                        lam_max=float(fm.get("lambda_max", 1.0)))
 
 
 def popularity(db: Session, n: int) -> np.ndarray:

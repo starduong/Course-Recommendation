@@ -14,8 +14,10 @@ Quy trình (chép notebook, áp cho dữ liệu của notebook – 20.544 ngư�
  3. BGE-M3 (ô 7): vector dense chuẩn hóa của 6 chunk khóa + chunk hồ sơ; cùng quy trình 36 ô + 18 ô hồ sơ.
  4. Bước 7 (ô 17): XGBoost LambdaMART ghép 54 ô của mỗi họ, học trên uv → điểm → ztk.
  5. Markov (ô 21 / 25): chỉ lượt chuyển trước quý của khóa cần đoán; n_u = Σ w_j · số lượt chuyển đi từ khóa j.
- 6. Công thức λ (ô 25): μ ∈ {1, 2, 5, 10, 20, 50}, β ∈ {0; 0,1; …; 1} chọn trên uw, lấy TRUNG BÌNH nDCG@10 qua 6 mức dữ
-    liệu Markov (giữ 0 / 0,1 / 1 / 5 / 25 / 100% số người khi đếm lượt chuyển). Mốc so sánh: trọng số cố định.
+ 6. Công thức λ (ô 25): λ_u = λmax·n_u/(n_u+μ); μ ∈ {1 … 1000}, β ∈ {0; 0,1; …; 1}, λmax ∈ {0,2; …; 1} chọn trên uw, lấy
+    TRUNG BÌNH nDCG@10 qua 6 mức dữ liệu Markov (giữ 0 / 0,1 / 1 / 5 / 25 / 100% số người khi đếm lượt chuyển). Notebook
+    gốc: μ ≤ 50, không trần (λmax = 1) – val còn tăng ở biên μ = 50 và λ ≥ 0,9 với đa số người, nên mở rộng lưới
+    (20/12/2026). Mốc so sánh: trọng số cố định và công thức không trần (hybrid_nocap).
  7. Mốc: Phổ biến (theo quý). NCF (chế độ CF) huấn luyện riêng trên Kaggle (data_cf_4114) – scripts/publish_cf_kaggle.py.
 """
 from __future__ import annotations
@@ -39,13 +41,14 @@ from sklearn.feature_extraction.text import CountVectorizer  # noqa: E402
 
 from recsys.hybrid import config as C  # noqa: E402
 from recsys.hybrid import content as CT  # noqa: E402
-from recsys.hybrid.core import (agg, binq, bm25_D, bootstrap_ci, course_chunks, dense, fill, formula, metrics, nd,  # noqa: E402
-                                rank_of, trung_tinh, zt, ztk)
+from recsys.hybrid.core import (agg, binq, bm25_D, bootstrap_ci, course_chunks, dense, fill, formula, lam, metrics,  # noqa: E402
+                                nd, rank_of, trung_tinh, zt, ztk)
 
 log = logging.getLogger("build_hybrid")
 DEFAULT_DATA = ROOT.parents[1] / "data_Final_can_bang"
 MUC = (0, .001, .01, .05, .25, 1.0)        # tỉ lệ người giữ lại khi đếm Markov (ô 25)
-MU_GRID = (1, 2, 5, 10, 20, 50)
+MU_GRID = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)   # notebook: tới 50 – val còn tăng ở biên nên mở rộng (20/12/2026)
+LMAX_GRID = tuple(np.round(np.arange(.2, 1.01, .1), 1).tolist())   # trần λ; 1,0 = công thức gốc (không trần)
 BETA_GRID = tuple(np.round(np.arange(0, 1.01, .1), 1).tolist())
 FIXED_A = tuple(np.round(np.arange(.1, .91, .1), 1).tolist())
 CHUNK_USERS = 1500
@@ -253,32 +256,39 @@ class Experiment:
         def cd(x, N, B, a, be):
             return a * (be * N + (1 - be) * B) + (1 - a) * x[0]
 
-        def ct(x, N, B, mu, be):
-            return formula(x[0], x[1], N, B, mu, be)
+        def ct(x, N, B, mu, be, lm=1.0):
+            return formula(x[0], x[1], N, B, mu, be, lm)
 
         vtb = lambda f, p: float(np.mean([self.ndcg(f(x[0], Nv, Bv, *p), "val", self.uw) for x in self.MK]))  # noqa: E731
-        grid = {(mu, be): vtb(ct, (mu, be)) for mu in MU_GRID for be in BETA_GRID}
+        grid = {(mu, be, lm): vtb(ct, (mu, be, lm)) for mu in MU_GRID for be in BETA_GRID for lm in LMAX_GRID}
         pl = max(grid, key=grid.get)
+        pn = max((p for p in grid if p[2] == 1.0), key=grid.get)          # tốt nhất khi KHÔNG trần (dạng gốc) – để so cặp
         gridc = {(a, be): vtb(cd, (a, be)) for a in FIXED_A for be in BETA_GRID}
         pc = max(gridc, key=gridc.get)
-        self.mu, self.beta, self.fixed = float(pl[0]), float(pl[1]), {"content": float(pc[0]), "beta": float(pc[1])}
-        say(f"  công thức: μ = {pl[0]}, β (ngữ nghĩa = BGE-M3) = {pl[1]} | cố định: nội dung {pc[0]}, β = {pc[1]}")
+        self.mu, self.beta, self.lmax = float(pl[0]), float(pl[1]), float(pl[2])
+        self.fixed = {"content": float(pc[0]), "beta": float(pc[1])}
+        self.nocap = {"mu": float(pn[0]), "beta": float(pn[1])}
+        say(f"  công thức: μ = {pl[0]}, β (ngữ nghĩa = BGE-M3) = {pl[1]}, λmax = {pl[2]} | không trần: μ = {pn[0]}, "
+            f"β = {pn[1]} | cố định: nội dung {pc[0]}, β = {pc[1]}")
         full = self.MK[-1]
         self.record("hybrid", ct(full[0], Nv, Bv, *pl), ct(full[1], Nt, Bt, *pl), C.MODES["hybrid"]["label"])
+        self.record("hybrid_nocap", ct(full[0], Nv, Bv, *pn), ct(full[1], Nt, Bt, *pn), "Công thức λ không trần (λmax = 1)")
         self.record("fixed", cd(full[0], Nv, Bv, *pc), cd(full[1], Nt, Bt, *pc), "Trọng số cố định")
         levels = []
         for f, x in zip(MUC, self.MK):
             R_ = {t: nd(self.rank(S, "test", self.ut)) for t, S in (
                 ("semantic", Nt), ("lexical", Bt), ("markov", x[1][0]), ("fixed", cd(x[1], Nt, Bt, *pc)),
-                ("hybrid", ct(x[1], Nt, Bt, *pl)))}
+                ("hybrid_nocap", ct(x[1], Nt, Bt, *pn)), ("hybrid", ct(x[1], Nt, Bt, *pl)))}
             row = {"share": f, "n_median": float(np.median(x[1][1])), **{t: round(float(v.mean()), 4) for t, v in R_.items()}}
-            for b in ("markov", "fixed"):
+            for b in ("markov", "fixed", "hybrid_nocap"):
                 d = R_["hybrid"] - R_[b]
                 lo, hi = bootstrap_ci(d)
                 row[f"hybrid_vs_{b}"] = {"diff": round(float(d.mean()), 4), "ci95": [round(lo, 4), round(hi, 4)]}
             levels.append(row)
         self.levels = levels
-        self.grid = {f"{mu}|{be}": round(v, 4) for (mu, be), v in grid.items()}
+        self.grid = {f"{mu}|{be}|{lm}": round(v, 4) for (mu, be, lm), v in grid.items()}
+        lt = lam(full[1][1][:, 0], *pl[::2])
+        self.lambda_test = {q: round(float(np.percentile(lt, p)), 4) for q, p in (("p10", 10), ("median", 50), ("p90", 90))}
         n_ = full[1][1][:, 0]
         self.n_groups = {"n<5": n_ < 5, "5-19": (n_ >= 5) & (n_ < 20), "20-99": (n_ >= 20) & (n_ < 100),
                          "100-299": (n_ >= 100) & (n_ < 300), "300+": n_ >= 300}
@@ -297,10 +307,12 @@ class Experiment:
                   "has_profile": prof, "no_profile": ~prof, "udemy": self.users >= 10 ** 10,
                   **{f"markov_n_{g}": m for g, m in getattr(self, "n_groups", {}).items()}}
         out = {"protocol": "BaoCao54_Final_can_bang.ipynb – khóa cuối = test, kế cuối = val; xếp hạng mọi khóa chưa học; "
-                           "XGBoost học trên 5.000 người val (uv), μ/β chọn trên 5.000 người val KHÁC (uw), test = mọi người",
+                           "XGBoost học trên 5.000 người val (uv), μ/β/λmax chọn trên 5.000 người val KHÁC (uw) theo TB 6 mức dữ liệu Markov, test = mọi người",
                "methods": {}, "groups": {g: int(m.sum()) for g, m in groups.items()}, "paired": [],
-               "formula": {"mu": self.mu, "beta": self.beta, "fixed": self.fixed, "levels": self.levels, "grid": self.grid,
-                           "mu_grid": list(MU_GRID), "beta_grid": list(BETA_GRID), "levels_share": list(MUC)},
+               "formula": {"mu": self.mu, "beta": self.beta, "lambda_max": self.lmax, "nocap": self.nocap, "fixed": self.fixed,
+                           "levels": self.levels, "grid": self.grid, "lambda_test": self.lambda_test,
+                           "mu_grid": list(MU_GRID), "beta_grid": list(BETA_GRID), "lmax_grid": list(LMAX_GRID),
+                           "levels_share": list(MUC)},
                "content": {fam: {"best_iteration": self.fam[fam]["best_iteration"], "n_features": len(self.fam[fam]["features"])}
                            for fam in self.fam},
                "bm25": {"k1": self.lex["k1"], "b": self.lex["b"]}}
@@ -308,7 +320,8 @@ class Experiment:
             out["methods"][key] = {"label": r["label"], "val_ndcg10": round(r["val"], 4),
                                    **{f"test_{k}": round(v, 4) for k, v in r["test"].items()},
                                    "by_group": {g: round(float(nd(r["rt"][m]).mean()), 4) for g, m in groups.items() if m.any()}}
-        for a, b in (("hybrid", "markov"), ("hybrid", "fixed"), ("hybrid", "semantic"), ("hybrid", "lexical"),
+        for a, b in (("hybrid", "markov"), ("hybrid", "fixed"), ("hybrid", "hybrid_nocap"), ("hybrid", "semantic"),
+                     ("hybrid", "lexical"),
                      ("semantic", "lexical")):
             if a in self.R and b in self.R:
                 d = nd(self.R[a]["rt"]) - nd(self.R[b]["rt"])
@@ -318,7 +331,7 @@ class Experiment:
         return out
 
 
-STATE_KEYS = ("PKEYS", "lex", "mu", "beta", "fixed", "NI")
+STATE_KEYS = ("PKEYS", "lex", "mu", "beta", "lmax", "fixed", "NI")
 
 
 def save_state(X: Experiment, path: Path) -> None:

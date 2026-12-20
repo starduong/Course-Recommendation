@@ -21,7 +21,7 @@ export function useCourseActions() {
   })
   const enroll = useMutation({
     mutationFn: ({ id, status, rating }: { id: number; status: CourseStatus; rating?: number | null }) => api.enroll(id, status, rating),
-    onSuccess: (_, v) => { toast.success(v.status === 'completed' ? 'Đã đánh dấu hoàn thành – gợi ý sẽ được cập nhật' : 'Đã thêm vào khóa học đang học'); refresh() },
+    onSuccess: () => { toast.success('Đã đánh dấu hoàn thành – gợi ý sẽ được cập nhật'); refresh() },
     onError,
   })
   const update = useMutation({

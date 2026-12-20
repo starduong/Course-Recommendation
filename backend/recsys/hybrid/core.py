@@ -143,15 +143,16 @@ def ztk(S: np.ndarray, seen: np.ndarray) -> np.ndarray:
     return z.astype(np.float32)
 
 
-def lam(n: np.ndarray | float, mu: float):
-    """λ_u = n_u / (n_u + μ) (dạng làm trơn Dirichlet)."""
-    return n / (n + mu)
+def lam(n: np.ndarray | float, mu: float, lam_max: float = 1.0):
+    """λ_u = λmax · n_u / (n_u + μ) (làm trơn Dirichlet có trần): λmax giới hạn tỉ trọng Markov kể cả khi n_u rất lớn,
+    nên phần nội dung (BGE-M3 + BM25) luôn giữ ít nhất 1 − λmax. λmax = 1 → dạng gốc của notebook."""
+    return lam_max * n / (n + mu)
 
 
 def formula(z_markov: np.ndarray, n: np.ndarray | float, z_sem: np.ndarray, z_lex: np.ndarray, mu: float,
-            beta: float) -> np.ndarray:
-    """Công thức λ của mục 3b (hàm ct của notebook)."""
-    l = lam(n, mu)
+            beta: float, lam_max: float = 1.0) -> np.ndarray:
+    """Công thức λ của mục 3b (hàm ct của notebook), thêm trần λmax (chọn trên val như μ, β)."""
+    l = lam(n, mu, lam_max)
     return l * z_markov + (1 - l) * (beta * z_sem + (1 - beta) * z_lex)
 
 

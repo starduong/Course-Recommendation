@@ -16,15 +16,16 @@
 ```
 điểm(u, i) = λ_u · z_Markov(u, i) + (1 − λ_u) · [ β · z_BGE-M3(u, i) + (1 − β) · z_BM25(u, i) ]
 
-λ_u = n_u / (n_u + μ)        n_u = Σ_j w_j · t_j        w_j = 0,5^k  (k = 0 cho khóa học gần nhất)
+λ_u = λmax · n_u / (n_u + μ)        n_u = Σ_j w_j · t_j        w_j = 0,5^k  (k = 0 cho khóa học gần nhất)
 ```
 
 - `t_j` là tổng số lượt chuyển đi từ khóa `j` trong ma trận Markov. `n_u` đo **lượng bằng chứng chuỗi** đứng sau lịch
   sử của người học. Lịch sử toàn khóa ít người đi tiếp, hoặc người mới chưa học gì, cho n_u nhỏ, nên λ_u → 0 và điểm dựa
-  vào nội dung. Lịch sử có nhiều lượt chuyển cho λ_u → 1, nên Markov chiếm ưu thế.
-- **μ = 50, β = 0,5**, chọn trên 5.000 người val (`uw`), lấy trung bình qua 6 mức thưa dữ liệu Markov – **trùng
-  notebook** (μ = 50, β = 0,5). Ở μ = 50, mặt lưới val gần như phẳng theo β: 0,5351 (β = 0,3), 0,5359 (0,4), 0,5363 (0,5),
-  0,5358 (0,6). App học lại theo đúng quy trình, không chép số. (Các bản trước: `080320` chọn β = 0,3, `102246` chọn 0,4.)
+  vào nội dung. Lịch sử có nhiều lượt chuyển cho λ_u tăng dần nhưng **không vượt λmax**, nên nội dung (BGE‑M3 + BM25)
+  luôn giữ ít nhất 1 − λmax của điểm.
+- **μ = 50, β = 0,5, λmax = 0,4**, chọn trên 5.000 người val (`uw`), lấy trung bình qua 6 mức thưa dữ liệu Markov
+  (lưới μ ∈ {1 … 1000} × β ∈ {0 … 1} × λmax ∈ {0,2 … 1}). λmax = 1 là dạng gốc của notebook; lý do thêm trần ở mục 5.1.
+  App học lại theo đúng quy trình, không chép số.
 - `z` dùng `ztk`: z-score trên các khóa chưa học, không kẹp, nên thang đo của ba thành phần so được với nhau.
 
 ### Ba thành phần
@@ -59,7 +60,7 @@ Người đăng ký mới dùng **fold-in**: mô hình giữ nguyên, chỉ tố
 
 ## 3. Các bước cho một người học
 
-1. **Lịch sử:** các khóa "đã học" (in_progress, completed), sắp theo thời gian, với trọng số wⱼ = 0,5^k.
+1. **Lịch sử:** các khóa "đã học" (completed), sắp theo thời gian, với trọng số wⱼ = 0,5^k.
 2. **Hồ sơ:** 3 chunk. Vector BGE‑M3 của mỗi chunk được lưu cache trong `learner_profile_chunk_embeddings`.
 3. **Điểm thành phần:** gồm Markov, 54 ô BM25 và 54 ô BGE‑M3. Mỗi họ được XGBoost cho ra một điểm, rồi tính `ztk` trên
    các khóa chưa học. Ở chế độ `cf` thì tính điểm NCF.
@@ -94,14 +95,16 @@ Người đăng ký mới dùng **fold-in**: mô hình giữ nguyên, chỉ tố
 
 ## 5. Kết quả đánh giá
 
-**Thiết lập** (`build_hybrid.py`, phiên bản `hybrid-lambda-20261213-125022`):
+**Thiết lập** (`build_hybrid.py`, báo cáo `logs/hybrid_eval_20261220_213352.json`, phiên bản `hybrid-lambda-20261220-213451`):
 - Dữ liệu `data_Final_can_bang`: 20.544 người học, 278 khóa (178 Coursera + 100 Udemy), 97.719 lượt.
 - Khóa cuối của mỗi người là đáp án test, khóa kế cuối là đáp án val. Xếp hạng mọi khóa chưa học.
 - Test gồm **toàn bộ 20.544 người**. Markov và độ phổ biến được tính sạch theo thời gian, chia theo 46 quý.
 
 | Phương pháp | val nDCG@10 (uw) | **test nDCG@10** | HR@10 | MRR | Notebook test nDCG@10 |
 |---|---:|---:|---:|---:|---:|
-| **Hybrid λ** (μ = 50, β = 0,5) | 0,5512 | **0,5507** | 0,7004 | 0,5130 | – |
+| **Hybrid λ có trần** (μ = 50, β = 0,5, λmax = 0,4) | 0,5556 | **0,5548** | 0,6942 | 0,5200 | – |
+| Hybrid λ không trần, tốt nhất trên val (μ = 200, β = 0,5) | 0,5530 | 0,5534 | 0,7017 | 0,5159 | – |
+| Hybrid λ không trần, bản cũ `125022` (μ = 50, β = 0,5) | 0,5512 | 0,5507 | 0,7004 | 0,5130 | – |
 | Trọng số cố định (nội dung 0,9, β = 0,5) | 0,5501 | 0,5457 | 0,6765 | 0,5136 | – |
 | Markov bậc 1 | 0,5321 | 0,5392 | 0,6877 | 0,5012 | – |
 | BM25 · 54 ô · XGBoost | 0,5223 | 0,5007 | 0,6319 | 0,4692 | 0,4980 |
@@ -112,37 +115,81 @@ Người đăng ký mới dùng **fold-in**: mô hình giữ nguyên, chỉ tố
 
 | So sánh | Chênh | KTC 95% |
 |---|---:|---|
-| Hybrid λ − Markov | +0,0114 | [+0,0102; +0,0128] |
-| Hybrid λ − trọng số cố định | +0,0050 | [+0,0027; +0,0074] |
-| Hybrid λ − BGE‑M3 | +0,0497 | [+0,0460; +0,0533] |
-| Hybrid λ − BM25 | +0,0500 | [+0,0462; +0,0535] |
+| Hybrid λ − Markov | +0,0155 | [+0,0134; +0,0177] |
+| Hybrid λ − trọng số cố định | +0,0091 | [+0,0076; +0,0106] |
+| Hybrid λ − λ không trần (μ = 200) | +0,0014 | [+0,0004; +0,0025] |
+| Hybrid λ − λ không trần bản cũ (μ = 50) | +0,0041 | [+0,0026; +0,0056] |
+| Hybrid λ − BGE‑M3 | +0,0538 | [+0,0505; +0,0568] |
+| Hybrid λ − BM25 | +0,0541 | [+0,0509; +0,0570] |
 | BGE‑M3 − BM25 | +0,0003 | [−0,0026; +0,0033] |
 
 **Theo mức thưa dữ liệu Markov** (chỉ giữ một phần lượt chuyển; n_u là trung vị):
 
-| Tỉ lệ giữ lại | n_u | Markov | Cố định | **λ** | λ − cố định [KTC 95%] |
-|---:|---:|---:|---:|---:|---|
-| 0 | 0 | 0,0000 | 0,5135 | 0,5135 | 0,0000 (cùng thứ hạng: Markov bằng 0) |
-| 0,1% | 0 | 0,1210 | 0,5111 | **0,5144** | +0,0033 [+0,0023; +0,0042] |
-| 1% | 3,5 | 0,3321 | 0,5134 | **0,5172** | +0,0038 [+0,0028; +0,0048] |
-| 5% | 21 | 0,4604 | **0,5329** | 0,5300 | −0,0029 [−0,0045; −0,0015] |
-| 25% | 121 | 0,5148 | 0,5412 | 0,5403 | −0,0009 [−0,0029; +0,0011] |
-| 100% | 488 | 0,5392 | 0,5457 | **0,5507** | +0,0050 [+0,0027; +0,0074] |
+| Tỉ lệ giữ lại | n_u | Markov | Cố định | λ không trần (μ 200) | **λ có trần** | λ − cố định [KTC 95%] | λ − không trần [KTC 95%] |
+|---:|---:|---:|---:|---:|---:|---|---|
+| 0 | 0 | 0,0000 | 0,5135 | 0,5135 | 0,5135 | 0,0000 (cùng thứ hạng: Markov bằng 0) | 0,0000 |
+| 0,1% | 0 | 0,1210 | 0,5111 | 0,5141 | **0,5144** | +0,0033 [+0,0022; +0,0043] | +0,0003 [+0,0001; +0,0006] |
+| 1% | 3,5 | 0,3321 | 0,5134 | 0,5166 | **0,5170** | +0,0036 [+0,0022; +0,0049] | +0,0004 [−0,0001; +0,0009] |
+| 5% | 21 | 0,4604 | **0,5329** | 0,5302 | 0,5318 | −0,0011 [−0,0023; 0,0000] | +0,0016 [+0,0010; +0,0022] |
+| 25% | 121 | 0,5148 | 0,5412 | 0,5441 | **0,5458** | +0,0046 [+0,0033; +0,0058] | +0,0017 [+0,0010; +0,0024] |
+| 100% | 488 | 0,5392 | 0,5457 | 0,5534 | **0,5548** | +0,0091 [+0,0076; +0,0106] | +0,0014 [+0,0004; +0,0025] |
 
 **Đọc kết quả:**
-- Trên dữ liệu đầy đủ (cấu hình đang phục vụ), hybrid λ hơn mọi thành phần và hơn trọng số cố định, đều có ý nghĩa
-  thống kê.
-- λ **không thắng ở mọi mức thưa**. Trọng số cố định tốt hơn có ý nghĩa ở mức 5%; ở 25% chênh không có ý nghĩa; ở 0%
-  hai cách cho cùng thứ hạng. λ tốt hơn có ý nghĩa ở 0,1%, 1% và 100%.
+- Trên dữ liệu đầy đủ (cấu hình đang phục vụ), hybrid λ có trần hơn mọi thành phần, hơn trọng số cố định và hơn λ
+  không trần, đều có ý nghĩa thống kê. Đổi lại HR@10 giảm nhẹ (0,7004 → 0,6942) trong khi MRR tăng (0,5130 → 0,5200):
+  đáp án lên hạng cao hơn ở phần lớn người, một phần nhỏ người rơi khỏi top-10.
+- So với trọng số cố định, λ có trần **thắng ở 4/5 mức có Markov**; ở mức 5% chênh −0,0011, KTC chạm 0 (trước khi có
+  trần, mức này thua có ý nghĩa −0,0029). Ở 0% hai cách cho cùng thứ hạng.
+- So với λ không trần, trần **không làm kém đi ở mức nào** và tốt hơn có ý nghĩa ở 0,1%, 5%, 25%, 100%.
 - BM25 và BGE‑M3 **ngang nhau** (chênh +0,0003, KTC chứa 0). Ở các bản trước, khi mục tiêu nghề còn dùng bảng tra
   Kaggle, BM25 nhỉnh hơn có ý nghĩa (+0,005).
-- Theo nhóm (test, hybrid): người có khóa kế tiếp trong chuỗi đạt 0,825, người không có đạt 0,292. Người có hồ sơ đạt
-  0,622, người không có hồ sơ đạt 0,390.
+- Theo nhóm (test, hybrid có trần / bản cũ): khóa kế tiếp trong chuỗi 0,835 / 0,824; không trong chuỗi 0,290 / 0,292;
+  có hồ sơ 0,627 / 0,622; không hồ sơ 0,392 / 0,390; Udemy 0,384 / 0,382.
 - **Lịch sử ngày 13/12/2026** (test nDCG@10, hybrid / BM25 / BGE‑M3):
   - `080320` (ngành ISCED, mục tiêu theo bảng Kaggle): 0,5509 / 0,5056 / 0,5003;
   - `102246` (ngành CIP 2020): 0,5507 / 0,5050 / 0,5000;
   - `125022` (mục tiêu = 1 trong 1.016 nghề theo bảng tra notebook `mo_ta_nghe.json`, bỏ "chỉ nhóm nghề"): 0,5507 /
     0,5007 / 0,5010. Hybrid không đổi; BM25 giảm 0,004, BGE‑M3 tăng 0,001.
+
+### 5.1. Vì sao thêm trần λmax (20/12/2026)
+
+**Vấn đề của dạng gốc λ = n/(n+μ), μ = 50:**
+- n_u thường rất lớn (test: trung vị 488; trên web sau khi nạp đủ 359.642 lượt: trung vị 549, p90 2.290), nên λ trung
+  vị 0,907 (test) / 0,917 (web, 55% người có λ > 0,9). Nội dung gần như không còn tác dụng.
+- z_Markov không kẹp, có thể lên tới ~59 trong khi z nội dung thường 3–6. Ở top‑10, Markov chiếm **77%** độ lớn điểm.
+- Trên val, nDCG@10 tăng đều theo μ tới tận biên lưới μ = 50 của notebook: lưới chưa đủ rộng.
+
+**Thực nghiệm** (cùng bộ điểm thành phần, chọn trên val `uw` theo trung bình 6 mức, báo cáo test 20.544 người):
+
+| Họ công thức | Tham số chọn trên val | val | test nDCG@10 | − bản cũ [KTC 95%] |
+|---|---|---:|---:|---|
+| Bản cũ: λ, μ ≤ 50 | μ 50, β 0,5 | 0,5363 | 0,5507 | – |
+| A. λ, mở rộng μ tới 20.000 | μ 200, β 0,5 | 0,5378 | 0,5534 | +0,0027 [+0,0016; +0,0038] |
+| **B. λ có trần** | **μ 50, β 0,5, λmax 0,4** | 0,5390 | **0,5548** | **+0,0041 [+0,0026; +0,0056]** |
+| C. trọng số cố định | nội dung 0,95, β 0,5 | 0,5360 | 0,5341 | −0,0166 [−0,0194; −0,0137] |
+| D. λ + kẹp z_Markov | μ 100, β 0,5, kẹp ±5 | 0,5397 | 0,5531 | +0,0024 [+0,0008; +0,0043] |
+| E. trần + kẹp (bao B, D) | μ 10, β 0,5, λmax 0,4, kẹp ±5 | 0,5399 | 0,5499 | −0,0008 [−0,0029; +0,0012] |
+
+(Số val của bảng này là TB 6 mức; số val trong bảng mục 5 là ở mức 100%.)
+
+**Đọc kết quả và lý do chọn B:**
+- B, D, E cách nhau ≤ 0,0009 trên val, cỡ 1–1,5 sai số chuẩn của chênh cặp (SE ≈ 0,0003–0,0006): về thống kê là ngang
+  nhau. Cả ba đều hơn bản cũ ~4,5 SE. E đứng đầu val nhưng **không** hơn bản cũ trên test. Như vậy chọn "điểm val cao
+  nhất" ở mức chênh này chỉ là chọn nhiễu, nên cần một tiêu chí khác ngoài con số val.
+- B được chọn vì ba lý do có trước khi xem test:
+  1. Chỉ thêm 1 tham số vào công thức notebook và giữ nguyên dạng z‑score.
+  2. Trần giữ cho tỉ trọng không tăng theo quy mô dữ liệu. Web có n_u lớn hơn tập đánh giá, mà với λ không trần thì
+     tỉ trọng Markov trên web còn cao hơn mức đã đo.
+  3. Đúng ý thiết kế: hành vi đi tiếp quan trọng, nhưng nội dung và hồ sơ luôn được tính.
+- Khi thêm λmax vào lưới của chính `build_hybrid.py` (không đổi tiêu chí chọn), giao thức tự chọn đúng μ 50, β 0,5,
+  λmax 0,4, nên tham số không phải do nhìn test mà ra.
+
+**Tỉ trọng sau khi đổi:**
+
+| | λ trung vị (test) | λ p10–p90 (test) | λ trung vị (web) | Tỉ phần Markov trong độ lớn điểm top‑10 |
+|---|---:|---|---:|---:|
+| Bản cũ (μ 50, không trần) | 0,907 | – | 0,917 | 77% |
+| **Bản mới (μ 50, λmax 0,4)** | **0,363** | 0,241–0,387 | **0,367** | **27%** |
 
 **Lỗi A (gợi ý lại khóa đã học)** đã được đo lại sau khi đồng bộ lượt học CF vào DB (`migrate_cf_history`). Trên 200
 người dataset × 5 chế độ, có **0/2.000** gợi ý trùng khóa đã học, trước đây ở chế độ CF là 14,7%.
@@ -172,11 +219,11 @@ lập đã được chạy:
 
 | Điểm | Notebook | Ứng dụng |
 |---|---|---|
-| Tham số học được | Học trên Colab (GPU) | **Học lại** bằng cùng quy trình trên CPU (không chép số). μ và β trùng (50; 0,5); BM25 cao hơn 0,0027, BGE‑M3 thấp hơn 0,0042 |
+| Tham số học được | Học trên Colab (GPU) | **Học lại** bằng cùng quy trình trên CPU (không chép số). μ và β trùng (50; 0,5); thêm trần λmax = 0,4 (chọn trên val, mục 5.1); BM25 cao hơn 0,0027, BGE‑M3 thấp hơn 0,0042 |
 | `zt` (z từng ô) | Hàng hằng số khi sd ≤ 1e‑6 (ngưỡng tuyệt đối) | Ngưỡng **tương đối** sd ≤ 1e‑6·max(1, \|mean\|). Hàng mà mọi ứng viên cùng giá trị fill (vd. mọi khóa đã học thiếu chunk `learn`, điểm ≈ 11,4) lệch 1–2 ulp float32, nên ngưỡng tuyệt đối biến nhiễu làm tròn thành z = ±1 |
 | Thứ tự lịch sử cùng ngày | Thứ tự dòng dữ liệu (`ord`) | (ngày, id lượt học), trùng thứ tự dòng của build cho cả 20.544 người. **Đã sửa 13/12/2026:** trước đó engine phá hòa theo mã khóa, làm lệch trọng số 0,5^k của 26% người (5.254 người có khóa cùng ngày) |
 | Catalog phục vụ | 278 khóa | XGBoost học trên 278 khóa, rồi **phục vụ 4.114 khóa**: BM25/BGE‑M3 và giá trị fill được tính lại, tham số giữ nguyên ([CATALOG_4K.md](CATALOG_4K.md)) |
-| Markov | Đếm trên lượt train | Đếm từ **mọi lượt trong DB**, gồm 21.413 lượt CF nhập từ `data_cf_4114`, và tự cập nhật khi người dùng web học |
+| Markov | Đếm trên lượt train | Đếm từ **mọi lượt trong DB** (359.642 lượt thật của 78.512 người = đủ `data_cf_4114`, 281.126 lượt chuyển tiếp), và tự cập nhật khi người dùng web học |
 | NCF | Huấn luyện trong notebook | Bản Kaggle trên 4.114 khóa, **chế độ riêng**, không xếp chung bảng benchmark vì giao thức khác |
 | Ngành | Định nghĩa CIP 2020 qua bảng tra `nganh_cip.json` (69 tên ngành); tên ngoài bảng tra giữ chữ gốc | Định nghĩa CIP 2020 tra theo **mã** `field_cip_code` ([TAXONOMY.md](TAXONOMY.md)). Chữ chưa có mã không thành chunk |
 | Chunk nghề | Mô tả nghề O\*NET qua bảng tra `mo_ta_nghe.json` (67 mục tiêu, 2.212 người, biến thể *"mô tả thay tên"*); 72 người ngoài bảng tra giữ chữ gốc | Mô tả O\*NET tra theo **mã** nghề (cùng nghề với notebook cho 2.212/2.212 người); 72 người chưa có mã không có chunk |

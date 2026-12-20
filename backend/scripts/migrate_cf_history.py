@@ -10,7 +10,7 @@ các khóa ngoài 278 khóa → chỉ THÊM lượt (người đã có trong DB,
 tạo người mới.
 
 Quy ước dòng thêm: source = 'dataset', dataset_split = 'cf' (phân biệt với train / val / test của bộ đánh giá),
-status theo hoan_thanh (1 → completed, 0 → in_progress, trống → completed), rating làm tròn 1..5, ngày = ngày review.
+status = completed (ứng dụng chỉ có một trạng thái "đã học"), rating làm tròn 1..5, ngày = ngày review.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ TAG = "cf"
 
 
 def _status(v) -> str:
-    return "in_progress" if pd.notna(v) and int(v) == 0 else "completed"
+    return "completed"  # mọi review = một lượt đã học (bỏ in_progress từ 20/12/2026)
 
 
 def _rating(v):

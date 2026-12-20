@@ -172,7 +172,7 @@ class Page(BaseModel):
 # ---------------------------------------------------------------- interactions
 class EnrollIn(BaseModel):
     course_id: int
-    status: Literal["in_progress", "completed"] = "in_progress"  # đăng ký / học lại luôn là "đã học"
+    status: Literal["completed"] = "completed"  # trạng thái "đã học" duy nhất của ứng dụng
     rating: int | None = Field(default=None, ge=1, le=5)
     interaction_date: date | None = None
 
@@ -186,7 +186,7 @@ class EnrollIn(BaseModel):
 
 class EnrollUpdateIn(BaseModel):
     # not_learned: đánh dấu "chưa học" mà không xóa bản ghi (dùng được cho cả lịch sử gốc của bộ dữ liệu)
-    status: Literal["in_progress", "completed", "not_learned"] | None = None
+    status: Literal["completed", "not_learned"] | None = None
     rating: int | None = Field(default=None, ge=1, le=5)
 
 

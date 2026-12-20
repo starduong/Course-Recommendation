@@ -36,7 +36,7 @@ def get_or_create(db: Session, user: M.User) -> M.LearnerProfile:
 
 
 def history(db: Session, user_id: int) -> list[tuple[str, str]]:
-    """Lịch sử dùng cho gợi ý: chỉ các lượt "đã học" (in_progress / completed); bỏ qua not_learned."""
+    """Lịch sử dùng cho gợi ý: chỉ các lượt "đã học" (completed); bỏ qua not_learned."""
     rows = db.execute(select(M.Course.course_key, M.Interaction.interaction_date)
                       .join(M.Course, M.Course.id == M.Interaction.course_id)
                       .where(M.Interaction.user_id == user_id,
@@ -59,7 +59,7 @@ def normalize_skill(raw: str | None) -> str | None:
 def knowledge_skills(db: Session, user_id: int) -> dict:
     """Knowledge & Skills = hợp các kỹ năng `ky_nang_dat_duoc` (cột courses.skills_text) của mọi khóa ĐÃ HỌC.
 
-    - "Đã học" = interactions.status ∈ LEARNED_STATUSES (in_progress, completed), cùng định nghĩa với lịch sử gợi ý.
+    - "Đã học" = interactions.status ∈ LEARNED_STATUSES (completed), cùng định nghĩa với lịch sử gợi ý.
     - Tách theo ';', chuẩn hóa, gộp trùng không phân biệt hoa thường (giữ cách viết gặp nhiều nhất).
     - Khóa có ky_nang_dat_duoc null / rỗng được đếm riêng, không sinh kỹ năng.
     """

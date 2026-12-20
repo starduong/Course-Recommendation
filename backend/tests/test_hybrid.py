@@ -92,6 +92,9 @@ def test_lambda_formula():
     assert np.isclose(formula(zm, 0, zs, zl, 50, 0.5)[0], 0.0)              # n = 0 → chỉ nội dung
     assert np.isclose(formula(zm, 50, zs, zl, 50, 0.5)[0], 0.5 * 2 + 0.5 * 0.0)
     assert np.isclose(formula(zm, 150, zs, zl, 50, 1.0)[0], 0.75 * 2 + 0.25 * 1)
+    # trần λmax: λ = λmax·n/(n+μ) → không vượt λmax dù n rất lớn; λmax = 1 giữ nguyên dạng gốc
+    assert np.isclose(lam(50, 50, 0.4), 0.2) and lam(1e9, 50, 0.4) <= 0.4 and np.isclose(lam(50, 50, 1.0), lam(50, 50))
+    assert np.isclose(formula(zm, 150, zs, zl, 50, 1.0, 0.4)[0], 0.3 * 2 + 0.7 * 1)
 
 
 def test_markov_counts_and_n():
@@ -154,9 +157,9 @@ def test_formula_and_contributions_consistency(eng):
     ctx = HybridContext(history=[(keys[0], "2024-01-01"), (keys[5], "2024-02-01")], cache_key="pytest")
     X = eng.compute(ctx)
     hyb = eng.mode_score(X, "hybrid")
-    l_ = X["n_u"] / (X["n_u"] + eng.B.mu)
+    l_ = eng.B.lam_max * X["n_u"] / (X["n_u"] + eng.B.mu)
     manual = l_ * X["Z"]["markov"] + (1 - l_) * (eng.B.beta * X["Z"]["semantic"] + (1 - eng.B.beta) * X["Z"]["lexical"])
-    assert np.allclose(hyb, manual, atol=1e-5) and X["cf_mode"] == "fold_in" and np.isclose(X["lambda"], l_)
+    assert np.allclose(hyb, manual, atol=1e-5) and np.isclose(X["lambda"], l_) and X["lambda"] <= eng.B.lam_max + 1e-9
     for mode in C.MODES:
         res = eng.recommend(ctx, k=5, mode=mode)
         assert len(res["items"]) == 5 and set(res["weights"]) == set(C.MODES[mode]["components"])
@@ -221,10 +224,12 @@ def test_why_one_sentence_per_filled_profile_field(eng, keys):
         kinds = [w["kind"] for w in it["why"]]
         assert sorted(k for k in kinds if k in ("field", "career", "interests")) == sorted(keys)
         assert kinds.count("prereq") == 1 and "popularity" not in kinds and "history" not in kinds
-        # câu Xếp hạng đứng đầu: công thức λ có số thật, thành phần cộng lại đúng bằng điểm, đúng hạng hiển thị
+        # câu Xếp hạng đứng đầu, mẫu gọn: "Điểm Hybrid = x; … → xếp #r" (không công thức chi tiết); thành phần trong
+        # evidence cộng lại đúng bằng điểm, đúng hạng hiển thị
         sc = it["why"][0]
         assert sc["kind"] == "score" and sc["evidence"]["final_rank"] == it["rank"]
-        assert sc["text"].startswith("Điểm Hybrid = λ·z_Markov") and f"xếp #{it['rank']}" in sc["text"]
+        assert sc["text"].startswith("Điểm Hybrid = ") and f"xếp #{it['rank']}" in sc["text"]
+        assert "λ" not in sc["text"] and "z:" not in sc["text"] and "bị loại" not in sc["text"]
         assert np.isclose(sum(sc["evidence"]["contribution"].values()), it["score"], atol=1e-3)
         for w in it["why"]:
             if w["kind"] in keys:
@@ -419,8 +424,8 @@ def test_history_same_day_keeps_input_order(eng):
 @needs_db
 @pytest.mark.parametrize("mode", list(C.MODES))
 def test_display_value_decreases_with_rank_in_every_mode(eng, mode):
-    """Con số hiển thị trên thẻ (điểm của chế độ) giảm dần theo #1, #2, …; câu Xếp hạng nêu cách tính và so sánh với
-    khóa liền kề, nên khi trình bày có thể nói "khóa #1 có điểm cao nhất"."""
+    """Con số hiển thị trên thẻ (điểm của chế độ) giảm dần theo #1, #2, …; câu Xếp hạng nêu điểm và so sánh với khóa
+    liền trên, nên khi trình bày có thể nói "khóa #1 có điểm cao nhất"."""
     from recsys.hybrid.engine import HybridContext
     keys = eng.B.course_ids
     ctx = HybridContext(history=[(keys[0], "2024-01-01"), (keys[5], "2024-02-01")], cache_key="pytest-dv")
@@ -436,3 +441,4 @@ def test_display_value_decreases_with_rank_in_every_mode(eng, mode):
         assert sc["text"].startswith("Điểm") and f"xếp #{it['rank']}" in sc["text"]
         assert it["display_value"]["text"] in sc["text"]
         assert ("cao nhất" in sc["text"]) == (it["rank"] == 1)
+        assert f"khóa #{it['rank'] + 1}" not in sc["text"] and "z-score" not in sc["text"]
