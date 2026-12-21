@@ -31,12 +31,17 @@ Hệ thống được xây dựng theo mô hình **client – server** gồm ba 
 | Môi trường    | Visual Studio Code, Windows 11                   | Phát triển và chạy thử                                                                                   |
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "secondaryColor": "#E0E7FF", "tertiaryColor": "#F1F5F9", "lineColor": "#475569", "textColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#FFFFFF", "clusterBorder": "#CBD5E1", "titleColor": "#0F172A", "actorBkg": "#DBEAFE", "actorBorder": "#2563EB", "actorTextColor": "#0F172A", "actorLineColor": "#94A3B8", "signalColor": "#334155", "signalTextColor": "#0F172A", "noteBkgColor": "#FEF3C7", "noteBorderColor": "#D97706", "noteTextColor": "#0F172A", "labelBoxBkgColor": "#E0E7FF", "labelBoxBorderColor": "#6366F1", "labelTextColor": "#0F172A", "loopTextColor": "#0F172A", "activationBkgColor": "#E0E7FF", "fontSize": "14px"}}}%%
 flowchart LR
-  U([Người dùng]) --> FE["Frontend<br/>React + TypeScript"]
-  FE -- "REST API + JWT" --> BE["Backend<br/>FastAPI"]
-  BE --> ENG["Recommendation Engine<br/>Markov + BGE-M3 + BM25 (công thức λ)"]
-  BE --> DB[("PostgreSQL + pgvector")]
-  ENG --> DB
+  subgraph BG1[" "]
+    direction LR
+    U([Người dùng]) --> FE["Frontend<br/>React + TypeScript"]
+    FE -- "REST API + JWT" --> BE["Backend<br/>FastAPI"]
+    BE --> ENG["Recommendation Engine<br/>Markov + BGE-M3 + BM25 (công thức λ)"]
+    BE --> DB[("PostgreSQL + pgvector")]
+    ENG --> DB
+  end
+  style BG1 fill:#FFFFFF,stroke:#CBD5E1,stroke-width:1px,color:#0F172A
 ```
 
 _Hình 0.1. Kiến trúc tổng quát của hệ thống_
@@ -177,61 +182,61 @@ CIP (_Classification of Instructional Programs_) là danh mục chương trình 
 | Deleted                 | Mã đã bỏ                                             |     7 |         0 |
 | **Tổng**                |                                                      | **2.325** | **2.143** |
 
-**Bảng 2.4. Số series và số ngành CIP 2020 theo 50 nhóm**
-
-| Nhóm | Tên nhóm (CIP 2020) | Series | Mã 6 chữ số | Chọn được |
-| :--: | ------------------- | -----: | ----------: | --------: |
-| `01` | Agricultural/Animal/Plant/Veterinary Science and Related Fields | 19 | 95 | 76 |
-| `03` | Natural Resources and Conservation | 6 | 24 | 24 |
-| `04` | Architecture and Related Services | 9 | 20 | 20 |
-| `05` | Area, Ethnic, Cultural, Gender, and Group Studies | 3 | 50 | 50 |
-| `09` | Communication, Journalism, and Related Programs | 6 | 27 | 27 |
-| `10` | Communications Technologies/Technicians and Support Services | 4 | 16 | 16 |
-| `11` | Computer and Information Sciences and Support Services | 11 | 35 | 35 |
-| `12` | Culinary, Entertainment, and Personal Services | 5 | 34 | 33 |
-| `13` | Education | 15 | 109 | 109 |
-| `14` | Engineering | 41 | 60 | 60 |
-| `15` | Engineering/Engineering-Related Technologies/Technicians | 19 | 79 | 77 |
-| `16` | Foreign Languages, Literatures, and Linguistics | 19 | 87 | 85 |
-| `19` | Family and Consumer Sciences/Human Sciences | 10 | 37 | 36 |
-| `21` | Reserved | 1 | 1 | 0 |
-| `22` | Legal Professions and Studies | 5 | 36 | 36 |
-| `23` | English Language and Literature/Letters | 4 | 13 | 13 |
-| `24` | Liberal Arts and Sciences, General Studies and Humanities | 1 | 4 | 4 |
-| `25` | Library Science | 3 | 6 | 6 |
-| `26` | Biological and Biomedical Sciences | 15 | 92 | 92 |
-| `27` | Mathematics and Statistics | 5 | 18 | 18 |
-| `28` | Military Science, Leadership and Operational Art | 8 | 25 | 24 |
-| `29` | Military Technologies and Applied Sciences | 6 | 29 | 28 |
-| `30` | Multi/Interdisciplinary Studies | 51 | 66 | 66 |
-| `31` | Parks, Recreation, Leisure, Fitness, and Kinesiology | 5 | 12 | 12 |
-| `32` | Basic Skills and Developmental/Remedial Education | 2 | 16 | 16 |
-| `33` | Citizenship Activities | 1 | 7 | 7 |
-| `34` | Health-Related Knowledge and Skills | 1 | 5 | 5 |
-| `35` | Interpersonal and Social Skills | 1 | 5 | 5 |
-| `36` | Leisure and Recreational Activities | 2 | 30 | 29 |
-| `37` | Personal Awareness and Self-Improvement | 1 | 7 | 7 |
-| `38` | Philosophy and Religious Studies | 4 | 17 | 16 |
-| `39` | Theology and Religious Vocations | 8 | 25 | 25 |
-| `40` | Physical Sciences | 9 | 45 | 45 |
-| `41` | Science Technologies/Technicians | 5 | 9 | 9 |
-| `42` | Psychology | 4 | 31 | 31 |
-| `43` | Homeland Security, Law Enforcement, Firefighting and Related Protective Services | 5 | 44 | 39 |
-| `44` | Public Administration and Social Service Professions | 6 | 17 | 16 |
-| `45` | Social Sciences | 15 | 41 | 40 |
-| `46` | Construction Trades | 7 | 26 | 26 |
-| `47` | Mechanic and Repair Technologies/Technicians | 8 | 44 | 44 |
-| `48` | Precision Production | 6 | 20 | 20 |
-| `49` | Transportation and Materials Moving | 4 | 20 | 20 |
-| `50` | Visual and Performing Arts | 11 | 69 | 69 |
-| `51` | Health Professions and Related Programs | 35 | 281 | 272 |
-| `52` | Business, Management, Marketing, and Related Support Services | 22 | 108 | 106 |
-| `53` | High School/Secondary Diplomas and Certificates | 2 | 10 | 10 |
-| `54` | History | 1 | 9 | 9 |
-| `55` | Reserved | 4 | 12 | 0 |
-| `60` | Health Professions Residency/Fellowship Programs | 9 | 261 | 254 |
-| `61` | Medical Residency/Fellowship Programs | 29 | 191 | 76 |
-| | **Tổng** | **473** | **2.325** | **2.143** |
+**Bảng 2.4. Số series và số ngành CIP 2020 theo 50 nhóm**
+
+| Nhóm | Tên nhóm (CIP 2020) | Series | Mã 6 chữ số | Chọn được |
+| :--: | ------------------- | -----: | ----------: | --------: |
+| `01` | Agricultural/Animal/Plant/Veterinary Science and Related Fields | 19 | 95 | 76 |
+| `03` | Natural Resources and Conservation | 6 | 24 | 24 |
+| `04` | Architecture and Related Services | 9 | 20 | 20 |
+| `05` | Area, Ethnic, Cultural, Gender, and Group Studies | 3 | 50 | 50 |
+| `09` | Communication, Journalism, and Related Programs | 6 | 27 | 27 |
+| `10` | Communications Technologies/Technicians and Support Services | 4 | 16 | 16 |
+| `11` | Computer and Information Sciences and Support Services | 11 | 35 | 35 |
+| `12` | Culinary, Entertainment, and Personal Services | 5 | 34 | 33 |
+| `13` | Education | 15 | 109 | 109 |
+| `14` | Engineering | 41 | 60 | 60 |
+| `15` | Engineering/Engineering-Related Technologies/Technicians | 19 | 79 | 77 |
+| `16` | Foreign Languages, Literatures, and Linguistics | 19 | 87 | 85 |
+| `19` | Family and Consumer Sciences/Human Sciences | 10 | 37 | 36 |
+| `21` | Reserved | 1 | 1 | 0 |
+| `22` | Legal Professions and Studies | 5 | 36 | 36 |
+| `23` | English Language and Literature/Letters | 4 | 13 | 13 |
+| `24` | Liberal Arts and Sciences, General Studies and Humanities | 1 | 4 | 4 |
+| `25` | Library Science | 3 | 6 | 6 |
+| `26` | Biological and Biomedical Sciences | 15 | 92 | 92 |
+| `27` | Mathematics and Statistics | 5 | 18 | 18 |
+| `28` | Military Science, Leadership and Operational Art | 8 | 25 | 24 |
+| `29` | Military Technologies and Applied Sciences | 6 | 29 | 28 |
+| `30` | Multi/Interdisciplinary Studies | 51 | 66 | 66 |
+| `31` | Parks, Recreation, Leisure, Fitness, and Kinesiology | 5 | 12 | 12 |
+| `32` | Basic Skills and Developmental/Remedial Education | 2 | 16 | 16 |
+| `33` | Citizenship Activities | 1 | 7 | 7 |
+| `34` | Health-Related Knowledge and Skills | 1 | 5 | 5 |
+| `35` | Interpersonal and Social Skills | 1 | 5 | 5 |
+| `36` | Leisure and Recreational Activities | 2 | 30 | 29 |
+| `37` | Personal Awareness and Self-Improvement | 1 | 7 | 7 |
+| `38` | Philosophy and Religious Studies | 4 | 17 | 16 |
+| `39` | Theology and Religious Vocations | 8 | 25 | 25 |
+| `40` | Physical Sciences | 9 | 45 | 45 |
+| `41` | Science Technologies/Technicians | 5 | 9 | 9 |
+| `42` | Psychology | 4 | 31 | 31 |
+| `43` | Homeland Security, Law Enforcement, Firefighting and Related Protective Services | 5 | 44 | 39 |
+| `44` | Public Administration and Social Service Professions | 6 | 17 | 16 |
+| `45` | Social Sciences | 15 | 41 | 40 |
+| `46` | Construction Trades | 7 | 26 | 26 |
+| `47` | Mechanic and Repair Technologies/Technicians | 8 | 44 | 44 |
+| `48` | Precision Production | 6 | 20 | 20 |
+| `49` | Transportation and Materials Moving | 4 | 20 | 20 |
+| `50` | Visual and Performing Arts | 11 | 69 | 69 |
+| `51` | Health Professions and Related Programs | 35 | 281 | 272 |
+| `52` | Business, Management, Marketing, and Related Support Services | 22 | 108 | 106 |
+| `53` | High School/Secondary Diplomas and Certificates | 2 | 10 | 10 |
+| `54` | History | 1 | 9 | 9 |
+| `55` | Reserved | 4 | 12 | 0 |
+| `60` | Health Professions Residency/Fellowship Programs | 9 | 261 | 254 |
+| `61` | Medical Residency/Fellowship Programs | 29 | 191 | 76 |
+| | **Tổng** | **473** | **2.325** | **2.143** |
 
 Nhóm có nhiều ngành chọn được nhất là `51` Health Professions (272), `60` Health Professions Residency (254), `13` Education (109) và `52` Business (106). Ngành gần với danh mục khóa học thường nằm ở `11` Computer and Information Sciences (35 ngành), `27` Mathematics and Statistics (18) và `30` Multi/Interdisciplinary Studies (66 ngành, có `30.7001` Data Science, General). Trong bộ dữ liệu, 2.294 hồ sơ có mã ngành, thuộc 39 mã CIP khác nhau.
 
@@ -255,34 +260,34 @@ O\*NET (_Occupational Information Network_) là cơ sở dữ liệu nghề nghi
 - Để tra mã từ chữ người học gõ, bảng `onet_alt_titles` có **58.575 chức danh** (sau khi bỏ trùng), gộp từ 54.269 tên gọi khác (_Job Titles_), tên ngắn (_Short Title_) và 8.189 chức danh thực tế (_Sample of Reported Titles_). Cả 1.016 nghề đều có chức danh tra cứu.
 - O\*NET 31.0 còn 18.838 nhiệm vụ (_Task Statements_) và 31.821 phần mềm, công cụ (_Software Skills_); ứng dụng không dùng hai phần này.
 
-**Bảng 2.6. Số nghề O\*NET-SOC theo 23 nhóm nghề lớn SOC 2018**
-
-| Nhóm lớn | Tên nhóm (SOC 2018) | Nghề gốc (`.00`) | Nghề con (`.01`, `.02`…) | Tổng nghề |
-| :------: | ------------------- | ---------------: | -----------------------: | --------: |
-| `11-0000` | Management Occupations | 38 | 21 | 59 |
-| `13-0000` | Business and Financial Operations Occupations | 35 | 15 | 50 |
-| `15-0000` | Computer and Mathematical Occupations | 21 | 17 | 38 |
-| `17-0000` | Architecture and Engineering Occupations | 36 | 23 | 59 |
-| `19-0000` | Life, Physical, and Social Science Occupations | 48 | 18 | 66 |
-| `21-0000` | Community and Social Service Occupations | 18 | 0 | 18 |
-| `23-0000` | Legal Occupations | 8 | 0 | 8 |
-| `25-0000` | Educational Instruction and Library Occupations | 67 | 1 | 68 |
-| `27-0000` | Arts, Design, Entertainment, Sports, and Media Occupations | 41 | 4 | 45 |
-| `29-0000` | Healthcare Practitioners and Technical Occupations | 72 | 24 | 96 |
-| `31-0000` | Healthcare Support Occupations | 18 | 2 | 20 |
-| `33-0000` | Protective Service Occupations | 24 | 4 | 28 |
-| `35-0000` | Food Preparation and Serving Related Occupations | 17 | 1 | 18 |
-| `37-0000` | Building and Grounds Cleaning and Maintenance Occupations | 10 | 0 | 10 |
-| `39-0000` | Personal Care and Service Occupations | 33 | 1 | 34 |
-| `41-0000` | Sales and Related Occupations | 22 | 1 | 23 |
-| `43-0000` | Office and Administrative Support Occupations | 54 | 1 | 55 |
-| `45-0000` | Farming, Fishing, and Forestry Occupations | 14 | 0 | 14 |
-| `47-0000` | Construction and Extraction Occupations | 61 | 4 | 65 |
-| `49-0000` | Installation, Maintenance, and Repair Occupations | 51 | 1 | 52 |
-| `51-0000` | Production Occupations | 107 | 7 | 114 |
-| `53-0000` | Transportation and Material Moving Occupations | 53 | 4 | 57 |
-| `55-0000` | Military Specific Occupations | 19 | 0 | 19 |
-| | **Tổng** | **867** | **149** | **1.016** |
+**Bảng 2.6. Số nghề O\*NET-SOC theo 23 nhóm nghề lớn SOC 2018**
+
+| Nhóm lớn | Tên nhóm (SOC 2018) | Nghề gốc (`.00`) | Nghề con (`.01`, `.02`…) | Tổng nghề |
+| :------: | ------------------- | ---------------: | -----------------------: | --------: |
+| `11-0000` | Management Occupations | 38 | 21 | 59 |
+| `13-0000` | Business and Financial Operations Occupations | 35 | 15 | 50 |
+| `15-0000` | Computer and Mathematical Occupations | 21 | 17 | 38 |
+| `17-0000` | Architecture and Engineering Occupations | 36 | 23 | 59 |
+| `19-0000` | Life, Physical, and Social Science Occupations | 48 | 18 | 66 |
+| `21-0000` | Community and Social Service Occupations | 18 | 0 | 18 |
+| `23-0000` | Legal Occupations | 8 | 0 | 8 |
+| `25-0000` | Educational Instruction and Library Occupations | 67 | 1 | 68 |
+| `27-0000` | Arts, Design, Entertainment, Sports, and Media Occupations | 41 | 4 | 45 |
+| `29-0000` | Healthcare Practitioners and Technical Occupations | 72 | 24 | 96 |
+| `31-0000` | Healthcare Support Occupations | 18 | 2 | 20 |
+| `33-0000` | Protective Service Occupations | 24 | 4 | 28 |
+| `35-0000` | Food Preparation and Serving Related Occupations | 17 | 1 | 18 |
+| `37-0000` | Building and Grounds Cleaning and Maintenance Occupations | 10 | 0 | 10 |
+| `39-0000` | Personal Care and Service Occupations | 33 | 1 | 34 |
+| `41-0000` | Sales and Related Occupations | 22 | 1 | 23 |
+| `43-0000` | Office and Administrative Support Occupations | 54 | 1 | 55 |
+| `45-0000` | Farming, Fishing, and Forestry Occupations | 14 | 0 | 14 |
+| `47-0000` | Construction and Extraction Occupations | 61 | 4 | 65 |
+| `49-0000` | Installation, Maintenance, and Repair Occupations | 51 | 1 | 52 |
+| `51-0000` | Production Occupations | 107 | 7 | 114 |
+| `53-0000` | Transportation and Material Moving Occupations | 53 | 4 | 57 |
+| `55-0000` | Military Specific Occupations | 19 | 0 | 19 |
+| | **Tổng** | **867** | **149** | **1.016** |
 
 Nhóm có nhiều nghề nhất là `51-0000` Production (114), `29-0000` Healthcare Practitioners (96) và `25-0000` Educational Instruction and Library (68). Nhóm `15-0000` Computer and Mathematical Occupations có 38 nghề (21 nghề gốc, 17 nghề con). Trong bộ dữ liệu, 2.213 hồ sơ có mã nghề, thuộc 41 nghề O\*NET khác nhau.
 
@@ -326,6 +331,7 @@ _Hình 2.2. Trang Learning History: danh sách khóa đã học_
 Dữ liệu được lưu trong **PostgreSQL 17** với tiện ích **pgvector**. Hệ thống lưu vector trực tiếp cạnh dữ liệu quan hệ, không cần một cơ sở dữ liệu vector riêng.
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "fontSize": "13px", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "lineColor": "#64748B", "textColor": "#0F172A", "tertiaryColor": "#FFFFFF", "relationLabelBackground": "#FFFFFF", "relationLabelColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "attributeBackgroundColorOdd": "#FFFFFF", "attributeBackgroundColorEven": "#F1F5F9"}, "themeCSS": "& { background-color: #FFFFFF !important; border: 1px solid #CBD5E1; border-radius: 6px; } .labelBkg { background-color: #FFFFFF !important; } .relationshipLabelBox { opacity: 1 !important; }"}}%%
 erDiagram
   users ||--o| learner_profiles : "1 hồ sơ"
   users ||--o{ interactions : "lịch sử học"
@@ -381,17 +387,22 @@ Hai bảng quản lý mô hình:
 ### 3.1. Tổng quan luồng
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "secondaryColor": "#E0E7FF", "tertiaryColor": "#F1F5F9", "lineColor": "#475569", "textColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#FFFFFF", "clusterBorder": "#CBD5E1", "titleColor": "#0F172A", "actorBkg": "#DBEAFE", "actorBorder": "#2563EB", "actorTextColor": "#0F172A", "actorLineColor": "#94A3B8", "signalColor": "#334155", "signalTextColor": "#0F172A", "noteBkgColor": "#FEF3C7", "noteBorderColor": "#D97706", "noteTextColor": "#0F172A", "labelBoxBkgColor": "#E0E7FF", "labelBoxBorderColor": "#6366F1", "labelTextColor": "#0F172A", "loopTextColor": "#0F172A", "activationBkgColor": "#E0E7FF", "fontSize": "14px"}}}%%
 flowchart TD
-  A["Người học mở trang Recommendations"] --> B["Đọc dữ liệu người học<br/>lịch sử đã học + 3 chunk hồ sơ"]
-  B --> C1["Markov bậc 1<br/>xác suất học tiếp sau các khóa đã học"]
-  B --> C2["Từ vựng BM25<br/>54 ô so khớp → XGBoost"]
-  B --> C3["Ngữ nghĩa BGE-M3<br/>54 ô so khớp → XGBoost"]
-  C1 --> D["Chuẩn hóa z-score theo từng người<br/>công thức λ: λ·z_Markov + (1−λ)·[β·z_BGE-M3 + (1−β)·z_BM25]"]
-  C2 --> D
-  C3 --> D
-  D --> E["Xếp hạng mọi khóa chưa học (≈ 4.100 khóa)"]
-  E --> F["Loại khóa chưa đủ điều kiện<br/>chuỗi khóa · kỹ năng đầu vào · ẩn · trùng tên"]
-  F --> G["Top-K giữ nguyên thứ tự điểm<br/>+ bằng chứng giải thích"]
+  subgraph BG3[" "]
+    direction TB
+    A["Người học mở trang Recommendations"] --> B["Đọc dữ liệu người học<br/>lịch sử đã học + 3 chunk hồ sơ"]
+    B --> C1["Markov bậc 1<br/>xác suất học tiếp sau các khóa đã học"]
+    B --> C2["Từ vựng BM25<br/>54 ô so khớp → XGBoost"]
+    B --> C3["Ngữ nghĩa BGE-M3<br/>54 ô so khớp → XGBoost"]
+    C1 --> D["Chuẩn hóa z-score theo từng người<br/>công thức λ: λ·z_Markov + (1−λ)·[β·z_BGE-M3 + (1−β)·z_BM25]"]
+    C2 --> D
+    C3 --> D
+    D --> E["Xếp hạng mọi khóa chưa học (≈ 4.100 khóa)"]
+    E --> F["Loại khóa chưa đủ điều kiện<br/>chuỗi khóa · kỹ năng đầu vào · ẩn · trùng tên"]
+    F --> G["Top-K giữ nguyên thứ tự điểm<br/>+ bằng chứng giải thích"]
+  end
+  style BG3 fill:#FFFFFF,stroke:#CBD5E1,stroke-width:1px,color:#0F172A
 ```
 
 _Hình 3.1. Luồng xử lý một yêu cầu gợi ý (chế độ Hybrid)_

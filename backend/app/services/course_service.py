@@ -69,10 +69,13 @@ def detail(db: Session, course_id: int, user: M.User | None) -> dict:
         raise NotFound("khóa học")
     saved, status = user_course_state(db, user.id if user else None)
     d = card(c, saved, status)
-    rating_user = None
+    rating_user = history_source = None
     if user:
-        rating_user = db.scalar(select(M.Interaction.rating).where(M.Interaction.user_id == user.id,
-                                                                   M.Interaction.course_id == c.id))
+        # nguồn của bản ghi lịch sử: giao diện chỉ cho xóa bản ghi tạo trên web (lịch sử gốc → Not Learned)
+        row = db.execute(select(M.Interaction.rating, M.Interaction.source).where(
+            M.Interaction.user_id == user.id, M.Interaction.course_id == c.id)).one_or_none()
+        if row is not None:
+            rating_user, history_source = row
     series_courses, pred = [], None
     if c.series:
         sc = db.scalars(select(M.Course).where(M.Course.series == c.series).order_by(M.Course.series_order)).all()
@@ -86,7 +89,7 @@ def detail(db: Session, course_id: int, user: M.User | None) -> dict:
         "required_skills": split_list(c.required_skills_text), "recommended_background": c.recommended_background,
         "prerequisite_raw": c.prerequisite_raw, "prerequisite_source": c.prerequisite_source,
         "instructors": c.instructors, "language": c.language, "review_count": c.review_count,
-        "in_specialization": c.in_specialization, "rating_user": rating_user, "predecessor": pred,
+        "in_specialization": c.in_specialization, "rating_user": rating_user, "history_source": history_source, "predecessor": pred,
         "series_courses": series_courses,
         "modules": _modules(c.content),
     })

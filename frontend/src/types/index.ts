@@ -151,6 +151,8 @@ export interface CourseDetail extends CourseCard {
   review_count: number | null
   in_specialization: boolean
   rating_user: number | null
+  /** Nguồn bản ghi lịch sử của người dùng với khóa này: chỉ bản ghi 'web' xóa được. */
+  history_source: 'dataset' | 'web' | null
   predecessor: CourseCard | null
   series_courses: CourseCard[]
   modules: CourseModule[]

@@ -51,13 +51,18 @@ vào bị loại; các khóa còn lại giữ nguyên thứ tự điểm.
 - μ, β, λmax được chọn trên tập validation.
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "secondaryColor": "#E0E7FF", "tertiaryColor": "#F1F5F9", "lineColor": "#475569", "textColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#FFFFFF", "clusterBorder": "#CBD5E1", "titleColor": "#0F172A", "actorBkg": "#DBEAFE", "actorBorder": "#2563EB", "actorTextColor": "#0F172A", "actorLineColor": "#94A3B8", "signalColor": "#334155", "signalTextColor": "#0F172A", "noteBkgColor": "#FEF3C7", "noteBorderColor": "#D97706", "noteTextColor": "#0F172A", "labelBoxBkgColor": "#E0E7FF", "labelBoxBorderColor": "#6366F1", "labelTextColor": "#0F172A", "loopTextColor": "#0F172A", "activationBkgColor": "#E0E7FF", "fontSize": "14px"}}}%%
 flowchart LR
-  UP["Hồ sơ<br/>ngành · nghề · sở thích"] --> LEX & SEM
-  LH["Lịch sử học"] --> MK & LEX & SEM
-  MK["Markov bậc 1<br/>đếm từ bảng interactions"] --> F
-  LEX["BM25 · 54 ô<br/>XGBoost LambdaMART"] --> F
-  SEM["BGE-M3 · 54 ô<br/>XGBoost LambdaMART"] --> F
-  F["Công thức λ"] --> RR["Lọc điều kiện<br/>chuỗi · kỹ năng đầu vào"] --> TOP["Top-K + giải thích"]
+  subgraph BG1[" "]
+    direction LR
+    UP["Hồ sơ<br/>ngành · nghề · sở thích"] --> LEX & SEM
+    LH["Lịch sử học"] --> MK & LEX & SEM
+    MK["Markov bậc 1<br/>đếm từ bảng interactions"] --> F
+    LEX["BM25 · 54 ô<br/>XGBoost LambdaMART"] --> F
+    SEM["BGE-M3 · 54 ô<br/>XGBoost LambdaMART"] --> F
+    F["Công thức λ"] --> RR["Lọc điều kiện<br/>chuỗi · kỹ năng đầu vào"] --> TOP["Top-K + giải thích"]
+  end
+  style BG1 fill:#FFFFFF,stroke:#CBD5E1,stroke-width:1px,color:#0F172A
 ```
 
 | Thành phần | Cách tính |
@@ -243,4 +248,5 @@ Thứ tự đọc từ tổng quát đến chi tiết:
 | 9 | [TAXONOMY.md](docs/TAXONOMY.md) | Chuẩn hóa ngành (CIP 2020) và nghề (O\*NET-SOC) |
 | 10 | [TESTING.md](docs/TESTING.md) | Test tự động, kiểm thử thủ công, đánh giá offline |
 | 11 | [DEMO.md](docs/DEMO.md) | Kịch bản trình diễn |
+| 12 | [THUYET_TRINH.md](docs/report/THUYET_TRINH.md) | Bài thuyết trình 10 phút: lời nói, slide, demo |
 

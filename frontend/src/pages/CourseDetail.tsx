@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, BarChart2, Check, ChevronDown, Clock, Layers, Star, Trash2 } from 'lucide-react'
+import { ArrowLeft, BarChart2, Check, ChevronDown, CircleSlash, Clock, Layers, Star, Trash2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { CourseThumb, DomainChip, PartnerMark } from '@/components/visual'
 import { api } from '@/api/endpoints'
@@ -37,7 +37,11 @@ export default function CourseDetail() {
             <StatusBadge status={c.status} />
             <Stars value={c.rating_user} onChange={(r) => update.mutate({ id: c.id, rating: r })} />
           </div>}
-          {c.status && <Menu items={[{ label: 'Remove from history', icon: <Trash2 />, danger: true, onClick: () => remove.mutate(c.id) }]} />}
+          {c.status && <Menu items={[
+            // Lịch sử gốc của bộ dữ liệu không xóa được (API trả 409) → chỉ cho đánh dấu Not Learned
+            { label: 'Mark as Not Learned', icon: <CircleSlash />, onClick: () => update.mutate({ id: c.id, status: 'not_learned' }) },
+            { label: 'Remove from history', icon: <Trash2 />, danger: true, hidden: c.history_source !== 'web', onClick: () => remove.mutate(c.id) },
+          ]} />}
         </div>
         <p className="mt-3 text-[13px] tnum text-slate-600"><b className="font-bold text-ink">{fmt.compact(c.enrollment_count)}</b> already enrolled<span className="text-slate-400" title="Learners in dataset"> · {fmt.num(c.learners_in_data)} in dataset</span></p>
         </div>

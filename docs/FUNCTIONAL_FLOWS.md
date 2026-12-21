@@ -324,7 +324,7 @@ sequenceDiagram
 | `sort` | `popular` (số người học trong dữ liệu, mặc định), `rating`, `enrollment`, `duration_asc`, `title`. Bằng nhau thì theo `id` |
 | `page`, `page_size` | Mặc định 12 khóa / trang, tối đa 60 |
 
-**Trang chi tiết (`GET /api/courses/{id}`)** trả thêm: nội dung tách thành từng module, mục tiêu học, kỹ năng đạt được, kỹ năng yêu cầu, các khóa cùng chuỗi theo thứ tự, khóa liền trước (khi khóa nằm giữa chuỗi), trạng thái và đánh giá sao của người dùng.
+**Trang chi tiết (`GET /api/courses/{id}`)** trả thêm: nội dung tách thành từng module, mục tiêu học, kỹ năng đạt được, kỹ năng yêu cầu, các khóa cùng chuỗi theo thứ tự, khóa liền trước (khi khóa nằm giữa chuỗi), trạng thái, đánh giá sao và nguồn bản ghi lịch sử (`history_source`: `dataset`, `web` hoặc rỗng) của người dùng.
 
 **Lưu ý:**
 
@@ -368,9 +368,9 @@ flowchart LR
 |---|---|---|---|---|
 | **Completed** | Nút trên trang chi tiết khóa (khi khóa chưa học) | `POST /api/me/courses {course_id}` | Chưa có dòng → INSERT `status = completed`, `source = web`, ngày = hôm nay. Đã có dòng (`not_learned`) → chỉ đổi `status`, **giữ ngày gốc** | `complete` |
 | **Chấm sao** | Trang chi tiết khóa (khi đã học) | `PATCH /api/me/courses/{id} {rating}` | Cập nhật `rating` 1–5 | Theo trạng thái hiện tại |
-| **Mark as Not Learned** | Menu trên `/history` | `PATCH /api/me/courses/{id} {status: not_learned}` | Đổi `status`, giữ nguyên dòng | `mark_not_learned` |
+| **Mark as Not Learned** | Menu trên `/history` và trên trang chi tiết khóa | `PATCH /api/me/courses/{id} {status: not_learned}` | Đổi `status`, giữ nguyên dòng | `mark_not_learned` |
 | **Mark completed** | Menu trên `/history` (dòng `not_learned`) | `PATCH /api/me/courses/{id} {status: completed}` | Đổi `status` | `complete` |
-| **Remove** | Menu trên `/history` (chỉ hiện với dòng `source = web`), menu trên trang chi tiết | `DELETE /api/me/courses/{id}` | `source = web` → xóa dòng. `source = dataset` → `409 dataset_history` | `unenroll` |
+| **Remove** | Menu trên `/history` và trên trang chi tiết khóa, **chỉ hiện với dòng `source = web`** (trang chi tiết biết nguồn qua trường `history_source`) | `DELETE /api/me/courses/{id}` | `source = web` → xóa dòng. `source = dataset` → `409 dataset_history` | `unenroll` |
 
 **Lỗi:** khóa không tồn tại hoặc bị ẩn → `404`; ngày học ở tương lai → `422`; xóa lịch sử gốc của bộ dữ liệu → `409 dataset_history` (dùng *Not Learned* thay cho xóa).
 

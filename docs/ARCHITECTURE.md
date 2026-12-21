@@ -32,38 +32,43 @@ Sau đó hệ thống lọc khóa không đủ điều kiện (đã học, bị 
 ## 2. Sơ đồ thành phần
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "secondaryColor": "#E0E7FF", "tertiaryColor": "#F1F5F9", "lineColor": "#475569", "textColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#FFFFFF", "clusterBorder": "#CBD5E1", "titleColor": "#0F172A", "actorBkg": "#DBEAFE", "actorBorder": "#2563EB", "actorTextColor": "#0F172A", "actorLineColor": "#94A3B8", "signalColor": "#334155", "signalTextColor": "#0F172A", "noteBkgColor": "#FEF3C7", "noteBorderColor": "#D97706", "noteTextColor": "#0F172A", "labelBoxBkgColor": "#E0E7FF", "labelBoxBorderColor": "#6366F1", "labelTextColor": "#0F172A", "loopTextColor": "#0F172A", "activationBkgColor": "#E0E7FF", "fontSize": "14px"}}}%%
 flowchart LR
-  subgraph FE["Frontend · React + TypeScript (Vite, :5173)"]
-    P["Pages<br/>Courses · Profile · Recommendations<br/>History · Admin"]
-    Q["TanStack Query + axios<br/>(JWT trong header)"]
-    P --> Q
+  subgraph BG1[" "]
+    direction LR
+    subgraph FE["Frontend · React + TypeScript (Vite, :5173)"]
+      P["Pages<br/>Courses · Profile · Recommendations<br/>History · Admin"]
+      Q["TanStack Query + axios<br/>(JWT trong header)"]
+      P --> Q
+    end
+
+    subgraph BE["Backend · FastAPI (:8000)"]
+      R["api/routes<br/>auth · learner · catalog · admin"]
+      S["services<br/>profile · interaction · course<br/>recommendation · hybrid · taxonomy · admin"]
+      E["recsys/hybrid<br/>HybridEngine"]
+      ENC["BGE-M3 encoder<br/>(sentence-transformers, CPU)"]
+      R --> S --> E
+      S --> ENC
+      E --> ENC
+    end
+
+    subgraph DB["PostgreSQL 17 + pgvector"]
+      T1[("Người học, lịch sử,<br/>nhật ký")]
+      T2[("Khóa học, kỹ năng,<br/>danh mục CIP / O*NET")]
+      T3[("Chunk, vector, BM25,<br/>phiên bản mô hình")]
+    end
+
+    ART[["artifacts/hybrid/&lt;version&gt;<br/>xgb_lexical.json · xgb_semantic.json"]]
+    OFF["scripts/ (offline)<br/>import · encode · build · publish"]
+
+    Q -- "REST /api/*" --> R
+    S -- "SQLAlchemy 2 · psycopg 3" --> DB
+    E -- "nạp một lần / phiên bản" --> T3
+    E -- "kiểm sha256" --> ART
+    OFF --> DB
+    OFF --> ART
   end
-
-  subgraph BE["Backend · FastAPI (:8000)"]
-    R["api/routes<br/>auth · learner · catalog · admin"]
-    S["services<br/>profile · interaction · course<br/>recommendation · hybrid · taxonomy · admin"]
-    E["recsys/hybrid<br/>HybridEngine"]
-    ENC["BGE-M3 encoder<br/>(sentence-transformers, CPU)"]
-    R --> S --> E
-    S --> ENC
-    E --> ENC
-  end
-
-  subgraph DB["PostgreSQL 17 + pgvector"]
-    T1[("Người học, lịch sử,<br/>nhật ký")]
-    T2[("Khóa học, kỹ năng,<br/>danh mục CIP / O*NET")]
-    T3[("Chunk, vector, BM25,<br/>phiên bản mô hình")]
-  end
-
-  ART[["artifacts/hybrid/&lt;version&gt;<br/>xgb_lexical.json · xgb_semantic.json"]]
-  OFF["scripts/ (offline)<br/>import · encode · build · publish"]
-
-  Q -- "REST /api/*" --> R
-  S -- "SQLAlchemy 2 · psycopg 3" --> DB
-  E -- "nạp một lần / phiên bản" --> T3
-  E -- "kiểm sha256" --> ART
-  OFF --> DB
-  OFF --> ART
+  style BG1 fill:#FFFFFF,stroke:#CBD5E1,stroke-width:1px,color:#0F172A
 ```
 
 ## 3. Các lớp
@@ -148,14 +153,19 @@ Thứ tự chạy đầy đủ nằm trong [README](../README.md#xây-dựng-d�
 ## 4. Vòng đời mô hình
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "secondaryColor": "#E0E7FF", "tertiaryColor": "#F1F5F9", "lineColor": "#475569", "textColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#FFFFFF", "clusterBorder": "#CBD5E1", "titleColor": "#0F172A", "actorBkg": "#DBEAFE", "actorBorder": "#2563EB", "actorTextColor": "#0F172A", "actorLineColor": "#94A3B8", "signalColor": "#334155", "signalTextColor": "#0F172A", "noteBkgColor": "#FEF3C7", "noteBorderColor": "#D97706", "noteTextColor": "#0F172A", "labelBoxBkgColor": "#E0E7FF", "labelBoxBorderColor": "#6366F1", "labelTextColor": "#0F172A", "loopTextColor": "#0F172A", "activationBkgColor": "#E0E7FF", "fontSize": "14px"}}}%%
 flowchart LR
-  A["data_Final_can_bang<br/>20.544 người · 278 khóa"] -->|build_hybrid| B["Chọn k1/b BM25, cách gộp ô,<br/>XGBoost, μ · β · λmax trên val<br/>đo trên test"]
-  B -->|"logs/hybrid_eval_&lt;ts&gt;.pkl"| C["extend_hybrid_catalog"]
-  C -->|"một giao dịch"| D[("rec_model_versions (is_active)<br/>chunk · vector · BM25 · 54 ô")]
-  C --> E[["artifacts/hybrid/&lt;version&gt;"]]
-  D --> F["HybridRuntime<br/>(backend)"]
-  E --> F
-  G[("interactions")] -->|"đếm lại khi có lượt học mới"| F
+  subgraph BG2[" "]
+    direction LR
+    A["data_Final_can_bang<br/>20.544 người · 278 khóa"] -->|build_hybrid| B["Chọn k1/b BM25, cách gộp ô,<br/>XGBoost, μ · β · λmax trên val<br/>đo trên test"]
+    B -->|"logs/hybrid_eval_&lt;ts&gt;.pkl"| C["extend_hybrid_catalog"]
+    C -->|"một giao dịch"| D[("rec_model_versions (is_active)<br/>chunk · vector · BM25 · 54 ô")]
+    C --> E[["artifacts/hybrid/&lt;version&gt;"]]
+    D --> F["HybridRuntime<br/>(backend)"]
+    E --> F
+    G[("interactions")] -->|"đếm lại khi có lượt học mới"| F
+  end
+  style BG2 fill:#FFFFFF,stroke:#CBD5E1,stroke-width:1px,color:#0F172A
 ```
 
 - **Huấn luyện** (`build_hybrid`) dùng giao thức leave-last-out trên tập đánh giá. Mọi tham số chọn trên tập val, số liệu báo cáo trên tập test.

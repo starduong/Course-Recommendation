@@ -134,7 +134,18 @@ def test_dataset_history_cannot_be_deleted(client):
     t = client.post("/api/auth/demo-login", json={"user_id": acc["user_id"]}).json()["access_token"]
     h = {"Authorization": f"Bearer {t}"}
     cid = client.get("/api/me/courses", headers=h).json()[0]["course"]["id"]
+    # trang chi tiết biết nguồn bản ghi → giao diện ẩn "Remove from history" với lịch sử gốc
+    assert client.get(f"/api/courses/{cid}", headers=h).json()["history_source"] == "dataset"
     assert client.delete(f"/api/me/courses/{cid}", headers=h).status_code == 409
+
+
+def test_web_history_source_and_delete(client):
+    h = _register(client)
+    assert client.get("/api/courses/1", headers=h).json()["history_source"] is None      # chưa có bản ghi
+    assert client.post("/api/me/courses", headers=h, json={"course_id": 1}).status_code == 201
+    assert client.get("/api/courses/1", headers=h).json()["history_source"] == "web"
+    assert client.delete("/api/me/courses/1", headers=h).status_code == 204
+    assert client.get("/api/courses/1", headers=h).json()["history_source"] is None
 
 
 def test_presets_and_bad_preset(client):
