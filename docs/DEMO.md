@@ -98,7 +98,7 @@ Science*). Thử với các hồ sơ Tài chính, Marketing, Điều dưỡng th
   **chưa đo** trên 4.114 khóa vì 57.968 người học bổ sung không có hồ sơ để đánh giá thành phần nội dung.
 - XGBoost học trên 278 khóa rồi phục vụ 4.114 khóa: giả định là quan hệ “độ tương đồng → mức phù hợp” giữ nguyên khi đổi
   danh mục.
-- Chi tiết kỹ thuật của việc mở rộng: [CATALOG_4K.md](CATALOG_4K.md), [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md).
+- Chi tiết kỹ thuật: [DATABASE.md](DATABASE.md) §7 (nguồn dữ liệu), [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) §6 (phục vụ 4.114 khóa).
 
 ## Chuẩn bị
 

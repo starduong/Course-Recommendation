@@ -11,8 +11,6 @@ uvicorn[standard]>=0.29
 sqlalchemy>=2.0
 psycopg[binary]>=3.2      # driver PostgreSQL
 pgvector>=0.3             # kiểu vector cho SQLAlchemy
-google-genai>=1.0        # Gemini – tầng diễn đạt giải thích (tùy chọn, tắt bằng LLM_EXPLAIN_ENABLED=false)
-# pyodbc>=5.0             # chỉ cần khi chạy scripts/migrate_from_mssql.py (chuyển dữ liệu từ SQL Server cũ)
 pydantic>=2.6
 pydantic-settings>=2.2
 email-validator>=2.1

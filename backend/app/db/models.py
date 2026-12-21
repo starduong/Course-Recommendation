@@ -288,7 +288,7 @@ class RecommendationItem(Base):
     components: Mapped[dict] = mapped_column(JSONB, nullable=False)  # đóng góp (trọng số × z) của từng thành phần
 
 
-# ====================================================================== lưu trữ vector cho mô hình lai (docs/VECTOR_DB.md)
+# ====================================================================== lưu trữ vector cho mô hình lai (docs/DATABASE.md §5–6)
 # Phương pháp: lai công thức λ · Markov + từ vựng BM25 + ngữ nghĩa BGE-M3 (BaoCao54_Final_can_bang.ipynb, mục 3b). Mỗi KEY
 # của khóa học / hồ sơ là một CHUNK riêng (chỉ giữ giá trị), mã hóa riêng → so chunk × chunk (36 ô lịch sử + 18 ô hồ sơ),
 # ghép 54 ô bằng XGBoost LambdaMART.

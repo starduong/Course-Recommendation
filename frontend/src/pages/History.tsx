@@ -36,7 +36,6 @@ function CoursesTab() {
                 <th className="px-5 py-2.5 font-medium">Course</th>
                 <th className="px-3 py-2.5 font-medium">Rating</th>
                 <th className="px-3 py-2.5 font-medium">Date</th>
-                <th className="px-3 py-2.5 font-medium">Source</th>
                 <th className="w-12 px-3 py-2.5" />
               </tr>
             </thead>
@@ -49,7 +48,6 @@ function CoursesTab() {
                   </td>
                   <td className="px-3 py-3">{m.rating ? <span className="inline-flex items-center gap-1 text-[13px] tnum text-slate-600"><Star className="h-3 w-3 fill-amber-400 text-amber-400" />{m.rating}</span> : <span className="text-slate-300">—</span>}</td>
                   <td className="px-3 py-3 text-[13px] tnum text-slate-500">{fmt.date(m.date)}</td>
-                  <td className="px-3 py-3 text-[13px] text-slate-500">{m.source === 'dataset' ? 'Dataset' : 'Web'}</td>
                   <td className="px-3 py-3 text-right">
                     <Menu items={[
                       { label: 'Mark completed', icon: <CheckCircle2 />, hidden: m.status === 'completed', onClick: () => update.mutate({ id: m.course.id, status: 'completed' }) },

@@ -598,7 +598,7 @@ Các tình huống khác đã chạy trên engine thật bằng cách tách hồ
 
 ## 11. Câu Xếp hạng: vì sao khóa đứng hạng này
 
-Hàm `_why_score`. Câu này đứng **đầu** panel trên mọi khóa, ở **mọi chế độ** (Hybrid, CF, Markov, Lexical, Semantic).
+Hàm `_why_score`. Câu này đứng **đầu** panel trên mọi khóa, ở **mọi chế độ** (Hybrid, Markov, Lexical, Semantic).
 Với tài khoản trống, câu có dạng Phổ biến (mục 9). Câu trả lời đúng một câu hỏi: *vì sao khóa này đứng hạng #r?*
 
 **Quy tắc xếp hạng (từ 13/12/2026): hạng hiển thị = thứ tự điểm giảm dần.** Luật chỉ **loại** khóa không đủ điều kiện,
@@ -656,7 +656,6 @@ sách) thì phần nội dung quyết định thứ tự.
 
 **Trường hợp đặc biệt** (câu ghi rõ):
 
-- *CF, khóa chưa có trong mô hình NCF*: "Khóa chưa có trong mô hình NCF nên nhận điểm sàn …".
 - *Chế độ đơn không có tín hiệu* (vd. Markov khi chưa học khóa nào): sd ≈ 0, mọi điểm = 0, câu ghi "Điểm … = 0 cho mọi
   khóa …, nên thứ tự do số lượt học quyết định".
 
@@ -723,8 +722,8 @@ Thẻ gợi ý hiện con số quyết định hạng ngay dưới vòng `#r`:
 | Có hồ sơ hoặc lịch sử | `score` | `23.89` / `score` | điểm của chế độ đang xem |
 | Tài khoản trống | `learners` | `2,650` / `learners` | số lượt học |
 
-Đổi chế độ (tab Hybrid / CF / Markov / Lexical / Semantic) thì con số đổi theo điểm của chế độ đó, và danh sách vẫn giảm
-dần (test `test_display_value_decreases_with_rank_in_every_mode`, chạy cả 5 chế độ).
+Đổi chế độ (tab Hybrid / Markov / Lexical / Semantic) thì con số đổi theo điểm của chế độ đó, và danh sách vẫn giảm
+dần (test `test_display_value_decreases_with_rank_in_every_mode`, chạy cả 4 chế độ).
 
 ### 11.5 Câu Xếp hạng và các câu còn lại
 
@@ -773,7 +772,7 @@ Các trường dưới đây vẫn được trả về để phân tích và ki�
 | Trường | Nội dung |
 |---|---|
 | `components` | Từng thành phần: trọng số, điểm thô, z, `contribution = trọng số × z`. Tổng contribution = `score` (`test_formula_and_contributions_consistency`). |
-| `reasons[]` | Bằng chứng mức mô hình: câu Markov, các ô 54 có giá trị SHAP dương lớn nhất (TreeSHAP của XGBoost, cộng lại đúng bằng đầu ra XGBoost), láng giềng NCF ở chế độ CF. `scripts/manual_rec_test.py report` dùng trường này. |
+| `reasons[]` | Bằng chứng mức mô hình: câu Markov, các ô 54 có giá trị SHAP dương lớn nhất (TreeSHAP của XGBoost, cộng lại đúng bằng đầu ra XGBoost), `scripts/manual_rec_test.py report` dùng trường này. |
 | `summary` | Thành phần đóng góp nhiều nhất, tỉ lệ đóng góp dương |
 | `display_value` | Con số hiện dưới vòng hạng trên thẻ: `{kind: score\|learners, label, value, text}` (mục 11.4) |
 | `rerank_detail` | `score_rank` (hạng theo điểm trong mọi khóa chưa học), `held_back` (số khóa điểm cao hơn bị loại, theo lý do) |
@@ -786,13 +785,12 @@ Các trường dưới đây vẫn được trả về để phân tích và ki�
 |---|---|
 | `test_cold_start_without_profile_falls_back_to_popularity` | Tài khoản trống: `popularity_only`; thứ tự = 10 khóa **hợp lệ** nhiều lượt học nhất, giảm dần; câu đầu tiên là `popularity`; không có khóa giữa chuỗi / khóa có yêu cầu kỹ năng |
 | `test_why_one_sentence_per_filled_profile_field` (5 tổ hợp) | Mỗi trường hồ sơ đã điền có **đúng một** câu, trường chưa điền không có câu; đúng 1 câu `prereq`; không có câu `popularity` / `history`; câu đầu là `score`, dạng gọn "Điểm Hybrid = x" (không λ, không "bị loại"), có "xếp #r" đúng hạng, tổng đóng góp trong evidence = điểm; câu hồ sơ ghi đúng "hơn X%" và 1 ≤ hạng ≤ N |
-| `test_display_value_decreases_with_rank_in_every_mode` (5 chế độ) | Con số trên thẻ giảm dần theo #1, #2, …; hai điểm khác nhau không hiện trùng; câu Xếp hạng bắt đầu bằng "Điểm", chứa con số đó, chứa "xếp #r"; chỉ #1 có "cao nhất"; không nhắc khóa #r+1, không có "z-score" |
+| `test_display_value_decreases_with_rank_in_every_mode` (4 chế độ) | Con số trên thẻ giảm dần theo #1, #2, …; hai điểm khác nhau không hiện trùng; câu Xếp hạng bắt đầu bằng "Điểm", chứa con số đó, chứa "xếp #r"; chỉ #1 có "cao nhất"; không nhắc khóa #r+1, không có "z-score" |
 | `test_rerank_rules_hold` | Mọi khóa Top-10 đủ điều kiện chuỗi và kỹ năng; `position_before_rerank` tăng dần và điểm giảm dần (luật chỉ loại, không đảo thứ tự) |
 | `test_why_history_prereq_and_series` | Có lịch sử thì có câu `history`; chuỗi: khóa thứ 3 khi đã học khóa 2 → ✅, vị trí 3, khóa trước đúng; khi chưa học khóa 2 → ⚠️ "CHƯA"; câu tiên quyết đếm đúng số thiếu |
-| `test_api.py::test_dataset_user_uses_ncf` | Endpoint compare trả bảng `ranking` cho tab Compare – khóa Top-K trùng đúng id, hạng, điểm hiển thị và câu “Xếp hạng” với `/api/recommendations` |
+| `test_api.py::test_dataset_user_hybrid_and_compare` | Endpoint compare trả bảng `ranking` cho tab Compare – khóa Top-K trùng đúng id, hạng, điểm hiển thị và câu “Xếp hạng” với `/api/recommendations` |
 
-Kết quả lần chạy gần nhất (13/12/2026): `pytest` **103 passed**; frontend `tsc --noEmit --noUnusedLocals` và
-`vite build` không lỗi.
+Cách chạy toàn bộ test và kết quả lần chạy gần nhất: [TESTING.md](TESTING.md).
 
 Các số trong mục 5, 6 và 10 được in lại từ engine đang phục vụ, bằng script chạy trên người dùng 1068.
 

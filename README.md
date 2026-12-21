@@ -91,11 +91,11 @@ Phân tích theo nhóm người học và theo mức thưa dữ liệu: [docs/HY
 | | Số lượng |
 |---|---:|
 | Khóa học trong danh mục | 4.114 (178 Coursera + 100 Udemy dùng để đánh giá, 3.836 khóa Coursera mở rộng) |
-| Người học trong bộ dữ liệu | 78.512 (20.544 có hồ sơ; 57.968 chỉ có lịch sử học) |
-| Lượt học | 359.642, phủ 4.095 / 4.114 khóa |
+| Người học trong bộ dữ liệu | 78.512 (20.544 thuộc tập đánh giá, 14.215 trong số đó có hồ sơ; 57.968 chỉ có lịch sử học) |
+| Lượt học | 359.643, phủ 4.095 / 4.114 khóa |
 | Danh mục ngành / nghề | 2.143 mã CIP 2020 · 1.016 nghề O\*NET-SOC 2019 |
 
-Mô tả dữ liệu và cách mở rộng danh mục: [docs/CATALOG_4K.md](docs/CATALOG_4K.md), [docs/TAXONOMY.md](docs/TAXONOMY.md).
+Nguồn dữ liệu và cách nạp: [docs/DATABASE.md §7](docs/DATABASE.md#7-nguồn-dữ-liệu-và-luồng-nạp). Danh mục ngành / nghề: [docs/TAXONOMY.md](docs/TAXONOMY.md).
 
 ## Công nghệ
 
@@ -105,6 +105,8 @@ Mô tả dữ liệu và cách mở rộng danh mục: [docs/CATALOG_4K.md](docs
 | Backend | FastAPI, SQLAlchemy 2, Pydantic 2, JWT |
 | Cơ sở dữ liệu | PostgreSQL 17, pgvector 0.8.7 (vector dense BGE-M3, sparsevec BM25) |
 | Mô hình | BAAI/bge-m3 (sentence-transformers), XGBoost, scikit-learn, NumPy / SciPy |
+
+Phiên bản và vai trò của từng thư viện: [docs/TECH_STACK.md](docs/TECH_STACK.md).
 
 ## Cấu trúc thư mục
 
@@ -221,21 +223,24 @@ npm run typecheck
 npm run build
 ```
 
-Kiểm thử thủ công trên người học thật (ẩn khóa cuối rồi xem hệ thống có gợi ý lại):
-[docs/RECOMMENDATION_MANUAL_TEST.md](docs/RECOMMENDATION_MANUAL_TEST.md).
+Kết quả gần nhất: 100/100 test backend đạt. Nội dung từng nhóm test, kiểm thử thủ công trên người học thật và đánh giá
+offline: [docs/TESTING.md](docs/TESTING.md).
 
 ## Tài liệu
 
-| Tài liệu | Nội dung |
-|---|---|
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Kiến trúc hệ thống và luồng xử lý |
-| [HYBRID_RECOMMENDER.md](docs/HYBRID_RECOMMENDER.md) | Phương pháp gợi ý, quy trình đánh giá, kết quả |
-| [WHY_THIS_COURSE.md](docs/WHY_THIS_COURSE.md) | Cách sinh từng câu giải thích |
-| [RECOMMENDATION_RULES.md](docs/RECOMMENDATION_RULES.md) | Luật lọc theo chuỗi khóa và kỹ năng đầu vào |
-| [DATABASE.md](docs/DATABASE.md) | Lược đồ cơ sở dữ liệu |
-| [VECTOR_DB.md](docs/VECTOR_DB.md) | Lưu trữ vector theo chunk và phiên bản mô hình |
-| [API.md](docs/API.md) | Danh sách endpoint (OpenAPI: [openapi.json](docs/openapi.json)) |
-| [TAXONOMY.md](docs/TAXONOMY.md) | Chuẩn hóa ngành (CIP 2020) và nghề (O\*NET-SOC) |
-| [CATALOG_4K.md](docs/CATALOG_4K.md) | Mở rộng danh mục lên 4.114 khóa |
-| [DEMO.md](docs/DEMO.md) | Kịch bản trình diễn |
-| [RECOMMENDATION_MANUAL_TEST.md](docs/RECOMMENDATION_MANUAL_TEST.md) | Kiểm thử thủ công |
+Thứ tự đọc từ tổng quát đến chi tiết:
+
+| # | Tài liệu | Nội dung |
+|---:|---|---|
+| 1 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Kiến trúc tổng thể: thành phần, các lớp, vòng đời mô hình, bảo mật |
+| 2 | [TECH_STACK.md](docs/TECH_STACK.md) | Công nghệ, phiên bản và vai trò của từng thư viện |
+| 3 | [FUNCTIONAL_FLOWS.md](docs/FUNCTIONAL_FLOWS.md) | Luồng hoạt động của từng chức năng, từ giao diện tới cơ sở dữ liệu |
+| 4 | [DATABASE.md](docs/DATABASE.md) | Lược đồ, ràng buộc, chỉ mục, lưu trữ vector, nguồn dữ liệu, bảo trì |
+| 5 | [API.md](docs/API.md) | Endpoint, định dạng lỗi, ví dụ response (OpenAPI: [openapi.json](docs/openapi.json)) |
+| 6 | [HYBRID_RECOMMENDER.md](docs/HYBRID_RECOMMENDER.md) | Công thức λ, quy trình đánh giá, kết quả, khác biệt so với notebook |
+| 7 | [RECOMMENDATION_RULES.md](docs/RECOMMENDATION_RULES.md) | Luật lọc theo chuỗi khóa và kỹ năng đầu vào |
+| 8 | [WHY_THIS_COURSE.md](docs/WHY_THIS_COURSE.md) | Cách sinh từng câu giải thích, có ví dụ tính tay |
+| 9 | [TAXONOMY.md](docs/TAXONOMY.md) | Chuẩn hóa ngành (CIP 2020) và nghề (O\*NET-SOC) |
+| 10 | [TESTING.md](docs/TESTING.md) | Test tự động, kiểm thử thủ công, đánh giá offline |
+| 11 | [DEMO.md](docs/DEMO.md) | Kịch bản trình diễn |
+

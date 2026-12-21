@@ -1,7 +1,7 @@
 """Bộ mã hóa ngữ nghĩa của lai: BAAI/bge-m3 (dense, 1.024 chiều) như BaoCao54_Final_can_bang.ipynb (hàm m3_encode):
 vector CLS chuẩn hóa L2, cắt 2.048 token, không tiền tố. Văn bản rỗng → vector 0 (như notebook: E * has).
 
-Mô hình SentenceTransformer dùng chung với bộ mã hóa bge-m3 của taxonomy / Similar courses (recsys/encoder.shared_model).
+Mô hình SentenceTransformer dùng chung với bộ mã hóa bge-m3 của taxonomy (recsys/encoder.shared_model).
 Bộ đệm theo sha1 văn bản (artifacts/cache/bge_m3_chunks.npz) để không phải mã hóa lại chunk khóa học trên CPU.
 """
 from __future__ import annotations

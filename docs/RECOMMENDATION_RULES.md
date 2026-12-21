@@ -1,150 +1,115 @@
-# Hồ sơ nghề nghiệp theo O\*NET và luật tái xếp hạng gợi ý (08/12/2026)
+# Luật lọc sau mô hình
 
-> **Ghi chú 13/12/2026:** tài liệu này ghi lại thay đổi ở thời điểm phương pháp **Lai CombSUM** (e5-base-v2, hồi quy logistic) còn phục vụ; các số liệu bên dưới là của phương pháp đó. Phương pháp hiện tại: **Công thức λ · Markov + BGE-M3 + BM25** (mục 3b, `BaoCao54_Final_can_bang.ipynb`), NCF là chế độ CF riêng (từ 13/12/2026, phiên bản `hybrid-lambda-20261213-125022`), xem [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md). Luật chuỗi, kỹ năng đầu vào và chunk nghề = mô tả O\*NET vẫn giữ nguyên. **Từ 13/12/2026 luật chỉ LOẠI khóa**: đã bỏ khóa thay thế (bước kế tiếp / khóa bắc cầu), đa dạng hóa MMR và ưu tiên cấp độ, để thứ hạng hiển thị luôn trùng thứ tự điểm (§2.0).
+Mô hình chấm điểm **mọi** khóa chưa học. Sau đó engine duyệt các khóa theo điểm giảm dần và loại những khóa người học chưa đủ điều kiện học. Đây là luật sư phạm cố định, **không phải tham số học từ dữ liệu**.
 
-> Mã nguồn:
-> - hồ sơ: `backend/recsys/hybrid/core.py` (`profile_chunks`), `backend/app/services/hybrid_service.py` (`_chunks_of`), `backend/app/services/taxonomy_service.py`;
-> - luật: `backend/recsys/hybrid/engine.py` (`gate`, `recommend`), cấu hình ở cuối `backend/recsys/hybrid/config.py`;
-> - đánh giá: `backend/scripts/eval_catalog.py --rules`.
->
-> Ràng buộc danh mục ngành / nghề: xem [TAXONOMY.md](TAXONOMY.md).
+> **Mã nguồn:** `backend/recsys/hybrid/engine.py` (`gate`, `covered_skills`, `recommend`); hằng số `PREREQ_MIN_COVERAGE` ở cuối `backend/recsys/hybrid/config.py`.
+> **Test:** `test_rerank_rules_hold`, `test_chain_gate_and_next_step`, `test_chain_course_still_needs_entry_skills`, `test_skill_gate`, `test_hidden_course_excluded_everywhere` (`backend/tests`).
 
-## 1. Mục tiêu nghề nghiệp: mô tả nghề O\*NET thay cho tên nghề
+## 1. Nguyên tắc: chỉ loại, không đổi thứ tự
 
-**Thay đổi.** Văn bản của chunk hồ sơ `career` đưa vào BM25 và e5-base-v2 nay là **mô tả nghề O\*NET** (`onet_occupations.description`) của mã nghề đã chọn. Tên nghề chỉ còn dùng để hiển thị.
+- Luật chỉ **loại** khóa không đủ điều kiện. Các khóa còn lại giữ nguyên thứ tự điểm; k khóa đầu tiên là Top-k.
+- Vì vậy ở mọi chế độ, khóa #1 có điểm cao nhất trong các khóa đủ điều kiện, #2 cao thứ hai, v.v. Câu *Xếp hạng* trong panel *Why this course* dựa vào tính chất này ([WHY_THIS_COURSE.md](WHY_THIS_COURSE.md) §11).
+- Khi hai khóa bằng điểm, khóa có nhiều lượt học hơn đứng trước.
 
-Ví dụ: *Data Scientists* → *"Develop and implement a set of techniques or analytics applications to transform raw data into meaningful information using data-oriented programming languages and visualization software. Apply data mining, data modeling, natural language processing, and machine learning…"*
-
-**Vì sao tốt hơn.** Tên nghề chỉ có 1–3 từ. BM25 gần như không có từ nào để khớp với chunk của khóa học, còn e5 phải đoán nghĩa từ một cụm rất ngắn. Mô tả nghề liệt kê đúng công việc và kỹ năng (data mining, machine learning, visualization…), đây cũng là những từ xuất hiện trong kỹ năng, mục tiêu học tập và mô tả của khóa học.
-
-**Cách làm.**
-
-| Điểm | Trước | Sau |
-|---|---|---|
-| Chunk hồ sơ | `field`, `career` (tên nghề), `interests`, `career_desc` (mô tả nghề) | `field`, `career` (**mô tả nghề**), `interests` |
-| Số ô hồ sơ / họ | 4 × 6 = 24 | 3 × 6 = 18 |
-| Ngành / nghề chưa có mã (chữ cũ) | vẫn thành chunk | **không** thành chunk |
-
-- `career_desc` bị bỏ vì sau thay đổi nó trùng nội dung với `career`. Giữ cả hai sẽ đếm một văn bản hai lần.
-- Văn bản chunk được dựng ở **một hàm duy nhất** (`hybrid_service._chunks_of` → `core.profile_chunks`), dùng cho cả huấn luyện (`build_hybrid`, `extend_hybrid_catalog`) và phục vụ. Nhờ vậy văn bản lúc học hệ số và lúc gợi ý luôn giống nhau.
-
-**Học lại hệ số, không đặt tay.** Đổi văn bản chunk làm hệ số hồi quy logistic cũ (học với tên nghề) không còn đúng, nên mô hình được học lại theo đúng quy trình cũ:
-
-1. `build_hybrid --data data_Final --no-publish`: học lại trên val của data_Final (178 khóa) gồm k1/b, cách gộp, hệ số hồi quy, BPR-MF / NCF; đo trên test.
-2. `extend_hybrid_catalog --from-build <pkl>`: mở rộng sang catalog 4.014 khóa với tham số vừa học (xem [CATALOG_4K.md](CATALOG_4K.md)), rồi kích hoạt phiên bản mới.
-
-Kết quả so với phiên bản trước (cùng giao thức build_hybrid, data_Final 178 khóa; `logs/hybrid_eval_20261208_204500.json`):
-
-| Phương pháp | val nDCG@10 trước → sau | test nDCG@10 trước → sau |
-|---|---|---|
-| Từ vựng (BM25 36 ô + hồ sơ) | 0,5499 → **0,5533** | 0,5284 → 0,5284 |
-| Ngữ nghĩa (e5 36 ô + hồ sơ) | 0,5384 → **0,5394** | 0,5185 → 0,5185 |
-| Lai CombSUM | 0,6135 → 0,6136 | 0,5902 → 0,5895 |
-
-- Val tăng nhẹ ở cả từ vựng lẫn ngữ nghĩa. Test gần như không đổi, chênh lệch nằm trong mức dao động huấn luyện lại BPR/NCF.
-- Mức thay đổi nhỏ vì chỉ 2.159 / 14.237 người trong dữ liệu (15%) có mục tiêu nghề. Lợi ích chính nằm ở người dùng web, vốn luôn chọn nghề theo mã.
-- Trên catalog 4.014 khóa (`eval_catalog`, 2.000 người), lai có nDCG@10 = 0,5160, so với 0,5155 của phiên bản trước.
-- Phiên bản đang hoạt động: `hybrid-combsum-20261208-204644`.
-
-## 2. Luật lọc sau mô hình
-
-Mô hình chấm điểm **mọi** khóa chưa học. Sau đó engine duyệt các khóa theo thứ tự điểm giảm dần và áp các luật dưới đây. Đây là luật sư phạm, **không phải tham số học**. Hằng số `PREREQ_MIN_COVERAGE` nằm ở cuối `recsys/hybrid/config.py`.
-
-### 2.0 Nguyên tắc: chỉ loại, không đảo thứ tự (13/12/2026)
-
-- Luật chỉ **loại** khóa không đủ điều kiện; khóa còn lại giữ đúng thứ tự điểm, k khóa đầu là Top-k.
-- Vì vậy ở **mọi chế độ**, khóa #1 có điểm cao nhất trong các khóa đủ điều kiện, #2 cao thứ hai, … Câu *Xếp hạng* trong panel Why this course nêu điểm của chế độ (vd. "Điểm Hybrid = 1.09") và so sánh với khóa liền trên; thẻ gợi ý hiện con số đó dưới vòng hạng (xem [WHY_THIS_COURSE.md](WHY_THIS_COURSE.md) §11).
-- Đã bỏ ba bước từng làm hạng hiển thị khác thứ tự điểm: **khóa thay thế** (bước kế tiếp của chuỗi / khóa bắc cầu), **đa dạng hóa MMR**, **ưu tiên cấp độ**. Phần mô tả các bước này bên dưới được giữ lại như lịch sử thiết kế, đánh dấu *(đã bỏ)*.
-
-### 2.1 Chuỗi khóa học (yêu cầu 4)
-
-- Có 280 chuỗi với 1.184 khóa. Thứ tự trong mọi chuỗi liên tục từ 1 đến n (đã kiểm tra trong DB).
-- **Luật:** khóa thứ n > 1 chỉ được gợi ý khi người học **đã học khóa thứ n − 1** của chuỗi.
-  - Trước đây luật chỉ áp cho khóa có nguồn tiên quyết `spec_prev` (587 khóa trong chuỗi).
-  - Nay luật áp cho **mọi** khóa giữa chuỗi. Ví dụ: khóa 2–5 của *Deep Learning* có nguồn `text` nên trước đây vẫn được gợi ý khi chưa học khóa 1.
-- *(đã bỏ 13/12/2026)* **Thay thế:** khóa bị chặn nhường chỗ cho **bước kế tiếp** của chuỗi, tức khóa có thứ tự nhỏ nhất mà người học chưa học. Mọi khóa trước nó đều đã học, nên bước kế tiếp luôn hợp lệ về chuỗi. Khóa thay thế phải:
-  - qua các luật còn lại (ẩn, trùng tên, kỹ năng) và chưa có trong danh sách;
-  - nằm trong `SUBSTITUTE_WINDOW` = 200 vị trí đầu theo điểm, để vẫn liên quan tới người học. Lần chạy thử đầu tiên không có giới hạn này đã đưa một khóa ở vị trí 1.148 vào Top-10.
-  - Ví dụ: người học quan tâm khóa 3 nhưng chưa học khóa nào của chuỗi → gợi ý khóa 1, kèm ghi chú *"Học trước khóa này: đây là bước kế tiếp của chuỗi chứa …"*.
-- **Khóa trong chuỗi phải qua CẢ luật kỹ năng (2.2)** (sửa 13/12/2026). Trước đây, đã học khóa liền trước thì coi như đã đáp ứng tiên quyết và luật kỹ năng không chặn thêm. Kết quả là khóa thiếu kỹ năng đầu vào vẫn lọt vào Top-10, vd. *Teach English Now! Capstone Project 1* thiếu "Computer Literacy": 43/1.240 gợi ý trên 60 người dataset + tài khoản web, cả hybrid và CF. Nay một khóa chỉ được gợi ý khi **vừa** đã học khóa liền trước trong chuỗi, **vừa** đủ kỹ năng đầu vào; quét lại: 0/1.240. Test `test_chain_course_still_needs_entry_skills`.
-
-### 2.2 Kỹ năng đầu vào (yêu cầu 3a)
-
-- **Kỹ năng hiện có** của người học = *Knowledge & Skills* trên hồ sơ, tức hợp các kỹ năng đạt được (`ky_nang_dat_duoc`) của mọi khóa đã học (completed). Kỹ năng tự khai báo đã bỏ từ trước (`profile_skills` ngừng dùng).
-- **Yêu cầu** của khóa = danh sách `yeu_cau_dau_vao`.
-  - 2.132 / 4.014 khóa có yêu cầu, trung bình 8,3 kỹ năng (trung vị 6, tối đa 21).
-  - Nhãn kỹ năng cùng bộ từ vựng với kỹ năng đạt được: 2.016 / 2.029 nhãn yêu cầu được ít nhất một khóa trong catalog dạy, chiếm 99,85% số lần xuất hiện.
-- **Luật:** khóa chỉ được gợi ý khi kỹ năng hiện có phủ **≥ `PREREQ_MIN_COVERAGE`** số kỹ năng yêu cầu. Mặc định là **1,0 (đủ tất cả)**, đúng yêu cầu "chưa đáp ứng thì bỏ". So khớp không phân biệt hoa thường và khoảng trắng.
-- *(đã bỏ 13/12/2026)* **Thay thế bằng khóa bắc cầu:** trong `SUBSTITUTE_WINDOW` = 200 vị trí đầu của thứ tự điểm, chọn khóa hợp lệ có điểm cao nhất **dạy ít nhất một kỹ năng còn thiếu**. Thẻ gợi ý ghi *"Khóa bắc cầu cho “X”: dạy A, B mà khóa đó yêu cầu và bạn chưa có"*. Giới hạn 200 vị trí giữ khóa bắc cầu vẫn liên quan tới người học; không tìm được thì khóa hợp lệ kế tiếp lên thay như bình thường.
-- **Người mới chưa học khóa nào** không có kỹ năng, nên chỉ nhận khóa không yêu cầu đầu vào: 1.882 khóa thuộc `beginner_none`, `explicit_none`, `unknown`, và 3 khóa `spec_prev` thiếu danh sách. Đây là hành vi mong muốn: bắt đầu từ khóa nhập môn.
-
-### 2.3 Ưu tiên cấp độ thấp (yêu cầu 3b) — *đã bỏ 13/12/2026*
-
-Đã gỡ khỏi engine (cùng `LEVEL_POOL`, `LEVEL_RANK`) vì làm hạng hiển thị khác thứ tự điểm. Mô tả dưới đây là thiết kế cũ.
-
-
-- Thứ tự cấp độ: **Beginner (1) → Mixed (2) → Intermediate (3) → Advanced (4)**.
-  - *Mixed* là khóa dành cho nhiều trình độ, nên đứng sau Beginner và trước Intermediate.
-  - 15 khóa không ghi cấp độ được xếp như Mixed: không ưu tiên, không phạt.
-- **Trình độ hiện tại** của người học = cấp độ cao nhất trong các khóa đã học. Người chưa học khóa nào có trình độ 0.
-- **Luật:** lấy `LEVEL_POOL × k` khóa **hợp lệ** có điểm cao nhất (mặc định 2 × 10 = 20), rồi xếp:
-  - khóa **không vượt** trình độ hiện tại: cùng một bậc, giữ thứ tự điểm;
-  - khóa **vượt** trình độ: xếp sau, cấp độ càng cao càng sau;
-  - cuối cùng cắt k.
-  - Với người có hồ sơ nhưng chưa học khóa nào, luật này đúng là thứ tự **Beginner → Mixed → Intermediate → Advanced**.
-  - **Ngoại lệ (13/12/2026):** tài khoản chưa có lịch sử lẫn hồ sơ được xếp thuần theo số lượt học giảm dần. Khi đó không sắp theo cấp độ và không áp dụng MMR; luật chuỗi và kỹ năng tiên quyết vẫn áp dụng. Xem [WHY_THIS_COURSE.md](WHY_THIS_COURSE.md) §9.
-- **Vì sao tính theo trình độ hiện tại:** lần chạy thử đầu xếp cấp độ tuyệt đối (Beginner luôn đứng trước). Người đã học Deep Learning 2–4 (Intermediate) khi đó nhận 10 khóa Beginner, còn *Sequence Models* (khóa 5 của chuỗi, điểm cao nhất, đã đủ điều kiện) bị đẩy ra ngoài Top-10. Tính theo trình độ thì *Sequence Models* đứng #1, và chỉ khóa **khó hơn** trình độ hiện tại mới bị đẩy lùi. Đó là ý nghĩa "học level thấp trước rồi mới lên level cao".
-- **Vì sao không sắp cả catalog theo cấp độ:** làm vậy thì Top-10 luôn là 10 khóa Beginner bất kể liên quan hay không. Vùng 2k giữ danh sách trong nhóm khóa phù hợp nhất với người học, trong vùng đó khóa dễ đứng trước.
-  - `LEVEL_POOL = 1`: chỉ sắp lại thứ tự hiển thị của đúng Top-k theo điểm.
-  - Tăng `LEVEL_POOL`: ưu tiên cấp độ mạnh hơn, đánh đổi độ liên quan.
-
-### 2.4 Thứ tự áp luật
+## 2. Thứ tự áp luật
 
 ```
-điểm mô hình (mọi khóa chưa học) → duyệt theo điểm giảm dần:
-    ẩn?                       → loại
-    giữa chuỗi, chưa học khóa trước? → loại
-    chưa đủ kỹ năng đầu vào?  → loại   (áp cả với khóa trong chuỗi đã học khóa trước)
-    trùng tên?                → loại
-  → k khóa đầu tiên còn lại = Top-k (thứ tự điểm giữ nguyên)
+điểm của chế độ (mọi khóa chưa học) → sắp giảm dần → duyệt từ trên xuống:
+    khóa đang ẩn?                                   → loại (hidden)
+    khóa thứ n > 1 của chuỗi, chưa học khóa n − 1?  → loại (chain)
+    kỹ năng hiện có không phủ đủ yêu cầu đầu vào?    → loại (skills)   — áp cả với khóa trong chuỗi
+    trùng tên với khóa đã chọn?                     → loại (duplicate)
+  → dừng khi đã đủ k khóa
 ```
 
-- API `/api/recommendations` trả thêm:
-  - `rerank`: số khóa bị chặn theo từng luật (`blocked`), số kỹ năng hiện có;
-  - mỗi khóa có `rerank_detail` (`score_rank`, `held_back` = số khóa điểm cao hơn bị loại theo lý do), `display_value` (con số quyết định hạng) và `level`.
-- Tab Compare → bảng *λ formula · z-score blend*: khóa bị chặn hiện mờ, gạch ngang (di chuột xem lý do loại); khóa được chọn được tô nền xanh (di chuột xem câu “Xếp hạng” của panel Why).
+Khóa đã học bị bỏ ngay từ bước sắp xếp, không tính là "bị loại".
 
-## 3. Đánh giá: luật khắt khe đến đâu so với hành vi thật
+## 3. Các luật
 
-*Bảng dưới đo khi app còn phương pháp Lai CombSUM và còn luật cấp độ; giữ làm lịch sử. Biến thể mặc định hiện tại tương ứng dòng "Chỉ luật chuỗi + kỹ năng"; `eval_catalog --rules` nay chỉ còn biến thể `prereq`.*
+### 3.1 Khóa bị ẩn
 
-Đo trên 2.000 người test với lịch sử = train + val và đáp án = khóa họ **thực sự** học tiếp (`eval_catalog --rules`, chế độ lai, catalog 4.014 khóa).
+Admin ẩn khóa bằng `PATCH /api/admin/courses/{id}` (`courses.is_active = false`). Engine đọc danh sách khóa ẩn ở mỗi request, nên khóa ẩn biến mất khỏi gợi ý ngay, không cần nạp lại mô hình.
 
-| Biến thể (chế độ lai, Top-10) | nDCG@10 | HR@10 |
-|---|---|---|
-| Không luật (thứ hạng của mô hình) | 0,5160 | 0,777 |
-| Chỉ ưu tiên cấp độ | **0,5499** | 0,745 |
-| Chỉ luật chuỗi + kỹ năng | 0,4641 | 0,569 |
-| **Cả hai (mặc định của app)** | 0,4471 | 0,547 |
+### 3.2 Chuỗi khóa học
 
-Khóa đáp án bị luật chặn:
+- Danh mục có **280 chuỗi** gồm **1.184 khóa**; thứ tự trong mỗi chuỗi liên tục từ 1 đến n.
+- **Luật:** khóa thứ n > 1 chỉ được gợi ý khi người học **đã học khóa thứ n − 1** của cùng chuỗi.
+- Luật áp cho mọi khóa giữa chuỗi, không phụ thuộc nguồn thông tin tiên quyết (`prerequisite_source`).
+- Panel *Why this course* có câu *Chuỗi khóa học* cho khóa kế tiếp trong chuỗi mà người học đang theo.
 
-| Lý do | Tỉ lệ người test |
+### 3.3 Kỹ năng đầu vào
+
+- **Kỹ năng hiện có** = hợp các kỹ năng đạt được (`skills_text`) của mọi khóa `completed`. Đây cũng là mục *Knowledge & Skills* trên trang hồ sơ. Người học không tự khai báo kỹ năng.
+- **Yêu cầu của khóa** = `required_skills_text`. 2.207 / 4.114 khóa có yêu cầu, trung bình 8,1 kỹ năng (trung vị 6, tối đa 21). 1.907 khóa không yêu cầu gì.
+- **Luật:** khóa chỉ được gợi ý khi kỹ năng hiện có phủ ít nhất `PREREQ_MIN_COVERAGE` số kỹ năng yêu cầu. Mặc định **1,0** (đủ tất cả). So khớp không phân biệt hoa thường và khoảng trắng.
+- **Khóa trong chuỗi phải qua cả luật này.** Đã học khóa liền trước chưa đủ; khóa vẫn bị loại nếu thiếu kỹ năng đầu vào.
+- **Người chưa học khóa nào** không có kỹ năng, nên chỉ nhận khóa không yêu cầu đầu vào. Đây là hành vi mong muốn: bắt đầu từ khóa nhập môn.
+
+### 3.4 Trùng tên
+
+Hai khóa khác nhau có cùng tên (sau khi chuẩn hóa) thì chỉ giữ khóa điểm cao hơn.
+
+### 3.5 Tài khoản trống
+
+Tài khoản chưa có lịch sử lẫn hồ sơ không có tín hiệu cá nhân: mọi điểm bằng 0 và danh sách xếp theo số lượt học giảm dần. Luật 3.1–3.4 vẫn áp dụng.
+
+## 4. Dữ liệu trả về
+
+`GET /api/recommendations` cho biết tác động của luật:
+
+| Trường | Ý nghĩa |
 |---|---|
-| Chưa học khóa liền trước trong chuỗi | 21,1% |
-| Chưa đủ kỹ năng đầu vào | 14,4% |
-| Không bị chặn | 64,6% |
+| `rerank.blocked` | Số khóa bị loại theo từng lý do (`hidden`, `chain`, `skills`, `duplicate`) trước khi đủ k khóa |
+| `rerank.n_known_skills` | Số kỹ năng hiện có |
+| `items[].position_before_rerank` | Vị trí của khóa theo điểm, trước khi lọc |
+| `items[].rerank_detail.held_back` | Số khóa điểm cao hơn bị loại, theo lý do |
+| `items[].missing_prerequisite_skills` | Kỹ năng yêu cầu còn thiếu (rỗng với khóa được chọn) |
 
-**Đọc kết quả.**
+Tab **Compare** hiển thị bảng *λ formula · z-score blend*: khóa bị loại hiện mờ và gạch ngang (di chuột xem lý do), khóa được chọn tô nền và mang hạng `#r`.
 
-- **Ưu tiên cấp độ làm nDCG@10 tăng** (+0,034): người học thực sự hay chọn khóa không khó hơn trình độ hiện tại. Luật này vừa đúng yêu cầu vừa khớp hành vi thật.
-- **Luật tiên quyết chặn 35,5% số khóa người học thực sự học tiếp.** Trên Coursera không có gì bắt học đúng thứ tự, nên nhiều người học khóa 3 trước khóa 1, hoặc học khóa cần kỹ năng mà họ chưa từng học trên nền tảng. Mức giảm HR@10 (0,777 → 0,547) chủ yếu là các khóa đó: luật cố ý không gợi ý chúng. Đây là **đánh đổi có chủ đích**, giữ lộ trình học đúng thứ tự thay vì bắt chước hành vi "nhảy cóc".
-- Muốn nới luật: đặt `PREREQ_MIN_COVERAGE` thấp hơn (ví dụ 0,5). Có thể đo lại bằng `python -m scripts.eval_catalog --tag rules --rules`.
-- Số liệu đánh giá của app (`rec_model_versions.metrics`) là thứ hạng **trước** tái xếp hạng (như notebook). Bảng trên là phép đo bổ sung.
+## 5. Luật khắt khe đến đâu
 
-## 4. Hạn chế
+Đo trên 20.541 người của tập test (21/12/2026): lịch sử = lượt `train` + `val`, đáp án = khóa họ **thực sự** học tiếp (lượt `test`), kiểm tra đáp án có qua được luật không.
 
-- **Kỹ năng chỉ đến từ khóa đã học trong hệ thống.** Người đã có kỹ năng từ nơi khác vẫn bị chặn ở các khóa cần kỹ năng đó cho đến khi học một khóa dạy nó. Muốn nới, đổi `PREREQ_MIN_COVERAGE` (ví dụ 0,5); không cần sửa mã.
-- **`yeu_cau_dau_vao` nguồn `text` được trích tự động** từ đoạn văn yêu cầu đầu vào của Coursera, nên có thể dư kỹ năng. Đây là nguồn khiến luật kỹ năng chặn nhiều nhất (xem §3).
-- **Không còn đa dạng hóa / ưu tiên cấp độ** (bỏ 13/12/2026): danh sách có thể lặp chủ đề và có thể có khóa Advanced trước khóa Beginner, vì thứ tự chỉ theo điểm.
-- **Số liệu nDCG / HR của app** (`rec_model_versions.metrics`) đo **trước** tái xếp hạng, giống notebook. Tác động của luật được đo riêng ở §3.
+| Kết quả với khóa đáp án | Số người | Tỉ lệ |
+|---|---:|---:|
+| Qua mọi luật | 10.132 | 49,3% |
+| Bị loại: chưa học khóa liền trước trong chuỗi | 3.353 | 16,3% |
+| Bị loại: chưa đủ kỹ năng đầu vào | 7.056 | 34,4% |
+
+**Đọc kết quả:**
+
+- Trên Coursera / Udemy không có gì bắt học đúng thứ tự, nên nhiều người học khóa 3 trước khóa 1, hoặc học khóa cần kỹ năng họ chưa từng học **trên nền tảng**. Luật cố ý không gợi ý các khóa đó: hệ thống ưu tiên lộ trình đúng thứ tự hơn là bắt chước hành vi "nhảy cóc".
+- Luật kỹ năng chặn nhiều nhất. Nguyên nhân chính: kỹ năng chỉ đến từ khóa đã học trong hệ thống, và yêu cầu đầu vào nguồn `text` được trích tự động từ đoạn văn mô tả nên có thể dư kỹ năng.
+- Số liệu nDCG / HR trong [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) đo thứ hạng **trước** khi lọc, giống notebook, nên không bị ảnh hưởng bởi bảng trên.
+
+## 6. Điều chỉnh
+
+| Muốn | Cách làm |
+|---|---|
+| Nới luật kỹ năng | Đặt `PREREQ_MIN_COVERAGE` thấp hơn, ví dụ 0,5 (đủ một nửa kỹ năng yêu cầu). Không cần sửa mã khác |
+| Tắt luật chuỗi và kỹ năng khi thử nghiệm | `HybridEngine.recommend(..., apply_prereq=False)` (khóa ẩn và trùng tên vẫn bị loại) |
+| Đo lại ảnh hưởng của luật trên thứ hạng | `python -m scripts.eval_catalog --tag rules --rules` |
+
+## 7. Các bước đã gỡ
+
+Ngày 13/12/2026 đã gỡ ba bước từng làm thứ hạng hiển thị khác thứ tự điểm:
+
+| Bước | Từng làm gì | Lý do gỡ |
+|---|---|---|
+| Khóa thay thế | Khóa bị chặn nhường chỗ cho bước kế tiếp của chuỗi hoặc khóa "bắc cầu" dạy kỹ năng còn thiếu | Khóa thay thế có điểm thấp hơn nhưng đứng ở hạng của khóa bị chặn |
+| Đa dạng hóa MMR | Đẩy lùi khóa quá giống khóa đã chọn | Hạng #r không còn ứng với điểm |
+| Ưu tiên cấp độ | Khóa không vượt trình độ hiện tại đứng trước | Như trên |
+
+Hệ quả: danh sách có thể lặp chủ đề và có thể có khóa Advanced đứng trước khóa Beginner, vì thứ tự chỉ theo điểm.
+
+## 8. Chunk mục tiêu nghề dùng mô tả nghề O\*NET
+
+Luật này nằm ở phía hồ sơ, không phải phía lọc, nhưng ảnh hưởng trực tiếp tới khóa được gợi ý.
+
+- Văn bản của chunk hồ sơ `career` đưa vào BM25 và BGE-M3 là **mô tả nghề O\*NET** (`onet_occupations.description`) của mã nghề đã chọn. Tên nghề chỉ dùng để hiển thị.
+  - Ví dụ *Data Scientists*: *"Develop and implement a set of techniques or analytics applications to transform raw data into meaningful information using data-oriented programming languages and visualization software. Apply data mining, data modeling, natural language processing, and machine learning…"*
+- **Lý do:** tên nghề chỉ có 1–3 từ, BM25 gần như không có từ để khớp với chunk khóa học, còn BGE-M3 phải đoán nghĩa từ một cụm rất ngắn. Mô tả nghề liệt kê đúng công việc và kỹ năng, cũng là những từ xuất hiện trong kỹ năng, mục tiêu học và mô tả của khóa.
+- Tương tự, chunk `field` dùng **định nghĩa ngành CIP 2020**, không dùng tên ngành.
+- Văn bản chunk dựng ở **một hàm duy nhất** (`core.profile_chunks`, gọi qua `hybrid_service._chunks_of`) cho cả huấn luyện và phục vụ, nên văn bản lúc học tham số và lúc gợi ý luôn giống nhau.
+- Danh mục ngành / nghề và cách tra cứu: [TAXONOMY.md](TAXONOMY.md).

@@ -84,10 +84,9 @@ def test_new_user_full_flow(client):
     r2 = client.get("/api/recommendations?k=10", headers=h).json()
     assert cid not in {it["course"]["id"] for it in r2["items"]}
     assert {"lexical", "semantic"} <= set(r2["active_components"]) and r2["n_history"] == 1
-    # chế độ CF (NCF): người đăng ký mới → vector ước lượng từ lịch sử (fold-in); mô hình Kaggle phủ cả 4.114 khóa
-    rc = client.get("/api/recommendations?k=5&mode=cf", headers=h).json()
-    assert rc["cf_mode"] == "fold_in" and rc["active_components"] == ["ncf"]
-    assert r2["cf_mode"] == "skipped"            # chế độ lai không dùng NCF → không tính
+    # chế độ CF (NCF) đã gỡ khỏi ứng dụng (18/12/2026): mode=cf bị từ chối, lai không tính NCF
+    assert client.get("/api/recommendations?k=5&mode=cf", headers=h).status_code == 422
+    assert r2["cf_mode"] == "skipped" and not r2["ncf_available"]
     # học thêm một khóa có lượt học trong dữ liệu (id 1) → Markov có lượt chuyển → λ > 0
     assert client.post("/api/me/courses", headers=h, json={"course_id": 1, "status": "completed", "rating": 5}).status_code == 201
     r3 = client.get("/api/recommendations?k=10", headers=h).json()
@@ -106,7 +105,7 @@ def test_clearing_profile_removes_vector(client):
     assert not p["has_vector"] and p["profile_text"] is None
 
 
-def test_dataset_user_uses_ncf(client):
+def test_dataset_user_hybrid_and_compare(client):
     acc = client.get("/api/auth/demo-accounts").json()["accounts"][0]
     t = client.post("/api/auth/demo-login", json={"user_id": acc["user_id"]}).json()["access_token"]
     h = {"Authorization": f"Bearer {t}"}
@@ -114,8 +113,7 @@ def test_dataset_user_uses_ncf(client):
     assert r["cf_mode"] == "skipped" and r["mode"] == "hybrid"
     assert set(r["active_components"]) <= {"markov", "lexical", "semantic"} and "markov" in r["active_components"]
     assert set(r["weights"]) == {"markov", "lexical", "semantic"} and r["formula"]["lambda"] > 0
-    r = client.get("/api/recommendations?k=5&mode=cf", headers=h).json()
-    assert r["ncf_available"] and r["cf_mode"] == "trained"
+    assert client.get("/api/recommendations?k=5&mode=cf", headers=h).status_code == 422   # chế độ CF đã gỡ
     # tab Compare: bảng công thức λ đồng nhất với danh sách Hybrid và câu "Xếp hạng" của panel Why this course
     c = client.get("/api/recommendations/compare?k=5", headers=h).json()
     main = client.get("/api/recommendations?k=5", headers=h).json()
@@ -142,7 +140,7 @@ def test_dataset_history_cannot_be_deleted(client):
 def test_presets_and_bad_preset(client):
     h = _register(client)
     modes = client.get("/api/recommendations/presets").json()
-    assert [m["key"] for m in modes] == ["hybrid", "cf", "markov", "lexical", "semantic"] and modes[0]["default"]
+    assert [m["key"] for m in modes] == ["hybrid", "markov", "lexical", "semantic"] and modes[0]["default"]
     assert client.get("/api/recommendations?preset=khong_co", headers=h).status_code == 400
     assert client.get("/api/recommendations?mode=khong_co", headers=h).status_code == 422
     assert client.get("/api/recommendations?preset=lai_tat_ca&k=3", headers=h).json()["mode"] == "hybrid"
@@ -306,14 +304,11 @@ def test_not_learned_course_returns_to_candidates(client):
 
 def test_model_names_are_standard_english(client):
     modes = client.get("/api/recommendations/presets").json()
-    assert [m["key"] for m in modes] == ["hybrid", "cf", "markov", "lexical", "semantic"] and modes[0]["default"]
-    assert all(0 < m["test_ndcg10"] < 1 for m in modes if m["key"] != "cf") and modes[0]["model_version"]
+    assert [m["key"] for m in modes] == ["hybrid", "markov", "lexical", "semantic"] and modes[0]["default"]
+    assert all(0 < m["test_ndcg10"] < 1 for m in modes) and modes[0]["model_version"]
     assert client.get("/api/recommendations/benchmark").status_code == 404     # chỉ trang Pipeline Insights dùng, đã gỡ
     labels = {c: v["label"] for p in client.get("/api/recommendations/presets").json() for c, v in p["components"].items()}
-    from recsys.hybrid import config as HC
-    assert labels["ncf"] in HC.CF_LOSS_LABELS["ncf"].values()
-    labels["ncf"] = "NCF (NeuMF)"                               # nhãn ô NCF đổi theo hàm mất mát của phiên bản
-    assert labels == {"markov": "Markov (order-1)", "ncf": "NCF (NeuMF)",
+    assert labels == {"markov": "Markov (order-1)",
                       "lexical": "BM25 · 54 cells · XGBoost", "semantic": "BGE-M3 · 54 cells · XGBoost"}
 
 

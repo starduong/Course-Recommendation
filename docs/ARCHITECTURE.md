@@ -1,236 +1,205 @@
 # Kiến trúc hệ thống
 
-> **Cập nhật 07/12/2026.** Phần mô tả / số liệu về engine Baseline (*ensemble 'lai tat ca'*: BM25, BGE, User Profile,
-> NCF, **Markov Order-1**, MostPop) và chức năng **Semantic Search** (trang `/search`) trong tài liệu này là **lịch sử**
-> (Semantic Search đã gỡ khỏi ứng dụng). Ứng dụng hiện phục vụ
-> **Công thức λ · Markov + BGE-M3 + BM25** (mục 3b, `BaoCao54_Final_can_bang.ipynb`), NCF là chế độ CF riêng (từ 13/12/2026, phiên bản `hybrid-lambda-20261213-125022`). Số liệu và mô tả engine bên dưới có thể thuộc phương pháp cũ.
-> Xem [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) và [VECTOR_DB.md](VECTOR_DB.md).
-
-
-> **Quy ước màu của sơ đồ** (dùng chung cho mọi tài liệu):
-> - Xanh dương: Frontend.
-> - Xanh lá: Backend.
-> - Tím: AI / Recommendation.
-> - Vàng: Database.
-> - Xám: offline / script.
->
-> Chữ luôn màu đậm trên nền pastel; đường nối màu xám trung tính; nhãn cạnh có nền trắng. Nhờ vậy sơ đồ đọc được ở cả Light Mode và Dark Mode (GitHub, VS Code).
+Tài liệu mô tả CourseRec AI ở mức tổng thể: các thành phần, cách chúng kết nối và nơi đặt mã nguồn. Chi tiết của từng phần nằm ở các tài liệu được liên kết trong mục 7.
 
 ## 1. Tổng quan
 
+CourseRec AI gợi ý khóa học cho người học dựa trên ba nguồn tín hiệu:
+
+| Nguồn | Dữ liệu | Thành phần mô hình |
+|---|---|---|
+| Hành vi | Thứ tự các khóa người học đã hoàn thành | Markov bậc 1 |
+| Nội dung khóa học | 6 chunk văn bản của mỗi khóa (tên, kỹ năng, mục tiêu học, yêu cầu đầu vào, mô tả, chương trình) | BM25 và BGE-M3, mỗi họ 54 ô ghép bằng XGBoost |
+| Hồ sơ | Ngành (CIP 2020), mục tiêu nghề (O\*NET-SOC), sở thích | 18 trong 54 ô của BM25 và BGE-M3 |
+
+Ba điểm thành phần được chuẩn hóa z rồi trộn theo **công thức λ**:
+
+```
+score(u, i) = λ_u · z_Markov + (1 − λ_u) · [β · z_BGE-M3 + (1 − β) · z_BM25],   λ_u = λmax · n_u / (n_u + μ)
+```
+
+Sau đó hệ thống lọc khóa không đủ điều kiện (đã học, bị ẩn, chưa học khóa trước trong chuỗi, thiếu kỹ năng đầu vào, trùng tên) và giải thích từng khóa được gợi ý bằng bằng chứng lấy từ chính phép tính. Chi tiết: [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md).
+
+**Quy mô dữ liệu đang phục vụ:**
+
+| Đối tượng | Số lượng |
+|---|---:|
+| Khóa học trong danh mục | 4.114 (278 khóa có lượt học trong tập đánh giá) |
+| Người học của bộ dữ liệu | 78.512 |
+| Lượt học | 359.642 |
+| Ngành CIP 2020 / nghề O\*NET | 2.325 / 1.016 |
+
+## 2. Sơ đồ thành phần
+
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontSize": "14px", "primaryColor": "#EEF2FF", "primaryTextColor": "#0F172A", "primaryBorderColor": "#64748B", "lineColor": "#64748B", "textColor": "#0F172A", "clusterBkg": "#F8FAFC", "clusterBorder": "#94A3B8", "edgeLabelBackground": "#FFFFFF", "titleColor": "#0F172A"}}}%%
 flowchart LR
-  subgraph FE["Frontend · React + TS (:5173)"]
-    P[Pages] --> RQ[React Query] --> AX[axios + JWT]
+  subgraph FE["Frontend · React + TypeScript (Vite, :5173)"]
+    P["Pages<br/>Courses · Profile · Recommendations<br/>History · Admin"]
+    Q["TanStack Query + axios<br/>(JWT trong header)"]
+    P --> Q
   end
-  AX -- "REST /api" --> R
-  subgraph BE["Backend · FastAPI (:8000)"]
-    R["Routes<br/>validate + phân quyền"] --> S["Services<br/>nghiệp vụ"]
-    S --> RT["AIRuntime<br/>singleton"]
-    S --> ORM[SQLAlchemy]
-  end
-  subgraph AI["recsys · AI Recommendation Engine"]
-    RT --> ENC["TextEncoder<br/>BGE-M3"]
-    S --> ENG["HybridEngine<br/>λ · Markov + BGE-M3 + BM25"]
-    ENG --> ART[("artifacts/hybrid/&lt;version&gt;<br/>XGBoost · NCF (sha256)")]
-  end
-  subgraph DBS["Database"]
-    DB[("PostgreSQL 17 + pgvector<br/>courserec · chunk vector · sparsevec")]
-  end
-  subgraph OFF["Offline · scripts/"]
-    DF[("data_app_4k")] --> IM[import_data]
-    IM --> BH["migrate_hybrid · build_hybrid<br/>extend_hybrid_catalog · publish_cf_kaggle"]
-    MT[manual_rec_test]
-  end
-  ORM --> DB
-  ENG --> DB
-  BH --> ART
-  BH --> DB
-  MT --> DB
 
-  classDef fe fill:#DBEAFE,stroke:#2563EB,color:#0F172A
-  classDef be fill:#DCFCE7,stroke:#16A34A,color:#0F172A
-  classDef ai fill:#EDE9FE,stroke:#7C3AED,color:#0F172A
-  classDef db fill:#FEF3C7,stroke:#D97706,color:#0F172A
-  classDef off fill:#F1F5F9,stroke:#64748B,color:#0F172A
-  class P,RQ,AX fe
-  class R,S,RT,ORM be
-  class ENC,ENG,ART ai
-  class DB,DF db
-  class IM,BH,MT off
-  style FE fill:#F8FAFC,stroke:#93C5FD,color:#0F172A
-  style BE fill:#F8FAFC,stroke:#86EFAC,color:#0F172A
-  style AI fill:#F8FAFC,stroke:#C4B5FD,color:#0F172A
-  style OFF fill:#F8FAFC,stroke:#CBD5E1,color:#0F172A
-  style DBS fill:#F8FAFC,stroke:#FCD34D,color:#0F172A
-  linkStyle default stroke:#64748B,stroke-width:1.6px
+  subgraph BE["Backend · FastAPI (:8000)"]
+    R["api/routes<br/>auth · learner · catalog · admin"]
+    S["services<br/>profile · interaction · course<br/>recommendation · hybrid · taxonomy · admin"]
+    E["recsys/hybrid<br/>HybridEngine"]
+    ENC["BGE-M3 encoder<br/>(sentence-transformers, CPU)"]
+    R --> S --> E
+    S --> ENC
+    E --> ENC
+  end
+
+  subgraph DB["PostgreSQL 17 + pgvector"]
+    T1[("Người học, lịch sử,<br/>nhật ký")]
+    T2[("Khóa học, kỹ năng,<br/>danh mục CIP / O*NET")]
+    T3[("Chunk, vector, BM25,<br/>phiên bản mô hình")]
+  end
+
+  ART[["artifacts/hybrid/&lt;version&gt;<br/>xgb_lexical.json · xgb_semantic.json"]]
+  OFF["scripts/ (offline)<br/>import · encode · build · publish"]
+
+  Q -- "REST /api/*" --> R
+  S -- "SQLAlchemy 2 · psycopg 3" --> DB
+  E -- "nạp một lần / phiên bản" --> T3
+  E -- "kiểm sha256" --> ART
+  OFF --> DB
+  OFF --> ART
 ```
 
-- **`recsys/` độc lập với web và DB.**
-  - Engine nhận một `UserContext` (lịch sử, vector User Profile, kỹ năng…) và trả về kết quả dạng dict.
-  - Ba nơi dùng chung đúng một đoạn mã engine: API, script kiểm chứng notebook và unit test. Nhờ đó, kết quả trên web là kết quả của chính pipeline đã đánh giá.
-- **Route không chứa logic gợi ý.** Route gọi `services/*`. Service lấy dữ liệu từ DB, gọi engine, lưu log và trả về.
-- **Mô hình chỉ nạp một lần.**
-  - `hybrid_runtime` (`app/services/hybrid_service.py`) nạp **phiên bản `is_active`** của mô hình lai khi server khởi động, trong một luồng nền:
-    - từ DB: vector chunk BGE-M3, sparsevec BM25, từ điển, 54 ô `fusion_weights`;
-    - từ `artifacts/hybrid/<version>`: XGBoost và NCF, kèm kiểm tra sha256.
-  - Chunk hồ sơ được mã hóa bằng `recsys/hybrid/encoder.py`; `AIRuntime` chỉ giữ bộ mã hóa BGE-M3 cho tra cứu ngành / nghề gần nghĩa. Hai bộ dùng chung một mô hình trong tiến trình, và việc mã hóa được khóa (lock) để an toàn khi có nhiều luồng.
+## 3. Các lớp
 
-## 2. Các phương pháp Recommendation
+### 3.1 Frontend (`frontend/src`)
 
-Bảng dưới là tên hiển thị trên giao diện.
+Ứng dụng một trang (SPA). Mọi dữ liệu lấy qua REST API; frontend không chứa logic gợi ý.
 
-- Khóa nội bộ trong mã nguồn (cột cuối) giữ nguyên như notebook.
-- Ý nghĩa các nhóm: **CF** = Collaborative Filtering, **CBF** = Content-Based Filtering, **Baseline** = phương pháp đối chứng.
+| Thư mục | Nội dung |
+|---|---|
+| `pages/` | `Landing`, `Auth` (đăng nhập / đăng ký), `Courses`, `CourseDetail`, `Profile`, `Recommendations`, `History`, `Admin`, `NotFound` |
+| `components/` | `CourseCard`, `Recommendation` (thẻ gợi ý + panel *Why this course*), `TaxonomyPicker` (chọn ngành / nghề), `TagInput`, `ui`, `visual`, `covers` |
+| `api/` | `client.ts` (axios, gắn token, chuyển lỗi về một dạng), `endpoints.ts` (danh sách lời gọi API) |
+| `hooks/` | `useAuth`, `useCourseActions` (học / chưa học / lưu), `useToast` |
+| `layouts/` | `AppLayout` (thanh điều hướng, kiểm tra quyền) |
+| `types/` | Kiểu TypeScript khớp với response của API |
 
-| Method | Group | Trong hybrid mặc định | Trọng số | Khóa nội bộ / tên trong notebook |
-|---|---|---|---|---|
-| Markov Order-1 | CF | Có | 1.0 | `chuyen` / *Chuyen tiep* |
-| NCF | CF | Có | 1.0 | `ncf` / *NCF* |
-| BM25 | CBF | Có | 0.25 | `bm25` / *BM25* |
-| TF-IDF | CBF | Không (trọng số 0) | 0 | – / *TF-IDF* |
-| BGE | CBF | Có | 0.25 | `bge` / *BGE* |
-| SBERT | CBF | Không (trọng số 0) | 0 | – / *SBERT* |
-| MostPop | Baseline | Có | 0.25 | `pho_bien` / *Pho bien* |
-| User Profile (BGE) | CBF | Có | 0.25 | `ho_so` / *Ho so* |
-| Random | Baseline | Không (chỉ đối chứng) | – | – / *Ngau nhien* |
+Định tuyến (`App.tsx`): `/`, `/login`, `/register` công khai; `/courses`, `/courses/:id` xem được khi chưa đăng nhập; `/profile`, `/recommendations`, `/history` cần đăng nhập; `/admin` cần quyền admin. `/dashboard` chuyển hướng sang `/recommendations`.
 
-- Tên hiển thị nằm trong [`backend/recsys/config.py`](../backend/recsys/config.py), ở `COMPONENT_LABELS` và `COMPONENT_GROUP`.
-- Kết quả test của cả 9 phương pháp được chép từ ô 17 của notebook vào [`recsys/presets.py`](../backend/recsys/presets.py) (`BENCHMARK`).
-- Việc đổi nhãn **không** thay đổi trọng số hay cách tính. Test `test_display_labels_and_groups` kiểm tra điều này.
+### 3.2 Backend API (`backend/app`)
 
-## 3. Luồng gợi ý cá nhân hóa
+| Thư mục | Vai trò |
+|---|---|
+| `main.py` | Tạo ứng dụng FastAPI, CORS, middleware đo thời gian (header `X-Response-Time-ms`), đăng ký 4 router, `GET /api/health`. Khi khởi động, một luồng nền nạp mô hình lai và BGE-M3 để server nhận request ngay |
+| `api/routes/` | Lớp HTTP mỏng: kiểm tra đầu vào bằng Pydantic rồi gọi service. `auth` (`/api/auth`), `learner` (`/api/me`), `catalog` (`/api/courses`, `/api/meta`, `/api/recommendations`), `admin` (`/api/admin`) |
+| `api/deps.py` | Phụ thuộc dùng chung: phiên DB, người dùng hiện tại từ JWT, kiểm tra quyền admin |
+| `services/` | Nghiệp vụ, mỗi file một nhóm chức năng (bảng ở mục 3.3) |
+| `schemas.py` | Mô hình Pydantic cho request / response |
+| `db/` | `models.py` (25 bảng SQLAlchemy, nguồn của `database/schema.sql`), `session.py`, `ddl_extras.py` (trigger kiểm số chiều vector) |
+| `core/` | `config.py` (cấu hình đọc từ `.env`), `security.py` (bcrypt, JWT), `errors.py` (định dạng lỗi chung), `logging.py` |
+
+### 3.3 Service
+
+| Service | Chức năng |
+|---|---|
+| `profile_service` | Đọc / lưu hồ sơ, tổng hợp *Knowledge & Skills* từ khóa đã học, lịch sử dùng cho gợi ý |
+| `taxonomy_service` | Tra cứu và gán mã CIP 2020 / O\*NET-SOC cho chữ người học gõ |
+| `interaction_service` | Lịch sử học (đã học / chưa học), khóa đã lưu, nhật ký hoạt động |
+| `course_service` | Danh sách khóa (lọc, sắp xếp, phân trang), bộ lọc, chi tiết khóa, tùy chọn cho form hồ sơ |
+| `recommendation_service` | Gọi engine, ghép thẻ khóa học, lưu lần gợi ý, tab Compare |
+| `hybrid_service` | Nạp mô hình lai từ DB + artifacts, đếm Markov / độ phổ biến từ DB, đồng bộ chunk và vector hồ sơ |
+| `ai_runtime` | Bộ mã hóa BGE-M3 cho tra cứu ngành / nghề gần nghĩa |
+| `dashboard_service` | Số liệu tổng hợp cho `GET /api/me/dashboard` |
+| `admin_service` | Quản lý người dùng, ẩn / hiện khóa học, nhật ký gợi ý |
+| `manual_test_service` | Kịch bản kiểm thử thủ công "gợi ý lại khóa cuối" ([TESTING.md](TESTING.md)) |
+| `common` | Ghi nhật ký, dựng thẻ khóa học, trạng thái khóa của người dùng, danh sách khóa ẩn |
+
+### 3.4 Thư viện gợi ý (`backend/recsys`)
+
+Gói Python độc lập với FastAPI. Cả script huấn luyện và backend dùng chung, nên văn bản chunk và công thức lúc huấn luyện trùng với lúc phục vụ.
+
+| Module | Nội dung |
+|---|---|
+| `hybrid/config.py` | Hằng số: 6 chunk khóa, 3 chunk hồ sơ, lưới BM25, mô hình BGE-M3, 4 chế độ phục vụ, `PREREQ_MIN_COVERAGE` |
+| `hybrid/core.py` | z-score (`ztk`), λ_u, công thức λ, dựng chunk hồ sơ |
+| `hybrid/markov.py` | Ma trận chuyển tiếp bậc 1, điểm Markov theo lịch sử có trọng số 0,5^k |
+| `hybrid/content.py` | 54 ô BM25 / BGE-M3, XGBoost LambdaMART, TreeSHAP cho giải thích |
+| `hybrid/engine.py` | `HybridEngine`: tính điểm 4 chế độ, lọc, giải thích, bảng Compare |
+| `encoder.py`, `hybrid/encoder.py` | Một mô hình BGE-M3 dùng chung trong tiến trình: 512 token cho tra cứu ngành / nghề, 2.048 token cho chunk của mô hình lai; bộ đệm vector chunk theo sha1 văn bản |
+| `hybrid/diversity.py` | Vector nội dung khóa dùng cho câu giải thích |
+| `hybrid/cf.py` | Mã NCF (NeuMF) chỉ còn để đọc artifact tham chiếu; không được gọi khi phục vụ |
+| `components.py`, `text.py` | Câu tóm tắt hồ sơ, tách danh sách `a; b` |
+
+### 3.5 Cơ sở dữ liệu
+
+PostgreSQL 17.10 với pgvector 0.8.7, 25 bảng, khoảng 440 MB. Có 4 nhóm bảng: người học và hoạt động, khóa học, danh mục chuẩn, mô hình lai. Vector dense (BGE-M3, 1.024 chiều) và vector thưa BM25 (`sparsevec`) đều nằm trong DB. Chi tiết: [DATABASE.md](DATABASE.md).
+
+### 3.6 Script offline (`backend/scripts`)
+
+Chạy bằng `python -m scripts.<tên>` trong `backend/`. Không chạy khi phục vụ.
+
+| Nhóm | Script |
+|---|---|
+| Khởi tạo | `init_db` (tạo DB, extension, bảng), `import_data` (nạp khóa học, người học, lượt học, tài khoản admin), `migrate_taxonomy` (CIP 2020, O\*NET) |
+| Mô hình lai | `migrate_hybrid` (bảng chunk / vector), `encode_bge_m3_chunks`, `build_hybrid` (học và đánh giá), `extend_hybrid_catalog` (xuất bản trên 4.114 khóa), `backfill_profile_chunks`, `publish_cf_kaggle` |
+| Dữ liệu bổ sung | `migrate_cf_history`, `migrate_cf_users` (nạp đủ `data_cf_4114`) |
+| Bảo trì | `migrate_db_optimize` (`status`, `apply`, `prune`), `migrate_drop_in_progress` |
+| Đánh giá / kiểm thử | `eval_catalog`, `manual_rec_test` |
+
+Thứ tự chạy đầy đủ nằm trong [README](../README.md#xây-dựng-dữ-liệu-và-mô-hình).
+
+## 4. Vòng đời mô hình
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontSize": "14px", "actorBkg": "#DBEAFE", "actorBorder": "#2563EB", "actorTextColor": "#0F172A", "actorLineColor": "#94A3B8", "signalColor": "#475569", "signalTextColor": "#0F172A", "labelBoxBkgColor": "#EDE9FE", "labelBoxBorderColor": "#7C3AED", "labelTextColor": "#0F172A", "noteBkgColor": "#FEF3C7", "noteBorderColor": "#D97706", "noteTextColor": "#0F172A", "activationBkgColor": "#EDE9FE", "activationBorderColor": "#7C3AED", "sequenceNumberColor": "#FFFFFF"}}}%%
-sequenceDiagram
-  participant U as Learner
-  participant API as /api/recommendations
-  participant PS as profile_service
-  participant E as RecommenderEngine
-  participant DB as PostgreSQL + pgvector
-  rect rgb(248, 250, 252)
-  U->>API: GET ?k=10
-  API->>PS: build_context(user)
-  PS->>DB: User Profile, interactions (status = completed)
-  PS->>DB: Knowledge & Skills = ky_nang_dat_duoc của khóa đã học
-  PS->>E: (nếu 3 trường hồ sơ đổi) mã hóa BGE-M3, lưu cột vector(1024)
-  API->>E: recommend(ctx, weights)
-  E->>E: 1. raw score 6 model
-  E->>E: 2. z-score theo người (khóa chưa học)
-  E->>E: 3. hybrid score = Σ w·z
-  E->>E: 4. re-ranking: loại đã học / trùng / ẩn; chặn chuỗi + kỹ năng (thay thế); cấp độ thấp trước
-  E->>E: 5. giải thích từ đóng góp w·z
-  API->>DB: recommendation_runs + items
-  API-->>U: Top-K + giải thích + timings
-  end
+flowchart LR
+  A["data_Final_can_bang<br/>20.544 người · 278 khóa"] -->|build_hybrid| B["Chọn k1/b BM25, cách gộp ô,<br/>XGBoost, μ · β · λmax trên val<br/>đo trên test"]
+  B -->|"logs/hybrid_eval_&lt;ts&gt;.pkl"| C["extend_hybrid_catalog"]
+  C -->|"một giao dịch"| D[("rec_model_versions (is_active)<br/>chunk · vector · BM25 · 54 ô")]
+  C --> E[["artifacts/hybrid/&lt;version&gt;"]]
+  D --> F["HybridRuntime<br/>(backend)"]
+  E --> F
+  G[("interactions")] -->|"đếm lại khi có lượt học mới"| F
 ```
 
-| Bước | Cài đặt | Nguồn trong notebook |
-|---|---|---|
-| User Profile embedding | `profile_text()` tạo chuỗi "Field of study: …. Interests: …. Career goal: …." rồi mã hóa bằng BGE-M3, không dùng chỉ dẫn truy vấn | ô 8 |
-| Lịch sử học | Chỉ các lượt có `status = completed`. Recency weight `w = 0.5^(số khóa lùi về trước)` | hàm `wmat` (`gan_day_1`) |
-| Course embedding | BGE-M3 trên `van_ban`, 512 token đầu, chuẩn hóa L2 | ô 7 (`firstp`) |
-| CBF | BM25 (`G = Q·Dᵀ`, k1 = 0.9, b = 1.0); BGE (Σ wⱼ·cos); User Profile (BGE) | ô 6, 7, 8 |
-| CF | NCF (NeuMF), Markov Order-1 | ô 11, 12 |
-| Baseline | MostPop = log(1 + số lượt học) | ô 11 |
-| Ensemble | z-score theo người, cấu hình `lai tat ca` | ô 15 |
-| Re-ranking | Loại khóa đã học (như notebook), khóa trùng, khóa bị ẩn; chặn khóa giữa chuỗi khi chưa học khóa liền trước và khóa chưa đủ kỹ năng đầu vào (có thay thế); ưu tiên cấp độ thấp – [RECOMMENDATION_RULES.md](RECOMMENDATION_RULES.md) | yêu cầu đề cương, 08/12/2026 |
+- **Huấn luyện** (`build_hybrid`) dùng giao thức leave-last-out trên tập đánh giá. Mọi tham số chọn trên tập val, số liệu báo cáo trên tập test.
+- **Xuất bản** (`extend_hybrid_catalog`) giữ nguyên tham số đã học, tính lại BM25 và vector cho 4.114 khóa, ghi một phiên bản mới và đặt `is_active` trong cùng một giao dịch.
+- **Phục vụ:** `HybridRuntime.engine()` kiểm tra mỗi request:
+  - phiên bản `is_active` đổi thì nạp lại toàn bộ mô hình;
+  - dấu thời gian của bảng `interactions` đổi thì chỉ đếm lại Markov và độ phổ biến (`set_online`).
 
-**Khác biệt có chủ đích so với notebook.** Chỉ khác giao thức đánh giá, công thức giữ nguyên.
+  Nhờ vậy lượt học mới trên web có tác dụng ngay với lần gợi ý sau, không cần khởi động lại.
+- **Kiểm tra khi nạp:** mỗi chunk có vector của mô hình đang dùng và `content_sha1` khớp văn bản; từ điển BM25 đủ `vocab_size`; sha256 của artifact khớp. Sai một điều kiện thì API trả `503 engine_unavailable`, không phục vụ kết quả sai.
 
-- Notebook huấn luyện NCF, Markov Order-1 và MostPop **theo từng quý**.
-- Production dùng **toàn bộ** lượt học quan sát được (cùng siêu tham số).
-- `verify_notebook_parity.py` tái tạo đúng giao thức theo quý cho Markov Order-1: test nDCG@10 = 0.6225, giống notebook.
+## 5. Bảo mật và vận hành
 
-**Xử lý thiếu tín hiệu.** Model không có tín hiệu cho một người học sẽ là hằng số, nên z = 0 (đúng như `zmat` của notebook).
-
-| Tình huống | Model bằng 0 |
+| Mục | Cách làm |
 |---|---|
-| Người mới chưa có lịch sử | BM25, BGE, Markov Order-1 |
-| Người dùng ngoài dữ liệu huấn luyện NCF | NCF |
-| Chưa khai báo hồ sơ | User Profile (BGE) |
+| Mật khẩu | bcrypt; mật khẩu mới phải đủ độ mạnh (`422 weak_password`) |
+| Phiên đăng nhập | JWT HS256, hạn 8 giờ (`JWT_EXPIRE_MINUTES`), gửi trong header `Authorization: Bearer`. Đăng xuất chỉ hủy token ở client |
+| Phân quyền | `role` ∈ `user`, `admin`. Route `/api/admin/*` kiểm tra admin; tài khoản `is_active = false` không đăng nhập được |
+| Đăng nhập nhanh tài khoản demo | Chỉ khi `ENV=development` |
+| Lỗi | Một định dạng JSON chung `{error: {code, message, details}}` ([API.md](API.md)) |
+| Nhật ký | Mỗi request `/api/*` ghi method, đường dẫn, mã trạng thái, thời gian. Sự kiện nghiệp vụ ghi vào bảng `activity_logs` |
+| Cấu hình | `backend/.env` (không commit). Mẫu: `backend/.env.example` |
+| Mô hình ngôn ngữ | `HF_OFFLINE=true`: dùng BGE-M3 có sẵn trong cache HuggingFace, không tải mạng khi chạy |
 
-## 4. User Profile và trạng thái học
+## 6. Phạm vi hiện tại
 
-| Phần | Nguồn dữ liệu | Dùng cho |
-|---|---|---|
-| **Field of Study, Interests, Career Goal** | Người dùng nhập (`learner_profiles`) | User Profile embedding (đúng 3 trường như notebook); Interests còn dùng cho nhãn "khớp sở thích" |
-| **Knowledge & Skills** (chỉ đọc) | Hợp `ky_nang_dat_duoc` (cột `courses.skills_text`) của mọi khóa **đã học** | Hiển thị; loại kỹ năng đã có khỏi "Skills Acquired (new)"; kiểm tra prerequisite skills |
-| **Completed Courses** | `interactions` | Lịch sử cho BM25 / BGE / Markov Order-1, loại khóa đã học |
+- **4 chế độ gợi ý:** `hybrid` (mặc định), `markov`, `lexical`, `semantic`.
+- **Trạng thái lịch sử học:** chỉ `completed` (đã học) và `not_learned` (chưa học, giữ bản ghi).
+- **Không còn trong ứng dụng:**
+  - chế độ CF / NCF (gỡ 18/12/2026; `ncf.pt` chỉ còn trong thư mục artifact để kiểm sha256);
+  - giải thích bằng LLM, trang *Pipeline Insights*, *Semantic Search*, *Similar courses*;
+  - đa dạng hóa MMR, ưu tiên cấp độ, khóa thay thế khi bị chặn.
 
-**Cách tổng hợp Knowledge & Skills** (`profile_service.knowledge_skills`):
+## 7. Đọc tiếp
 
-1. Lấy các khóa có lượt học `status = completed`.
-2. Tách `ky_nang_dat_duoc` theo `;`.
-3. Chuẩn hóa từng nhãn: giải mã HTML, gộp khoảng trắng, bỏ dấu câu thừa.
-4. Gộp trùng không phân biệt hoa thường, giữ cách viết gặp nhiều nhất.
-5. Đếm số khóa cung cấp mỗi kỹ năng.
-6. Đếm riêng các khóa có `ky_nang_dat_duoc` null hoặc rỗng; các khóa này không sinh kỹ năng.
-
-Hệ thống không còn nhận kỹ năng tự khai báo ("Current Skills"), trình độ học vấn, mục tiêu học tập hay Skills to Develop. Các cột DB tương ứng đã gỡ ngày 17/12/2026 (xem [DATABASE.md](DATABASE.md)).
-
-**Trạng thái lượt học** (`interactions.status`):
-
-| Giá trị | Nhãn UI | Được xem là "đã học"? |
-|---|---|---|
-| `completed` | Completed | Có – trạng thái “đã học” duy nhất (bỏ `in_progress` từ 20/12/2026, các lượt cũ đã gộp vào `completed`) |
-| `not_learned` | Not Learned | **Không**. Bản ghi được giữ (không xóa lịch sử) nhưng bị loại khỏi lịch sử gợi ý, Knowledge & Skills, bộ lọc "Hide Completed Courses" và trạng thái trên thẻ khóa học |
-
-Hằng số `LEARNED_STATUSES` nằm trong [`app/db/models.py`](../backend/app/db/models.py) và là nguồn duy nhất cho định nghĩa "đã học".
-
-## 5. Giải thích gợi ý (Explainable Recommendation)
-
-| Lý do | Công thức / nguồn |
+| Muốn biết | Tài liệu |
 |---|---|
-| "x% người học A học tiếp ngay khóa này" (Markov Order-1) | `P[A, i]`, với A = argmaxⱼ wⱼ·P[j, i] |
-| "Nội dung gần về ngữ nghĩa với A (cosine c)" (BGE) | `cos(E[A], E[i])` |
-| "Chia sẻ nhiều thuật ngữ với A (BM25 s)" | `G_bm25[A, i]` |
-| "Tương đồng với User Profile: cosine c (cao hơn p% khóa)" | `profile_vec · E[i]` và phân vị |
-| "Người học tương tự thường chọn (NCF +z σ)" | z của NCF |
-| "Được nhiều người học lựa chọn" (MostPop) | Số lượt học trong dữ liệu |
-| Skills Acquired (new) | `ky_nang_dat_duoc` của khóa trừ Knowledge & Skills |
-| Career Goal match | cosine(vector "Career goal: …", khóa) và phân vị: ≥ 80 là High, ≥ 50 là Medium |
-| Prerequisite skills | `yeu_cau_dau_vao` chưa có trong Knowledge & Skills. Chỉ cảnh báo, không loại khóa |
-
-- Chỉ hiển thị lý do của model có đóng góp dương.
-- Đóng góp của mỗi thành phần = trọng số (λ_u, (1−λ_u)·β, (1−λ_u)·(1−β)) × z; tổng các đóng góp = điểm cuối ([WHY_THIS_COURSE.md](WHY_THIS_COURSE.md)).
-- "Match" (0–100) là **percentile xếp hạng**, không phải xác suất.
-
-- Tầng giải thích rule-based + AI (Gemini) đã gỡ ngày 07/12/2026; lời giải thích là bằng chứng của engine lai
-  ([HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md), mục 3).
-
-## 6. Semantic Search khác Recommendation
-
-| | Semantic Search | Personalized Recommendation |
-|---|---|---|
-| Đầu vào | Một truy vấn ngôn ngữ tự nhiên (đa ngôn ngữ) | User Profile + lịch sử + hành vi cộng đồng |
-| Điểm | cosine(BGE-M3(truy vấn), course vector), tính trong PostgreSQL bằng pgvector `<=>` | Σ w·z của 6 model (numpy) |
-| Đối chứng | BM25 trên cùng truy vấn (chế độ "Compare") | Các chế độ của tab Compare |
-
-## 7. Lưu trữ vector
-
-> Cập nhật 17/12/2026, sau khi tối ưu lược đồ ([DATABASE.md](DATABASE.md), mục 6).
-
-- Database là **PostgreSQL 17 + pgvector 0.8.7**. Vector đã chuẩn hóa L2 và lưu **theo chunk**:
-  - `course_chunk_embeddings` (6 chunk khóa) và `learner_profile_chunk_embeddings` (3 chunk hồ sơ `field` / `career` / `interests`): BGE-M3, 1.024 chiều;
-  - `course_chunk_lexical`: vector thưa BM25 (`sparsevec`) theo từng phiên bản mô hình.
-- **Điểm gợi ý tính bằng NumPy trong bộ nhớ.** Engine nạp toàn bộ vector của phiên bản `is_active` một lần, vì z-score cần điểm của *mọi* khóa chưa học, và giữ đúng công thức notebook.
-- **PostgreSQL chỉ dùng `<=>` cho danh mục:** gợi ý ngành / nghề gần nghĩa khi gõ, quét chính xác `cip_programs` / `onet_occupations` (vài nghìn dòng).
-- **Không có chỉ mục HNSW / IVFFlat**, vì không truy vấn láng giềng gần nào chạy trên bảng vector chunk. Chỉ mục HNSW cũ (152 MB, 0 lượt dùng) đã gỡ ngày 17/12/2026.
-- Bảng vector toàn văn `course_embeddings` (mục "khóa tương tự", giao diện không hiển thị), `app/db/vector_store.py` và các cột vector hồ sơ nguyên khối đã gỡ cùng ngày.
-- Engine từ chối nạp nếu artifact XGBoost / NCF không khớp sha256 ghi trong `rec_model_versions.artifact_sha256`.
-
-## 8. Bảo mật và vận hành
-
-| Hạng mục | Cách làm |
-|---|---|
-| Mật khẩu | bcrypt (12 rounds) |
-| Phiên đăng nhập | JWT HS256, hết hạn sau 8 giờ. Secret đặt trong `.env`, không commit |
-| Phân quyền | `user` / `admin` |
-| Validation | Pydantic. Lỗi trả về theo định dạng thống nhất `{error: {code, message, details}}` |
-| Lỗi cơ sở dữ liệu | Mất DB trả `503 database_unavailable`; lỗi câu lệnh trả `500 database_error` |
-| Mô hình không tải được | `503 model_unavailable`. Các chức năng không cần mã hóa vẫn chạy |
-| Logging | stdout + `backend/logs/app.log`; header `X-Response-Time-ms` |
-| Manual test | Biến `RECOMMENDATION_TEST_*` / `TEST_USER_n_*` chỉ chứa ID; backup ở `backend/backups/` (git-ignored). Xem [RECOMMENDATION_MANUAL_TEST.md](RECOMMENDATION_MANUAL_TEST.md) |
+| Công nghệ và phiên bản | [TECH_STACK.md](TECH_STACK.md) |
+| Từng chức năng chạy qua những bước nào | [FUNCTIONAL_FLOWS.md](FUNCTIONAL_FLOWS.md) |
+| Bảng, cột, ràng buộc, vector | [DATABASE.md](DATABASE.md) |
+| Endpoint và định dạng dữ liệu | [API.md](API.md) |
+| Công thức gợi ý và kết quả đánh giá | [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) |
+| Luật lọc sau mô hình | [RECOMMENDATION_RULES.md](RECOMMENDATION_RULES.md) |
+| Câu giải thích *Why this course* | [WHY_THIS_COURSE.md](WHY_THIS_COURSE.md) |
+| Danh mục ngành / nghề | [TAXONOMY.md](TAXONOMY.md) |
+| Kiểm thử | [TESTING.md](TESTING.md) |
+| Kịch bản demo | [DEMO.md](DEMO.md) |

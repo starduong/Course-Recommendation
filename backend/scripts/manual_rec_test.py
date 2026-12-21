@@ -98,7 +98,7 @@ def write_env(cases: list[dict], enabled: bool = True) -> None:
     text = raw.replace("\r\n", "\n")
     lines = [BEGIN,
              "# Purpose: verify whether the last previously learned course can appear again in recommendations.",
-             "# Values are users.id / courses.id taken from CourseRecDB (see docs/RECOMMENDATION_MANUAL_TEST.md).",
+             "# Values are users.id / courses.id taken from CourseRecDB (see docs/TESTING.md).",
              "# No password / secret here. Rollback: python -m scripts.manual_rec_test rollback --backup <file>",
              f"RECOMMENDATION_TEST_ENABLED={'true' if enabled else 'false'}",
              "RECOMMENDATION_TEST_TOP_N=10", ""]

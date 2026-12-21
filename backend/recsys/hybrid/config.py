@@ -6,8 +6,8 @@ Hằng số chép từ ô 2 của notebook. Giá trị CHỌN TRÊN VAL (k1/b c�
 ghép 54 ô, μ, β, λmax, cấu hình NCF) KHÔNG đặt tay ở đây – scripts/build_hybrid.py học lại trên dữ liệu của notebook
 (data_Final_can_bang) theo đúng quy trình và ghi vào database / artifacts.
 
-Các chế độ phục vụ: hybrid (công thức λ), cf (NCF – chế độ riêng, không thuộc công thức), markov, lexical (BM25 · 54 ô
-XGBoost), semantic (BGE-M3 · 54 ô XGBoost).
+Các chế độ phục vụ: hybrid (công thức λ), markov, lexical (BM25 · 54 ô XGBoost), semantic (BGE-M3 · 54 ô XGBoost).
+Chế độ CF (NCF) đã gỡ ngày 18/12/2026; hằng số NCF bên dưới chỉ còn để đọc artifact tham chiếu.
 """
 from __future__ import annotations
 

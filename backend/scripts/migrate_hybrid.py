@@ -1,4 +1,4 @@
-"""Migration: lược đồ lưu trữ vector cho mô hình lai λ · Markov + từ vựng BM25 + ngữ nghĩa BGE-M3 (docs/VECTOR_DB.md).
+"""Migration: lược đồ lưu trữ vector cho mô hình lai λ · Markov + từ vựng BM25 + ngữ nghĩa BGE-M3 (docs/DATABASE.md §5–6).
 
     python -m scripts.migrate_hybrid status
     python -m scripts.migrate_hybrid apply      # tạo bảng + trigger kiểm tra số chiều + chỉ mục

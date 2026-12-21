@@ -29,7 +29,7 @@ def facets(db: Session = Depends(get_db)):
     return course_service.facets(db)
 
 
-@router.get("/courses/{course_id}", summary="Chi tiết khóa học + khóa tương đồng (BGE-M3)")
+@router.get("/courses/{course_id}", summary="Chi tiết khóa học + các khóa cùng chuỗi, khóa liền trước")
 def course_detail(course_id: int, user: M.User | None = Depends(optional_user), db: Session = Depends(get_db)):
     return course_service.detail(db, course_id, user)
 

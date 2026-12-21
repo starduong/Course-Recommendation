@@ -1,29 +1,38 @@
-# Thiết kế cơ sở dữ liệu – `courserec` (PostgreSQL 17 + pgvector)
+# Cơ sở dữ liệu
 
-- **DDL đầy đủ:** [`../database/schema.sql`](../database/schema.sql). File này được sinh tự động từ `backend/app/db/models.py`, bằng `python -m scripts.init_db` hoặc `migrate_db_optimize apply`.
-- **Hệ quản trị:** PostgreSQL 17.10 (service `postgresql-x64-17`, port 5432), extension **pgvector 0.8.7**.
-- **Kết nối:** SQLAlchemy 2 + psycopg 3 (`postgresql+psycopg://`). Kiểu `Vector` / `SPARSEVEC` / `HALFVEC` lấy từ gói `pgvector`.
-- **Quy ước kiểu dữ liệu:**
-  - `VARCHAR(n)` cho văn bản ngắn, `TEXT` cho văn bản dài (UTF-8).
-  - `TIMESTAMP` theo UTC (`timezone('UTC', now())`).
-  - `JSONB` cho cấu hình / số liệu / nhật ký có cấu trúc.
-  - Vector dense dùng `vector`, vector thưa dùng `sparsevec`.
-- **Quy mô (17/12/2026):** **25 bảng**, **370 MB**. Trước lần tối ưu ngày 17/12/2026 là 28 bảng, 922 MB (mục 6).
+| Mục | Giá trị |
+|---|---|
+| Hệ quản trị | PostgreSQL 17.10 (dịch vụ `postgresql-x64-17`, cổng 5432), database `courserec` |
+| Extension | pgvector 0.8.7: kiểu `vector`, `sparsevec`, `halfvec` |
+| Kết nối | SQLAlchemy 2 + psycopg 3 (`postgresql+psycopg://`) |
+| Nguồn lược đồ | `backend/app/db/models.py`. DDL đầy đủ được sinh ra ở [`database/schema.sql`](../database/schema.sql) bởi `python -m scripts.init_db` hoặc `migrate_db_optimize apply` |
+| Quy mô (21/12/2026) | **25 bảng, 439 MB**, một phiên bản mô hình đang hoạt động (`hybrid-lambda-20261220-213451`) |
+
+**Quy ước kiểu dữ liệu:**
+
+- `VARCHAR(n)` cho văn bản ngắn, `TEXT` cho văn bản dài (UTF-8).
+- `TIMESTAMP` theo UTC (`timezone('UTC', now())`).
+- `JSONB` cho cấu hình, số liệu đánh giá, đóng góp điểm.
+- Vector dense dùng `vector`, vector thưa dùng `sparsevec`.
 
 ## 1. Sơ đồ quan hệ
 
-Có 4 nhóm bảng: người học, khóa học, danh mục chuẩn và mô hình lai. Các bảng nhật ký xem ở mục 2.
+Có 4 nhóm bảng: **người học và hoạt động**, **khóa học**, **danh mục chuẩn**, **mô hình lai**.
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontSize": "13px", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "lineColor": "#64748B"}}}%%
+%%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "fontSize": "13px", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "lineColor": "#64748B", "textColor": "#0F172A", "tertiaryColor": "#FFFFFF", "relationLabelBackground": "#FFFFFF", "relationLabelColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "attributeBackgroundColorOdd": "#FFFFFF", "attributeBackgroundColorEven": "#F1F5F9"}, "themeCSS": "& { background-color: #FFFFFF !important; border: 1px solid #CBD5E1; border-radius: 6px; } .labelBkg { background-color: #FFFFFF !important; } .relationshipLabelBox { opacity: 1 !important; }"}}%%
 erDiagram
   users ||--o| learner_profiles : "1 hồ sơ"
   users ||--o{ interactions : "lịch sử học"
   users ||--o{ saved_courses : ""
+  users ||--o{ activity_logs : ""
+  users ||--o{ recommendation_runs : ""
+  recommendation_runs ||--o{ recommendation_items : ""
   users ||--o{ learner_profile_chunks : "≤ 3 chunk"
   learner_profile_chunks ||--o{ learner_profile_chunk_embeddings : "vector / mô hình"
   courses ||--o{ interactions : ""
   courses ||--o{ saved_courses : ""
+  courses ||--o{ recommendation_items : ""
   courses ||--o{ course_skills : ""
   skills ||--o{ course_skills : ""
   courses ||--o{ course_categories : ""
@@ -35,7 +44,7 @@ erDiagram
   embedding_models ||--o{ rec_model_versions : ""
   rec_model_versions ||--o{ course_chunk_lexical : ""
   rec_model_versions ||--o{ lexical_terms : "từ điển BM25"
-  rec_model_versions ||--o{ fusion_weights : "54 ô"
+  rec_model_versions ||--o{ fusion_weights : "54 ô × 2 họ"
   learner_profiles }o--o| cip_programs : "field_cip_code"
   learner_profiles }o--o| onet_occupations : "career_onet_code"
   onet_occupations }o--|| soc_major_groups : ""
@@ -44,175 +53,671 @@ erDiagram
 
 ## 2. Các bảng
 
-Số dòng và dung lượng đo ngày 17/12/2026, sau VACUUM FULL. Dung lượng đã gồm chỉ mục và TOAST.
+Số dòng và dung lượng đo ngày 21/12/2026. Dung lượng gồm chỉ mục và TOAST; "–" là dưới 0,5 MB.
 
-**Người học và hoạt động**
-
-| Bảng | Dòng | Dung lượng | Vai trò |
-|---|---:|---:|---|
-| `users` | 78.514 | 25 MB | Tài khoản: 78.512 người học của bộ dữ liệu (`is_dataset_user`, `dataset_user_id` = userId gốc; 20.544 của tập đánh giá + 57.968 bổ sung từ `data_cf_4114`), người đăng ký trên web, admin |
-| `learner_profiles` | 78.514 | 8,4 MB | Hồ sơ (người học bổ sung: hồ sơ trống): ngành (`field_cip_code` → CIP 2020), mục tiêu nghề (`career_onet_code` → O\*NET-SOC), sở thích; `*_input` / `*_match` = chữ đã gõ và cách ra mã |
-| `interactions` | 359.642 | 51 MB | **Lịch sử học**, đầu vào của gợi ý và ma trận Markov. Unique (user, course) |
-| `saved_courses` | 0 | – | Khóa đã lưu (nút Lưu trên giao diện); không ảnh hưởng điểm gợi ý |
-| `activity_logs` | 887 | 0,3 MB | Nhật ký sự kiện (đăng nhập, xem khóa, gợi ý, cập nhật hồ sơ…) |
-| `recommendation_runs` / `recommendation_items` | 411 / 3.505 | 1 MB | Mỗi lần gợi ý: chế độ, **trọng số (JSONB)**, độ trễ; từng khóa với điểm và **đóng góp từng thành phần (JSONB)** |
-
-**Khóa học**
+### 2.1 Người học và hoạt động
 
 | Bảng | Dòng | Dung lượng | Vai trò |
 |---|---:|---:|---|
-| `courses` | 4.114 | 16 MB | Catalog. `vector_index` = thứ tự dòng của `khoa_hoc.csv` = hàng trong ma trận của mô hình lai; `skills_text` = kỹ năng đạt được (nguồn của Knowledge & Skills); `required_skills_text` = yêu cầu đầu vào |
-| `skills`, `course_skills` | 2.464 / 71.863 | 6,6 MB | Kỹ năng chuẩn hóa và liên kết khóa – kỹ năng (`kind` ∈ gained, required) – phục vụ bộ lọc |
-| `course_categories` | 12.970 | 1,5 MB | Lĩnh vực / lĩnh vực con (`kind` ∈ domain, subdomain) – phục vụ bộ lọc |
+| `users` | 78.514 | 25 MB | Tài khoản. 78.512 người học của bộ dữ liệu (`is_dataset_user = true`, `dataset_user_id` = userId gốc), tài khoản đăng ký trên web và admin. `role` ∈ `user`, `admin`; `is_active` để khóa tài khoản |
+| `learner_profiles` | 78.514 | 8,3 MB | Hồ sơ 1–1 với `users`: `field_cip_code` (→ CIP 2020), `career_onet_code` (→ O\*NET-SOC), `career_soc_major`, `interests` (chuỗi `a; b`). `*_input` / `*_match` lưu chữ đã gõ và cách ra mã. Người học bổ sung từ `data_cf_4114` có hồ sơ trống |
+| `interactions` | 359.643 | 59 MB | **Lịch sử học**: đầu vào của gợi ý, ma trận Markov và Knowledge & Skills. Duy nhất theo (user, course) |
+| `saved_courses` | 0 | – | Khóa đã lưu. Không ảnh hưởng điểm gợi ý |
+| `activity_logs` | 1.092 | – | Nhật ký sự kiện (danh sách sự kiện: [FUNCTIONAL_FLOWS.md](FUNCTIONAL_FLOWS.md) §9) |
+| `recommendation_runs` | 492 | – | Mỗi lần gợi ý: chế độ (`preset`), trọng số (JSONB), số khóa lịch sử, số ứng viên, độ trễ, phiên bản mô hình |
+| `recommendation_items` | 4.280 | 1,1 MB | Từng khóa của một lần gợi ý: hạng, điểm, đóng góp từng thành phần (JSONB) |
 
-**Danh mục chuẩn** (chi tiết: [TAXONOMY.md](TAXONOMY.md))
+**Các cột chính của `interactions`**
+
+| Cột | Giá trị |
+|---|---|
+| `status` | `completed` (đã học) hoặc `not_learned` (chưa học, giữ bản ghi để truy vết và khôi phục). "Đã học" là hằng số `LEARNED_STATUSES` trong `models.py`; mọi truy vấn lịch sử lọc theo hằng số này |
+| `source` | `dataset` (bộ dữ liệu) hoặc `web` (tạo trên giao diện) |
+| `dataset_split` | `train` 56.631 · `val` 20.544 · `test` 20.544 (97.719 lượt của tập đánh giá) · `cf` 261.921 (lượt ngoài giao thức đánh giá, từ `data_cf_4114`) · NULL với lượt tạo trên web |
+| `rating` | 0–5; 0 là lượt của bộ dữ liệu không có đánh giá sao |
+| `interaction_date` | Ngày học; cùng với `id` quyết định thứ tự lịch sử |
+
+### 2.2 Khóa học
 
 | Bảng | Dòng | Dung lượng | Vai trò |
 |---|---:|---:|---|
-| `cip_programs` | 2.325 | 13 MB | CIP 2020 (định nghĩa ngành = chunk `field`); `vector` BGE-M3 để gợi ý gần nghĩa khi gõ |
+| `courses` | 4.114 | 16 MB | Danh mục khóa học. `vector_index` = hàng của khóa trong mọi ma trận của mô hình (0–277 là khóa của tập đánh giá). `skills_text` = kỹ năng đạt được; `required_skills_text` = yêu cầu đầu vào; `series`, `series_order`, `prerequisite_source` cho luật chuỗi; `is_active` để ẩn khóa |
+| `skills` | 2.464 | – | Kỹ năng đã chuẩn hóa |
+| `course_skills` | 71.863 | 6,3 MB | Khóa – kỹ năng, `kind` ∈ `gained`, `required`. Phục vụ bộ lọc |
+| `course_categories` | 12.970 | 1,6 MB | Lĩnh vực / lĩnh vực con của khóa (`kind` ∈ `domain`, `subdomain`). Phục vụ bộ lọc |
+
+### 2.3 Danh mục chuẩn
+
+Chi tiết nguồn và cách tra cứu: [TAXONOMY.md](TAXONOMY.md).
+
+| Bảng | Dòng | Dung lượng | Vai trò |
+|---|---:|---:|---|
+| `cip_programs` | 2.325 | 13 MB | CIP 2020. `definition` là văn bản chunk `field`; `vector` (BGE-M3) để gợi ý ngành gần nghĩa |
 | `soc_major_groups` | 23 | – | 23 nhóm nghề lớn SOC 2018 |
-| `onet_occupations` | 1.016 | 11 MB | Nghề O\*NET-SOC (mô tả nghề = chunk `career`); `vector_doc`, `vector_title` |
-| `onet_alt_titles` | 58.575 | 12 MB | Chức danh thay thế để tra nghề; `vector` (halfvec) tùy chọn, chỉ có khi chạy `migrate_taxonomy --alt-vectors` |
+| `onet_occupations` | 1.016 | 11 MB | Nghề O\*NET-SOC 2019. `description` là văn bản chunk `career`; `vector_doc`, `vector_title` để gợi ý nghề gần nghĩa |
+| `onet_alt_titles` | 58.575 | 12 MB | Chức danh thay thế để tra nghề. Cột `vector` (halfvec) chỉ có khi chạy `migrate_taxonomy --alt-vectors` |
 | `taxonomy_aliases` | 162 | – | Bảng tra tất định "chữ đã chuẩn hóa → mã" |
 
-**Mô hình lai** (chi tiết: [VECTOR_DB.md](VECTOR_DB.md), [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md))
+### 2.4 Mô hình lai
+
+Khái niệm vector, cách lưu và ví dụ: mục 5. Chi tiết cột từng bảng: mục 6.
 
 | Bảng | Dòng | Dung lượng | Vai trò |
 |---|---:|---:|---|
-| `embedding_models` | 1 | – | Danh mục mô hình mã hóa (`BAAI/bge-m3`, 1.024 chiều) |
-| `rec_model_versions` | 1 | – | Phiên bản mô hình đang phục vụ: μ, β, BM25, đường dẫn + sha256 artifact, kết quả đánh giá (JSONB). Chỉ một bản `is_active` (chỉ mục duy nhất có điều kiện) |
-| `course_chunks` | 20.931 | 18 MB | Văn bản 6 chunk của khóa (chỉ chunk khác rỗng) |
+| `embedding_models` | 1 | – | Mô hình mã hóa: `BAAI/bge-m3`, 1.024 chiều, 2.048 token |
+| `rec_model_versions` | 1 | – | Phiên bản mô hình: tham số, artifact, kết quả đánh giá. Chỉ một bản `is_active` |
+| `course_chunks` | 20.931 | 17 MB | Văn bản 6 chunk của khóa (chỉ chunk khác rỗng) |
 | `course_chunk_embeddings` | 20.931 | 113 MB | Vector BGE-M3 của chunk khóa |
-| `course_chunk_lexical` | 20.931 | 18 MB | Vector thưa BM25 (`sparsevec`) của chunk, theo phiên bản |
-| `lexical_terms` | 210.215 | 24 MB | Từ điển BM25 của phiên bản (term_id = chiều của sparsevec) |
-| `fusion_weights` | 108 | – | Độ quan trọng của 54 ô × 2 họ (BM25, BGE-M3) trong XGBoost |
-| `learner_profile_chunks` | 17.952 | 5 MB | Văn bản chunk hồ sơ (`field`, `career`, `interests`) |
-| `learner_profile_chunk_embeddings` | 17.952 | 98 MB | Vector BGE-M3 của chunk hồ sơ |
+| `course_chunk_lexical` | 20.931 | 18 MB | Trọng số BM25 (`sparsevec`) của chunk khóa, theo phiên bản |
+| `lexical_terms` | 210.215 | 24 MB | Từ điển BM25 của phiên bản (`term_id` = chiều của sparsevec) |
+| `fusion_weights` | 108 | – | 54 ô × 2 họ: vị trí trong vector đặc trưng XGBoost, cách gộp, độ quan trọng |
+| `learner_profile_chunks` | 17.951 | 5 MB | Văn bản chunk hồ sơ của 14.216 người có hồ sơ (`field` 2.294, `career` 2.213, `interests` 13.444) |
+| `learner_profile_chunk_embeddings` | 17.951 | 98 MB | Vector BGE-M3 của chunk hồ sơ |
 
-### `interactions.status`
+### 2.5 Dữ liệu tính khi đọc (không lưu)
 
-| Giá trị | Ý nghĩa | Thuộc lịch sử gợi ý / Knowledge & Skills? |
-|---|---|---|
-| `completed` | Đã học (trạng thái “đã học” duy nhất) | Có |
-| `not_learned` | **Chưa học**: bản ghi được giữ để truy vết và có thể khôi phục | Không |
-
-"Đã học" được định nghĩa bằng hằng số `LEARNED_STATUSES` trong `app/db/models.py`, và mọi truy vấn lịch sử đều lọc theo hằng số này.
-
-Các cột khác của bảng:
-
-- `source`: `dataset` (bộ dữ liệu) hoặc `web` (người dùng tạo trên web).
-- `dataset_split`: `train` / `val` / `test` (97.719 lượt của tập đánh giá), `cf` (261.921 lượt ngoài giao thức đánh giá: 21.413 lượt của người cũ – `migrate_cf_history` – và 240.508 lượt của 57.968 người bổ sung – `migrate_cf_users`), hoặc NULL với lượt tạo trên web.
-- `rating`: 0–5, trong đó 0 nghĩa là lượt của bộ dữ liệu không có đánh giá sao.
-
-### Dữ liệu tính khi đọc (không lưu)
-
-- **Knowledge & Skills:** hợp các `courses.skills_text` của khóa đã học. Chuỗi được tách theo `;`, chuẩn hóa nhãn, gộp các nhãn trùng (không phân biệt hoa thường), rồi đếm số khóa cung cấp mỗi kỹ năng.
-- **Câu tóm tắt hồ sơ** (`profile_text` trong API): ghép từ ngành, sở thích và mục tiêu nghề (`recsys.components.profile_text`).
-- **Trạng thái vector hồ sơ** (`has_vector`, `vector_model`, `vector_updated_at` trong API): đọc từ `learner_profile_chunk_embeddings`.
+| Dữ liệu | Cách tính |
+|---|---|
+| Knowledge & Skills | Hợp `skills_text` của các khóa `completed`: tách theo `;`, chuẩn hóa nhãn, gộp nhãn trùng (không phân biệt hoa thường), đếm số khóa cung cấp mỗi kỹ năng |
+| Câu tóm tắt hồ sơ (`profile_text`) | Ghép ngành, sở thích, mục tiêu nghề (`recsys.components.profile_text`) |
+| Trạng thái vector hồ sơ (`has_vector`, `vector_updated_at`) | Đọc từ `learner_profile_chunk_embeddings` |
+| Ma trận Markov, độ phổ biến | Đếm từ `interactions` khi backend nạp engine và mỗi khi bảng này thay đổi |
 
 ## 3. Ràng buộc toàn vẹn
 
 | Loại | Ràng buộc |
 |---|---|
-| Khóa ngoại | Mọi quan hệ ở mục 1. Bảng con của `users`, `courses` (chunk, kỹ năng, lĩnh vực) và `rec_model_versions` dùng `ON DELETE CASCADE`. Riêng `interactions.course_id` không cascade: không xóa được khóa học đã có lịch sử |
-| Duy nhất | `users.email`; `courses.course_key`, `slug`, `vector_index`; (user, course) của `interactions`; (course, chunk_key) của `course_chunks`; (phiên bản, term) của `lexical_terms`; một phiên bản `is_active` |
-| CHECK – giá trị liệt kê | `interactions`: `status`, `source`, `dataset_split`, `rating` 0–5; `users.role` ∈ user, admin; `course_skills.kind`; `course_categories.kind`; `taxonomy_aliases.kind`; `course_chunks.chunk_key` (6 khóa); `learner_profile_chunks.chunk_key` ∈ field, career, interests; `fusion_weights` (họ, phía truy vấn, chunk, cách gộp) |
-| CHECK – hồ sơ | Mã CIP đúng định dạng; tên ngành / nghề luôn đi kèm mã; nhóm SOC khớp mã nghề (5 ràng buộc `ck_profile_*`, [TAXONOMY.md](TAXONOMY.md)) |
+| Khóa ngoại | Mọi quan hệ ở mục 1. Bảng con của `users`, `courses` (chunk, kỹ năng, lĩnh vực) và `rec_model_versions` dùng `ON DELETE CASCADE`. Riêng `interactions.course_id` không cascade: không xóa được khóa đã có lịch sử |
+| Duy nhất | `users.email`; `courses.course_key`, `slug`, `vector_index`; (user, course) của `interactions`; (course, chunk_key) của `course_chunks`; (phiên bản, term) của `lexical_terms`; một phiên bản `is_active` (chỉ mục duy nhất có điều kiện `WHERE is_active`) |
+| CHECK – giá trị liệt kê | `interactions`: `status`, `source`, `dataset_split`, `rating` 0–5; `users.role`; `course_skills.kind`; `course_categories.kind`; `taxonomy_aliases.kind`; `course_chunks.chunk_key` (6 giá trị); `learner_profile_chunks.chunk_key` ∈ `field`, `career`, `interests`; `fusion_weights` (họ, phía truy vấn, chunk, cách gộp) |
+| CHECK – hồ sơ | Mã CIP đúng định dạng; tên ngành / nghề luôn đi kèm mã; nhóm SOC khớp mã nghề (5 ràng buộc `ck_profile_*`) |
 | CHECK – nội dung | Chunk khóa / hồ sơ không rỗng |
-| Trigger | `trg_cce_dim`, `trg_lpce_dim`: vector phải đúng số chiều của mô hình. `trg_ccl_dim`: sparsevec phải đúng kích thước từ điển của phiên bản (`app/db/ddl_extras.py`) |
+| Trigger | `trg_cce_dim`, `trg_lpce_dim`: vector phải đúng số chiều của mô hình (`embedding_models.dim`). `trg_ccl_dim`: sparsevec phải đúng kích thước từ điển của phiên bản. Định nghĩa ở `app/db/ddl_extras.py` |
 
 ## 4. Chỉ mục
 
-PostgreSQL không tự tạo chỉ mục cho cột khóa ngoại, nên mọi cột khóa ngoại đều có chỉ mục khai báo trong `models.py` (`FK_INDEXES`).
+PostgreSQL không tự tạo chỉ mục cho khóa ngoại, nên mọi cột khóa ngoại đều có chỉ mục khai báo trong `models.py` (`FK_INDEXES`).
 
 | Chỉ mục | Phục vụ |
 |---|---|
-| `uq_interaction_user_course`, `ix_interactions_course` | Lịch sử của một người; đếm Markov / số người học theo khóa |
-| `ix_courses_level`, `ix_courses_series` | Lọc theo cấp độ; tra khóa liền trước trong chuỗi |
+| `uq_interaction_user_course`, `ix_interactions_course` | Lịch sử của một người; đếm lượt học theo khóa |
+| `ix_courses_level`, `ix_courses_series` | Lọc theo cấp độ; tra khóa cùng chuỗi |
 | `ix_course_skills_skill`, `ix_course_categories_name` | Lọc theo kỹ năng / lĩnh vực |
-| `uq_course_chunk`, khóa chính của `*_chunk_embeddings`, `course_chunk_lexical` | Nạp chunk và vector của mô hình lai |
-| `ix_onet_alt_titles_key`, `uq_taxonomy_alias` | Tra nghề / ngành theo chữ |
+| `uq_course_chunk`, khóa chính của `*_chunk_embeddings`, `course_chunk_lexical` | Nạp chunk và vector của mô hình |
+| `ix_onet_alt_titles_key`, `uq_taxonomy_alias` | Tra ngành / nghề theo chữ |
 | `ix_activity_user_time`, `ix_activity_type_time`, `ix_recruns_user_time` | Nhật ký theo thời gian |
 
-**Không dùng chỉ mục ANN (HNSW / IVFFlat) cho vector chunk.** Lý do:
+**Không dùng chỉ mục ANN (HNSW / IVFFlat) cho vector chunk:**
 
-- Engine nạp toàn bộ vector vào bộ nhớ và tính cosine **chính xác** bằng NumPy, nên không có truy vấn láng giềng gần nào chạy trong PostgreSQL.
-- Chỉ mục HNSW cũ (`ix_cce_hnsw_m2`, 152 MB) chưa từng được dùng (0 lượt quét) và đã được gỡ.
-- Chỉ mục ANN chỉ đáng thêm khi có truy vấn `<=>` chạy trực tiếp trên bảng lớn.
+- Engine nạp toàn bộ vector vào bộ nhớ một lần và tính cosine **chính xác** bằng NumPy; không có truy vấn láng giềng gần nào chạy trong PostgreSQL.
+- Tra ngành / nghề gần nghĩa dùng `<=>` trên vài nghìn dòng, quét tuần tự đủ nhanh.
+- Chỉ mục HNSW cũ (152 MB) chưa từng được dùng và đã gỡ ngày 17/12/2026. Test `test_schema_is_lean_and_constrained` kiểm tra không còn chỉ mục HNSW.
 
-## 5. Vector
+## 5. Vector: khái niệm, cách lưu và cách dùng
+
+Mục này trả lời ba câu hỏi theo thứ tự:
+
+1. **Vector là gì, vì sao hệ thống cần nó?** (5.1–5.4)
+2. **Vector được lưu ở bảng nào, dạng gì?** (5.5–5.7)
+3. **Từ các vector đã lưu, hệ thống tính ra điểm gợi ý thế nào?** (5.8)
+
+Xuyên suốt mục là một ví dụ có thật trong DB: **người học 1068** và **khóa 48** "Excel Skills for Business: Advanced". Đây cũng là khóa xếp #1 trong ví dụ phản hồi của [API.md](API.md). Số liệu đo ngày 21/12/2026 trên phiên bản `hybrid-lambda-20261220-213451` (`model_version_id = 16`). Mô tả từng cột của các bảng ở [mục 6](#6-lưu-trữ-mô-hình-lai-chi-tiết-từng-bảng).
+
+### 5.1 Vì sao cần vector
+
+Để gợi ý, hệ thống phải trả lời liên tục các câu hỏi dạng: *"Khóa X giống khóa người này vừa học đến mức nào?"*, *"Khóa X hợp với nghề Data Scientist đến mức nào?"*. Máy tính không so được hai đoạn văn bản trực tiếp. Nó cần đổi mỗi đoạn văn bản thành **một dãy số** (vector), rồi dùng một công thức để so hai dãy số và ra **một con số** đo độ giống.
+
+Hệ thống có ba loại dữ liệu, mỗi loại cần một cách biểu diễn khác nhau:
+
+| Dữ liệu | Câu hỏi cần trả lời | Cách biểu diễn | Lưu vector trong DB? |
+|---|---|---|---|
+| **Khóa học** (tên, kỹ năng, mô tả…) | Khóa này nói về gì, giống khóa khác đến đâu? | Vector từ vựng BM25 **và** vector ngữ nghĩa BGE-M3 | Có, cả hai loại |
+| **Hồ sơ** (ngành, nghề, sở thích) | Người này muốn học về gì? | Vector ngữ nghĩa BGE-M3 | Có, chỉ BGE-M3 (vector từ vựng tính lúc chạy, xem 5.9) |
+| **Lịch sử học** | Người này đã học gì, theo thứ tự nào? Người khác học gì tiếp sau đó? | Dòng dữ liệu bình thường, đếm lúc chạy | **Không** (xem 5.7) |
+
+Hai cách đổi văn bản thành vector được giải thích ở 5.2 (BM25) và 5.3 (BGE-M3).
+
+### 5.2 Cách 1 – Vector từ vựng (BM25): so bằng từ chung
+
+**Ý tưởng:** hai văn bản càng có nhiều **từ chung**, và từ chung càng **hiếm**, thì càng giống nhau.
+
+**Bước 1. Tách thành thuật ngữ.** Viết thường, bỏ từ dừng (the, for, of…), lấy từng từ đơn và từng cặp từ đứng liền nhau.
+
+```
+"Excel Skills for Business: Advanced"
+  → bỏ "for" → excel, skills, business, advanced
+  → cặp từ   → excel skills, skills business, business advanced
+  → 7 thuật ngữ
+```
+
+**Bước 2. Tra từ điển.** Từ điển của phiên bản có 210.215 thuật ngữ, mỗi thuật ngữ có một số thứ tự (`lexical_terms.term_id`). Vector của một đoạn văn bản có 210.215 ô, mỗi ô ứng với một thuật ngữ. Ô của thuật ngữ có trong văn bản mang một trọng số; mọi ô còn lại bằng 0.
+
+**Bước 3. Tính trọng số BM25** cho từng thuật ngữ có mặt. Trọng số lớn khi:
+
+| Yếu tố | Ý nghĩa | Ví dụ trong tên khóa 48 |
+|---|---|---|
+| Thuật ngữ **hiếm** (idf) | Từ ít khóa dùng thì mang nhiều thông tin hơn | "business" có trong 191 / 4.114 tên khóa → 3,04. "business advanced" chỉ có trong 2 tên khóa → 7,34 |
+| Xuất hiện **nhiều lần** (tf) | Lặp lại thì tăng, nhưng có trần (tham số k1 = 0,9) | Tên khóa ngắn, mỗi thuật ngữ xuất hiện 1 lần |
+| Đoạn văn **ngắn** (b) | Cùng một từ, đoạn ngắn hơn thì từ đó chiếm tỷ trọng lớn hơn (b = 0,75) | "business" nặng 3,04 trong tên "Advanced" (7 thuật ngữ) nhưng chỉ 2,76 trong tên "Intermediate II" (9 thuật ngữ) |
+
+Công thức chính xác ở mục 6.4.
+
+**Bước 4. So hai văn bản.** Văn bản đóng vai **câu hỏi** (khóa đã học, hoặc hồ sơ) chỉ cần biết *có* thuật ngữ nào, nên dùng vector **nhị phân** (có = 1, không = 0). Văn bản đóng vai **tài liệu** (khóa ứng viên) dùng vector **trọng số**. Điểm = tổng trọng số của tài liệu tại các thuật ngữ mà câu hỏi cũng có.
+
+Ví dụ: người học đã học "Excel Skills for Business: **Intermediate II**", hệ thống so với tên khóa 48 "Excel Skills for Business: **Advanced**":
+
+| Thuật ngữ | Câu hỏi: tên "Intermediate II" (nhị phân) | Tài liệu: tên "Advanced" (trọng số) | Được cộng |
+|---|:---:|---:|---:|
+| excel | 1 | 4,324 | 4,324 |
+| skills | 1 | 4,251 | 4,251 |
+| business | 1 | 3,041 | 3,041 |
+| excel skills | 1 | 6,760 | 6,760 |
+| skills business | 1 | 6,760 | 6,760 |
+| advanced | 0 | 4,018 | – |
+| business advanced | 0 | 7,343 | – |
+| intermediate, ii, intermediate ii, business intermediate | 1 | 0 | – |
+| **Điểm BM25** | | | **25,136** |
+
+Còn "The Science of Success" không có thuật ngữ nào chung với tên khóa 48, nên điểm BM25 = **0**.
+
+**Điểm mạnh:** chính xác khi hai văn bản dùng cùng từ, và giải thích được ngay ("chung các từ excel, skills…").
+**Điểm yếu:** không hiểu nghĩa. "Microsoft SQL for Beginners" cũng là công cụ xử lý dữ liệu như Excel, nhưng không chung từ nào với tên khóa 48, nên điểm BM25 = 0.
+
+### 5.3 Cách 2 – Vector ngữ nghĩa (BGE-M3): so bằng nghĩa
+
+**Ý tưởng:** một mô hình ngôn ngữ đã học từ rất nhiều văn bản (BGE-M3) đọc cả đoạn văn và trả về **1.024 số**. Có thể hình dung 1.024 số này là **tọa độ của đoạn văn trên một "bản đồ nghĩa"**: các đoạn văn cùng nói về một chủ đề nằm gần nhau, dù dùng từ khác nhau. Từng số riêng lẻ không mang tên hay ý nghĩa có thể đọc được; chỉ vị trí tương đối giữa các vector là có ý nghĩa.
+
+```
+"Excel Skills for Business: Advanced"  →  BGE-M3  →  [-0.0295, 0.0106, -0.0390, 0.0004, … ]  (1.024 số)
+```
+
+**So hai vector bằng cosine:** đo góc giữa hai vector, từ −1 đến 1. Càng gần 1 thì càng cùng hướng, tức càng giống nghĩa. Mọi vector đã được chuẩn hóa độ dài = 1, nên cosine chỉ là tổng của 1.024 phép nhân từng cặp số (tích vô hướng), tính rất nhanh.
+
+So tên khóa 48 với tên một số khóa khác:
+
+| Khóa | Cosine (BGE-M3) | Điểm BM25 | Nhận xét |
+|---|---:|---:|---|
+| Excel Skills for Business: Intermediate II | 0,879 | 25,136 | Cùng chuỗi, cùng chủ đề: cả hai cách đều thấy giống |
+| Microsoft SQL for Beginners | 0,659 | 0 | Không chung từ nhưng cùng mảng công cụ dữ liệu: **chỉ BGE-M3 thấy** |
+| Data Science Math Skills | 0,607 | 4,251 | Chỉ chung từ "skills", nghĩa liên quan vừa phải |
+| The Science of Success | 0,394 | 0 | Khác chủ đề: cả hai cách đều thấy xa |
+
+**Hai cách bổ sung cho nhau,** vì vậy hệ thống dùng cả hai:
+
+| | Vector từ vựng (BM25) | Vector ngữ nghĩa (BGE-M3) |
+|---|---|---|
+| Mỗi ô của vector là | Một thuật ngữ cụ thể, đọc được tên | Một đặc trưng nghĩa, không đọc được tên |
+| Số ô | 210.215, hầu hết bằng 0 (**vector thưa**) | 1.024, đều khác 0 (**vector dày**) |
+| Lưu trong DB | Chỉ các cặp (vị trí, giá trị) khác 0: kiểu `sparsevec` | Đủ 1.024 số: kiểu `vector` |
+| So hai đoạn bằng | Tổng trọng số của thuật ngữ chung | Cosine |
+| Mạnh khi | Hai đoạn dùng đúng cùng từ | Hai đoạn cùng nghĩa nhưng khác từ |
+| Yếu khi | Đồng nghĩa, diễn đạt khác | Cần phân biệt chi tiết chính xác (tên công cụ, phiên bản) |
+
+### 5.4 Vì sao chia văn bản thành chunk
+
+Một khóa học gồm nhiều trường rất khác nhau: tên khóa dài 35 ký tự, còn nội dung chương trình dài 4.724 ký tự. Nếu gộp tất cả thành một vector, phần dài sẽ lấn át phần ngắn, và không còn biết sự giống nhau đến từ đâu. Vì vậy mỗi trường được tách thành một **chunk** và có vector riêng:
+
+| Chunk của khóa (`course_chunks.chunk_key`) | Nội dung | Chunk của hồ sơ (`learner_profile_chunks.chunk_key`) | Nội dung |
+|---|---|---|---|
+| `title` | Tên khóa | `field` | Định nghĩa ngành CIP |
+| `skills` | Kỹ năng đạt được | `career` | Mô tả nghề O\*NET |
+| `learn` | Mục tiêu học tập | `interests` | Sở thích |
+| `prereq` | Yêu cầu đầu vào | | |
+| `description` | Mô tả | | |
+| `syllabus` | Nội dung chương trình | | |
+
+Khi so, hệ thống so **từng cặp chunk**, mỗi cặp gọi là một **ô**:
+
+- **36 ô lịch sử** = 6 chunk của khóa đã học × 6 chunk của khóa ứng viên. Ví dụ ô `title → title`: tên khóa đã học so với tên khóa ứng viên.
+- **18 ô hồ sơ** = 3 chunk hồ sơ × 6 chunk của khóa ứng viên. Ví dụ ô `career → skills`: mô tả nghề so với kỹ năng khóa dạy.
+
+Mỗi họ (BM25, BGE-M3) có đủ 54 ô. Mô hình XGBoost tự học ô nào quan trọng; ví dụ ô `career → skills` thường có ích hơn ô `interests → syllabus`.
+
+### 5.5 Lưu vector khóa học
+
+Mỗi khóa có tối đa 6 chunk. Mỗi chunk được lưu ở **ba bảng**: văn bản, vector ngữ nghĩa, vector từ vựng.
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "lineColor": "#475569", "textColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#FFFFFF", "clusterBorder": "#CBD5E1", "fontSize": "14px"}}}%%
+flowchart LR
+  subgraph BG1[" "]
+    direction LR
+    C["courses<br/>id 48, vector_index 47<br/>Excel Skills for Business: Advanced"] --> CC["course_chunks<br/>6 dòng: title, skills, learn,<br/>prereq, description, syllabus"]
+    CC -->|"mỗi chunk 1 dòng"| CE["course_chunk_embeddings<br/>vector 1.024 số (BGE-M3)"]
+    CC -->|"mỗi chunk 1 dòng / phiên bản"| CL["course_chunk_lexical<br/>sparsevec BM25"]
+    CL -.->|"tra tên thuật ngữ"| LT["lexical_terms<br/>210.215 thuật ngữ"]
+  end
+  style BG1 fill:#FFFFFF,stroke:#CBD5E1,stroke-width:1px,color:#0F172A
+```
+
+**Bảng 1. `course_chunks`: văn bản của chunk**
+
+| `id` | `chunk_key` | `n_chars` | `content_sha1` | `content` (đầu đoạn) |
+|---:|---|---:|---|---|
+| 265 | `title` | 35 | `4dc55377b5…` | Excel Skills for Business: Advanced |
+| 266 | `skills` | 343 | `f52b750090…` | Data Processing, Financial Analysis, Data Visualization Software, … |
+| 267 | `learn` | 325 | `7edbeee138…` | Master advanced Excel formulas … |
+| 268 | `prereq` | 262 | `8cd4c1d356…` | Automation, Data Security, … |
+| 269 | `description` | 1.012 | `90245a4cde…` | (mô tả khóa) |
+| 270 | `syllabus` | 4.724 | `8158c814cc…` | (nội dung chương trình) |
+
+`content_sha1` là **dấu vân tay** của văn bản: sửa dù một ký tự thì sha1 cũng đổi. Nhờ đó hệ thống biết vector nào đã cũ (xem 5.9).
+
+**Bảng 2. `course_chunk_embeddings`: vector ngữ nghĩa**
+
+```
+ chunk_id | model_id | vector                                                 | content_sha1
+----------+----------+--------------------------------------------------------+-------------
+      265 |        2 | [-0.02945, 0.01056, -0.03898, 0.00037, …] (1.024 số)   | 4dc55377b5…
+      266 |        2 | [ … ]                                                  | f52b750090…
+      …   (6 dòng cho khóa 48)
+```
+
+- `model_id = 2` là `BAAI/bge-m3` (bảng `embedding_models`). Khóa chính (`chunk_id`, `model_id`) cho phép sau này thêm vector của mô hình khác mà không xóa vector cũ.
+- Mỗi vector khoảng 4,1 KB (1.024 số float32).
+- `content_sha1` ghi lại văn bản **lúc mã hóa**; phải trùng `course_chunks.content_sha1`.
+
+**Bảng 3. `course_chunk_lexical`: vector từ vựng BM25**
+
+Dòng của chunk `title` (id 265):
+
+```
+weights = {4908:4.0179,22930:3.0412,22945:7.3425,67996:4.3241,68121:6.7598,171896:4.2514,171953:6.7598}/210215
+n_terms = 7        doc_len = 7
+```
+
+Đọc chuỗi `weights` như sau: `{vị trí:trọng số, …}/tổng số ô`. Chỉ 7 ô khác 0 được ghi; 210.208 ô còn lại bằng 0 và không tốn chỗ. Muốn biết vị trí nào là thuật ngữ gì thì tra `lexical_terms`, nhưng **trừ đi 1**: chuỗi văn bản của pgvector đánh số từ 1, còn `term_id` đánh số từ 0.
+
+| Vị trí trong chuỗi | `term_id` | Thuật ngữ | Trọng số BM25 |
+|---:|---:|---|---:|
+| 4.908 | 4.907 | advanced | 4,018 |
+| 22.930 | 22.929 | business | 3,041 |
+| 22.945 | 22.944 | business advanced | 7,343 |
+| 67.996 | 67.995 | excel | 4,324 |
+| 68.121 | 68.120 | excel skills | 6,760 |
+| 171.896 | 171.895 | skills | 4,251 |
+| 171.953 | 171.952 | skills business | 6,760 |
+
+`n_terms` = số thuật ngữ khác nhau; `doc_len` = tổng số lần xuất hiện (độ dài dùng trong BM25). Trong Python, `pgvector.SparseVector` đã trả vị trí đếm từ 0 nên code dùng thẳng làm `term_id`.
+
+Kích thước 6 dòng BM25 của khóa 48: lưu dạng thưa chỉ tốn vài trăm byte, trong khi lưu đủ 210.215 ô sẽ cần khoảng 841 KB mỗi dòng.
+
+| Chunk | `n_terms` | `doc_len` | Dung lượng `sparsevec` |
+|---|---:|---:|---:|
+| `title` | 7 | 7 | 69 B |
+| `skills` | 58 | 72 | 480 B |
+| `learn` | 61 | 67 | 504 B |
+| `prereq` | 48 | 57 | 400 B |
+| `description` | 144 | 171 | 1.168 B |
+| `syllabus` | 444 | 771 | 3.564 B |
+
+**Tổng cộng:** khóa 48 có 6 + 6 + 6 = 18 dòng. Toàn danh mục mỗi bảng có 20.931 dòng; khóa thiếu trường nào (ví dụ không có mục tiêu học tập) thì không có chunk đó.
+
+### 5.6 Lưu vector hồ sơ người học
+
+Hồ sơ người học 1068 trong `learner_profiles` chỉ chứa **mã**:
+
+| Cột | Giá trị |
+|---|---|
+| `field_cip_code` | 30.7001 (Data Science, General) |
+| `career_onet_code` | 15-2051.00 (Data Scientists) |
+| `interests` | Data Analysis; Business Essentials; Math and Logic |
+
+**Bước 1. Đổi mã thành đoạn mô tả** (`learner_profile_chunks`). Mã "15-2051.00" không mang nghĩa gì với mô hình ngôn ngữ, còn tên "Data Scientists" quá ngắn. Hệ thống lấy **đoạn mô tả chuẩn** của danh mục làm văn bản:
+
+| `chunk_key` | Lấy từ | Độ dài | `content_sha1` | `content` (đầu đoạn) |
+|---|---|---:|---|---|
+| `career` | `onet_occupations.description` của 15-2051.00 | 436 | `1876cffc1e…` | Develop and implement a set of techniques or analytics applications to transform raw data into meaningful information … |
+| `field` | `cip_programs.definition` của 30.7001 | 462 | `02df0700bd…` | A program that focuses on the analysis of large scale data sources … |
+| `interests` | `learner_profiles.interests` | 50 | `f11fbab179…` | Data Analysis, Business Essentials, Math and Logic |
+
+**Bước 2. Mã hóa bằng BGE-M3** (`learner_profile_chunk_embeddings`), khóa chính (`user_id`, `chunk_key`, `model_id`):
+
+```
+ user_id | chunk_key | model_id | vector                                       | content_sha1
+---------+-----------+----------+----------------------------------------------+-------------
+    1068 | career    |        2 | [-0.03185, -0.00078, -0.01320, 0.05834, …]   | 1876cffc1e…
+    1068 | field     |        2 | [ … ]                                        | 02df0700bd…
+    1068 | interests |        2 | [ … ]                                        | f11fbab179…
+```
+
+Cùng mô hình, cùng 1.024 số như vector khóa học, nên so thẳng được với mọi chunk khóa. Ví dụ cosine giữa `career` của người 1068 và `skills` của khóa 48 = **0,7046**:
+
+```sql
+SELECT 1 - (p.vector::vector(1024) <=> e.vector::vector(1024)) AS cosine      -- 0.7046
+FROM learner_profile_chunk_embeddings p
+JOIN course_chunks c ON c.course_id = 48 AND c.chunk_key = 'skills'
+JOIN course_chunk_embeddings e ON e.chunk_id = c.id AND e.model_id = p.model_id
+WHERE p.user_id = 1068 AND p.chunk_key = 'career';
+```
+
+**Khi nào vector hồ sơ được tạo lại** (`hybrid_service.sync_profile_chunks`, chạy khi lưu hồ sơ và trước mỗi lần gợi ý): hệ thống dựng lại văn bản, so sha1 với bản đã lưu, và chỉ gọi BGE-M3 cho chunk đã đổi.
+
+| Người học làm gì | Chunk | Vector |
+|---|---|---|
+| Không sửa hồ sơ | Giữ nguyên | Giữ nguyên, không gọi BGE-M3 |
+| Đổi nghề sang mã khác | `career` nhận mô tả nghề mới, sha1 đổi | Chỉ mã hóa lại `career`; `field`, `interests` giữ nguyên |
+| Bỏ trống ngành | Xóa chunk `field` | Vector `field` tự bị xóa theo (`ON DELETE CASCADE`) |
+| Tài khoản mới chưa điền | Không có dòng | Không có dòng |
+
+### 5.7 Lịch sử học: lưu dạng dòng, không lưu vector
+
+Lịch sử học không phải văn bản cần hiểu nghĩa. Thông tin cần là **thứ tự** (học gì trước, gì sau) và **số đếm** (bao nhiêu người học B ngay sau A). Vì vậy mỗi lượt học chỉ là một dòng của `interactions`; học thêm một khóa chỉ là thêm một dòng, không phải mã hóa lại gì.
+
+Các dòng của người 1068 (cả 5 dòng có `rating` = 5, `source` = `dataset`):
+
+| `id` | `course_id` | `vector_index` | Khóa | `interaction_date` | `status` |
+|---:|---:|---:|---|---|---|
+| 2689 | 131 | 130 | Data Science Math Skills | 2020-07-18 | `completed` |
+| 2690 | 46 | 45 | Excel Skills for Business: Intermediate I | 2020-09-27 | `completed` |
+| 48974 | 47 | 46 | Excel Skills for Business: Intermediate II | 2020-10-08 | `completed` |
+| 109599 | 396 | 494 | The Science of Success | 2020-10-11 | `completed` |
+| 63211 | 16 | 15 | Foundations: Data, Data, Everywhere | 2024-06-08 | `not_learned` (bỏ qua) |
+
+Mỗi lần gợi ý, engine dựng **hai cấu trúc** từ các dòng này, chỉ trong bộ nhớ:
+
+**(a) Trọng số gần đây *w* của người này.** Sắp các khóa `completed` theo ngày; khóa gần nhất nặng nhất, mỗi khóa lùi về trước nhẹ đi một nửa:
+
+| Thứ tự từ gần nhất (k) | Khóa | w = 0,5^k |
+|---:|---|---:|
+| 0 | The Science of Success | 1 |
+| 1 | Excel Intermediate II | 0,5 |
+| 2 | Excel Intermediate I | 0,25 |
+| 3 | Data Science Math Skills | 0,125 |
+
+*w* dùng để gộp 36 ô lịch sử: mỗi khóa đã học góp phần theo trọng số của nó (ví dụ ở 5.8).
+
+**(b) Ma trận Markov *M* của toàn hệ thống.** Với mọi người học, hai khóa `completed` **liền nhau** trong lịch sử tạo một **lượt chuyển** A → B. M[A, B] = số lượt chuyển từ A sang B. Người 1068 góp 3 lượt: Data Science Math Skills → Intermediate I → Intermediate II → The Science of Success.
+
+| Số liệu (21/12/2026) | Giá trị |
+|---|---:|
+| Dòng `completed` dùng để đếm | 359.640 |
+| Kích thước M | 4.114 × 4.114 |
+| Ô khác 0 | 125.444 |
+| Tổng lượt chuyển | 281.127 |
+
+Ví dụ hàng "Excel Intermediate II": có 932 lượt học tiếp sau khóa này, trong đó **424 lượt** học tiếp khóa 48. Vậy xác suất học khóa 48 ngay sau Intermediate II là P = 424 / 932 = **45,5%**.
+
+*M* không được lưu: engine đếm lại từ `interactions` khi khởi động và mỗi khi bảng này thay đổi (số dòng, `updated_at` lớn nhất hoặc `id` lớn nhất khác lúc đếm trước).
+
+### 5.8 Ví dụ trọn vẹn: từ DB đến điểm 23,89 của khóa 48
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "lineColor": "#475569", "textColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#FFFFFF", "clusterBorder": "#CBD5E1", "fontSize": "14px"}}}%%
+flowchart TD
+  subgraph BG2[" "]
+    direction TB
+    S1["Bước 1. Nạp vào RAM, một lần<br/>vector BGE-M3 và BM25<br/>của mọi chunk khóa"]
+    S2["Bước 2. Mỗi request<br/>đọc vector hồ sơ, dựng w và M từ interactions"]
+    S3["Bước 3. Tính 54 ô × 2 họ<br/>cho mọi khóa chưa học"]
+    S4["Bước 4. XGBoost<br/>54 ô → 1 điểm BM25, 1 điểm BGE-M3"]
+    S5["Bước 5. Markov<br/>từ w và M"]
+    S6["Bước 6. Chuẩn hóa z<br/>trên 4.110 khóa chưa học"]
+    S7["Bước 7. Công thức λ<br/>→ điểm cuối, xếp hạng"]
+    S1 --> S2 --> S3 --> S4 --> S6
+    S2 --> S5 --> S6
+    S6 --> S7
+  end
+  style BG2 fill:#FFFFFF,stroke:#CBD5E1,stroke-width:1px,color:#0F172A
+```
+
+**Bước 1. Nạp vào bộ nhớ** (`hybrid_service.load_bundle`, một lần khi khởi động hoặc khi đổi phiên bản). Vector của mọi chunk được xếp thành ma trận, mỗi khóa ở hàng `vector_index` của nó (khóa 48 ở hàng 47):
+
+| Cấu trúc | Kích thước | Lấy từ |
+|---|---|---|
+| `E[title]` … `E[syllabus]` | 6 ma trận 4.114 × 1.024 | `course_chunk_embeddings` |
+| `D[title]` … `D[syllabus]` | 6 ma trận thưa 4.114 × 210.215 (trọng số) | `course_chunk_lexical` |
+| `Q[title]` … `Q[syllabus]` | Như `D`, mọi giá trị khác 0 đổi thành 1 (nhị phân) | Tính từ `D` |
+| `HAS[k]` | Khóa có chunk k hay không | `course_chunks` |
+
+**Bước 2. Đọc dữ liệu của người học:** 3 vector hồ sơ (5.6), trọng số *w* và ma trận *M* (5.7).
+
+**Bước 3. Tính các ô.** Hai ô tiêu biểu của khóa 48:
+
+*Ô lịch sử `title → title`:* so tên từng khóa đã học với tên khóa 48, rồi cộng theo trọng số *w*:
+
+| Khóa đã học | w | BM25 | w × BM25 | Cosine | w × Cosine |
+|---|---:|---:|---:|---:|---:|
+| The Science of Success | 1 | 0 | 0 | 0,394 | 0,394 |
+| Excel Intermediate II | 0,5 | 25,136 | 12,568 | 0,879 | 0,440 |
+| Excel Intermediate I | 0,25 | 25,136 | 6,284 | 0,879 | 0,220 |
+| Data Science Math Skills | 0,125 | 4,251 | 0,531 | 0,607 | 0,076 |
+| **Giá trị ô** | | | **19,384** | | **1,129** |
+
+*Ô hồ sơ `career → skills`:* so mô tả nghề Data Scientists với kỹ năng của khóa 48:
+
+| Họ | Cách tính | Giá trị ô |
+|---|---|---:|
+| BM25 | Mô tả nghề (nhị phân, 75 thuật ngữ) × trọng số `skills` của khóa 48; chung analytics 3,234 + data 1,925 + processing 2,469 + software 2,093 + visualization 2,409 + visualization software 3,027 | 15,159 |
+| BGE-M3 | Cosine của hai vector | 0,7046 |
+
+Mỗi ô sau đó được chuẩn hóa z trên các khóa chưa học để XGBoost so được các ô có thang đo khác nhau:
+
+| Ô | Giá trị khóa 48 | Trung bình các khóa | Độ lệch chuẩn | z của khóa 48 |
+|---|---:|---:|---:|---:|
+| BM25 `title → title` | 19,384 | 0,420 | 1,254 | 10,0 (chặn ở 10) |
+| BGE-M3 `title → title` | 1,129 | 0,792 | 0,090 | 3,76 |
+| BM25 `career → skills` | 15,159 | 4,284 | 5,928 | 1,83 |
+| BGE-M3 `career → skills` | 0,705 | 0,592 | 0,064 | 1,76 |
+
+**Bước 4–6. Ba thành phần và chuẩn hóa z.** XGBoost của mỗi họ đọc 54 ô và cho một điểm; Markov tính từ *w* và *M*. Ba điểm có thang đo khác nhau, nên mỗi điểm được chuẩn hóa z trên 4.110 khóa người này chưa học: z = (điểm − trung bình) / độ lệch chuẩn.
+
+| Thành phần | Điểm thô khóa 48 | Trung bình | Độ lệch chuẩn | z khóa 48 | Hạng theo thành phần |
+|---|---:|---:|---:|---:|---:|
+| Markov: 0,5 × 424/932 + 0,25 × 133/1.366 | 0,2518 | 0,0004 | 0,0044 | **56,97** | 1 |
+| BM25 (XGBoost) | 1,0452 | −3,3624 | 0,9995 | **4,41** | 3 |
+| BGE-M3 (XGBoost) | −0,6215 | −3,4521 | 1,1800 | **2,40** | 24 |
+
+z của Markov rất lớn vì gần như mọi khóa khác có điểm Markov ≈ 0, trong khi khóa 48 là khóa được nhiều người học tiếp nhất sau Excel Intermediate II.
+
+**Bước 7. Công thức λ.**
+
+```
+n_u = 1·217 + 0,5·932 + 0,25·1.366 + 0,125·530 = 1.090,75      (lượt học tiếp từ các khóa đã học, có trọng số w)
+λ   = 0,4 · 1.090,75 / (1.090,75 + 50)        = 0,3825
+
+điểm = λ · z_Markov + (1 − λ) · [0,5 · z_BGE-M3 + 0,5 · z_BM25]
+     = 0,3825 · 56,97 + 0,6175 · [0,5 · 2,40 + 0,5 · 4,41]
+     = 21,79 + 2,10
+     = 23,89                                                   → #1
+```
+
+Khóa 48 đứng #1 nhờ tín hiệu Markov rất mạnh, đồng thời nội dung cũng khớp (hạng 3 về BM25, hạng 24 về BGE-M3 trong 4.110 khóa).
+
+### 5.9 Câu hỏi thường gặp
+
+| Câu hỏi | Trả lời |
+|---|---|
+| Vì sao lịch sử học không lưu vector? | Thông tin cần là thứ tự và số đếm, không phải nghĩa văn bản. Ma trận Markov được đếm lại từ `interactions` mỗi khi bảng này đổi, nên luôn khớp dữ liệu hiện tại; lưu sẵn thì phải cập nhật lại mỗi khi có lượt học mới |
+| Vì sao khóa học lưu BM25 còn hồ sơ thì không? | Trọng số BM25 của khóa cần thống kê trên **toàn danh mục** (thuật ngữ hiếm hay phổ biến, độ dài trung bình), nên tính một lần khi xuất bản rồi lưu. Phía hồ sơ chỉ cần vector nhị phân "có / không có thuật ngữ", tách từ trong tích tắc lúc gợi ý |
+| Vì sao vector BGE-M3 gắn với **mô hình**, còn BM25 gắn với **phiên bản**? | Vector BGE-M3 chỉ phụ thuộc văn bản và mô hình mã hóa. Trọng số BM25 phụ thuộc từ điển và thống kê của từng lần xuất bản, nên mỗi phiên bản có bộ riêng |
+| Sửa mô tả một khóa học thì sao? | `content_sha1` của chunk đổi, không còn khớp với vector. Engine từ chối nạp và báo vector đã cũ, cho tới khi chạy lại bước xuất bản để mã hóa lại |
+| Vì sao không dùng chỉ mục tìm gần đúng (HNSW)? | Engine nạp toàn bộ vector vào RAM và tính chính xác bằng NumPy; PostgreSQL không chạy truy vấn láng giềng gần nào cho gợi ý (mục 4) |
+| Vector chiếm bao nhiêu dung lượng? | Vector BGE-M3: 113 MB cho khóa học, 98 MB cho hồ sơ. Vector BM25: 18 MB. Chi tiết ở mục 2.4 |
+
+## 6. Lưu trữ mô hình lai: chi tiết từng bảng
+
+Mô hình lai chia khóa học và hồ sơ thành **chunk** (mỗi trường một đoạn văn bản) thay vì một vector cho cả khóa. Lý do: mỗi chunk đủ ngắn để BGE-M3 đọc hết, và XGBoost học được trường nào của hồ sơ / khóa đã học nên so với trường nào của khóa ứng viên (54 ô). Thuật toán: [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md).
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "fontSize": "13px", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "lineColor": "#64748B", "textColor": "#0F172A", "tertiaryColor": "#FFFFFF", "relationLabelBackground": "#FFFFFF", "relationLabelColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "attributeBackgroundColorOdd": "#FFFFFF", "attributeBackgroundColorEven": "#F1F5F9"}, "themeCSS": "& { background-color: #FFFFFF !important; border: 1px solid #CBD5E1; border-radius: 6px; } .labelBkg { background-color: #FFFFFF !important; } .relationshipLabelBox { opacity: 1 !important; }"}}%%
+erDiagram
+  courses ||--o{ course_chunks : "6 chunk / khóa"
+  course_chunks ||--o{ course_chunk_embeddings : "vector dense / mô hình"
+  embedding_models ||--o{ course_chunk_embeddings : ""
+  course_chunks ||--o{ course_chunk_lexical : "sparsevec BM25 / phiên bản"
+  rec_model_versions ||--o{ course_chunk_lexical : ""
+  rec_model_versions ||--o{ lexical_terms : "từ điển"
+  rec_model_versions ||--o{ fusion_weights : "54 ô"
+  embedding_models ||--o{ rec_model_versions : ""
+  users ||--o{ learner_profile_chunks : "3 chunk / người"
+  learner_profile_chunks ||--o{ learner_profile_chunk_embeddings : "vector / mô hình"
+  embedding_models ||--o{ learner_profile_chunk_embeddings : ""
+```
+
+### 6.1 `embedding_models`
+
+| Cột | Giá trị |
+|---|---|
+| `name` | `BAAI/bge-m3` |
+| `dim` | 1024. Trigger bắt mọi vector của mô hình này đúng số chiều |
+| `text_prefix` | Rỗng (BGE-M3 không dùng tiền tố) |
+| `max_tokens` | 2048 |
+| `normalized` | true: vector chuẩn hóa L2, nên cosine = tích vô hướng = `1 − (a <=> b)` |
+
+Cột vector của các bảng chunk không cố định số chiều, để nhiều mô hình mã hóa có thể cùng tồn tại.
+
+### 6.2 `rec_model_versions`
+
+Mỗi lần `extend_hybrid_catalog` (hoặc `publish_cf_kaggle`) chạy tạo một dòng `hybrid-lambda-<thời điểm>`.
+
+| Nhóm cột | Nội dung |
+|---|---|
+| Định danh | `version`, `method` (`Công thức λ (mục 3b)`), `embedding_model_id`, `created_at` |
+| BM25 | `bm25_k1` = 0,9, `bm25_b` = 0,75 (chọn trên val), `vocab_size` = 210.215, `tokenizer` (JSONB) |
+| `config` (JSONB) | `formula` (μ = 50, β = 0,5, λmax = 0,4, công thức dạng chữ), `content` (XGBoost, danh sách 54 ô), `pair_fill` (giá trị thay cho ô thiếu chunk), `course_chunks`, `profile_chunks`, `markov`, `catalog` (4.114 khóa, 278 khóa huấn luyện), `components`, nguồn dữ liệu / notebook, `cf` (thông tin NCF tham chiếu) |
+| `metrics` (JSONB) | Kết quả val / test của mọi phương pháp, theo nhóm người học, so cặp với khoảng tin cậy 95% bootstrap, giao thức đánh giá |
+| Artifact | `artifact_dir` (`hybrid\<version>`), `artifact_sha256`. Engine kiểm sha256 của `xgb_lexical.json`, `xgb_semantic.json` trước khi nạp |
+| `is_active` | Chỉ mục duy nhất có điều kiện: tại một thời điểm chỉ một phiên bản phục vụ. Đổi phiên bản là một UPDATE trong cùng giao dịch ghi dữ liệu |
+
+### 6.3 `course_chunks` và `course_chunk_embeddings`
+
+| `chunk_key` | Trường nguồn | Số khóa có |
+|---|---|---:|
+| `title` | Tên khóa | 4.114 |
+| `skills` | Kỹ năng đạt được (`a; b` → `a, b`) | 4.100 |
+| `learn` | Mục tiêu học tập | 2.283 |
+| `prereq` | Yêu cầu đầu vào (`a; b` → `a, b`) | 2.207 |
+| `description` | Mô tả | 4.114 |
+| `syllabus` | Nội dung chương trình | 4.113 |
+
+- `content` chỉ chứa giá trị, không ghép tên trường. `content_sha1` dùng để phát hiện vector cũ khi văn bản đổi.
+- Chunk rỗng không được lưu. Khi thiếu chunk, ô tương ứng nhận giá trị trung bình của hàng (`pair_fill`), nên khóa không bị phạt vì thiếu dữ liệu.
+- `course_chunk_embeddings`: khóa chính (`chunk_id`, `model_id`), cột `vector` và `content_sha1` của văn bản đã mã hóa.
+
+### 6.4 `lexical_terms` và `course_chunk_lexical` (BM25)
+
+- **Từ điển** (`lexical_terms`): `CountVectorizer(stop_words='english', min_df=2, max_df=0.5, ngram_range=(1,2))`, fit trên mọi chunk khóa và văn bản hồ sơ. Mỗi phiên bản có từ điển riêng.
+- **Trọng số** (`course_chunk_lexical.weights`, kiểu `sparsevec(vocab_size)`): giá trị ở chiều t là
+
+  `idf(t) · tf · (k1 + 1) / (tf + k1 · (1 − b + b · dl / avgdl))`
+
+  với idf và độ dài trung bình tính **riêng cho từng loại chunk**.
+- **Định dạng văn bản** của sparsevec (`{chỉ số:giá trị,…}/210215`) đếm chỉ số từ 1, nên `term_id` = chỉ số − 1. Ví dụ giải mã: mục 5.5.
+- **Điểm một ô** (chunk a của truy vấn → chunk b của khóa i) = tích vô hướng giữa vector **nhị phân** của chunk a và `weights` của chunk b. Trong SQL là toán tử `<#>` (trả về giá trị âm của tích vô hướng).
+
+### 6.5 `learner_profile_chunks` và `learner_profile_chunk_embeddings`
+
+| `chunk_key` | Văn bản |
+|---|---|
+| `field` | `cip_programs.definition` của `field_cip_code` (định nghĩa ngành CIP 2020) |
+| `career` | `onet_occupations.description` của `career_onet_code` (mô tả nghề O\*NET, không phải tên nghề) |
+| `interests` | `learner_profiles.interests` |
+
+- Ngành / nghề chưa có mã không tạo chunk.
+- `hybrid_service.sync_profile_chunks` dựng lại chunk mỗi khi lưu hồ sơ và trước mỗi lần gợi ý. Vector chỉ được mã hóa lại khi `content_sha1` đổi.
+- Nạp hàng loạt cho người học của bộ dữ liệu: `scripts.backfill_profile_chunks`.
+- Khóa ngoại tổng hợp (`user_id`, `chunk_key`) có `ON DELETE CASCADE`: xóa chunk thì vector của chunk đó bị xóa theo.
+
+### 6.6 `fusion_weights`
+
+| Cột | Ý nghĩa |
+|---|---|
+| Khóa chính | (`model_version_id`, `family`, `query_side`, `query_chunk`, `doc_chunk`) |
+| `family` | `lexical` (BM25) hoặc `semantic` (BGE-M3) |
+| `query_side` | `course` (chunk của khóa đã học, 36 ô) hoặc `profile` (chunk hồ sơ, 18 ô) |
+| `aggregation` | Cách gộp lịch sử của ô `course`, chọn trên val cho từng ô: `tong` = Σⱼ wⱼ·G[j,i] hoặc `max` = maxⱼ wⱼ·G[j,i], với wⱼ = 0,5^k. Ô `profile` để trống |
+| `position` | Vị trí của ô trong vector đặc trưng XGBoost (`f0` … `f53`) |
+| `coef` | Độ quan trọng (total gain) của ô trong XGBoost, chuẩn hóa để tổng một họ = 1. Không phải hệ số tuyến tính |
+
+Đóng góp của một ô cho **một khóa cụ thể** là giá trị SHAP (`pred_contribs`), tính lúc phục vụ, không lưu.
+
+### 6.7 Các cột vector khác
 
 | Cột | Kiểu | Dùng cho |
 |---|---|---|
-| `course_chunk_embeddings.vector` | `vector` (1.024 với bge-m3) | Thành phần ngữ nghĩa: 36 ô lịch sử |
-| `learner_profile_chunk_embeddings.vector` | `vector` | Thành phần ngữ nghĩa: 18 ô hồ sơ |
-| `course_chunk_lexical.weights` | `sparsevec(vocab)` | Thành phần từ vựng BM25 |
-| `cip_programs.vector`, `onet_occupations.vector_doc` / `vector_title` | `vector(1024)` | Gợi ý gần nghĩa khi người học gõ ngành / nghề (`<=>`, quét chính xác vài nghìn dòng) |
+| `cip_programs.vector` | `vector(1024)` | Gợi ý ngành gần nghĩa khi người học gõ |
+| `onet_occupations.vector_doc`, `vector_title` | `vector(1024)` | Gợi ý nghề gần nghĩa |
+| `onet_alt_titles.vector` | `halfvec` (tùy chọn) | Gợi ý theo chức danh thay thế |
 
-- Cột vector của chunk không cố định số chiều, để nhiều mô hình có thể cùng tồn tại. Trigger bảo đảm số chiều đúng theo `embedding_models.dim`.
-- Vector đã chuẩn hóa L2, nên `1 − (a <=> b)` bằng tích vô hướng.
+### 6.8 Truy vấn mẫu
 
-## 6. Lịch sử thay đổi lược đồ / dữ liệu
+```sql
+-- 5 khóa có chunk 'learn' gần nhất với chunk nghề của người học 42 (quét chính xác)
+SELECT c.course_id, 1 - (e.vector::vector(1024) <=> p.vector::vector(1024)) AS cosine
+FROM course_chunk_embeddings e
+JOIN course_chunks c ON c.id = e.chunk_id
+JOIN embedding_models m ON m.id = e.model_id AND m.name = 'BAAI/bge-m3'
+JOIN learner_profile_chunk_embeddings p ON p.model_id = e.model_id
+WHERE c.chunk_key = 'learn' AND p.user_id = 42 AND p.chunk_key = 'career'
+ORDER BY e.vector::vector(1024) <=> p.vector::vector(1024)
+LIMIT 5;
+```
 
-Các script migration chạy một lần đã xóa khỏi `scripts/` sau khi chạy xong; mã còn trong git hoặc trong thư mục archive.
+## 7. Nguồn dữ liệu và luồng nạp
+
+| Nguồn | Nội dung | Nạp vào |
+|---|---|---|
+| `data_Final_can_bang` | Tập đánh giá: 20.544 người học, 278 khóa (178 Coursera + 100 Udemy), 97.719 lượt (`train` / `val` / `test`) | `users`, `learner_profiles`, `interactions` |
+| `data_app_can_bang` | Danh mục phục vụ 4.114 khóa = 278 khóa trên (`vector_index` 0–277) + 3.836 khóa Coursera tiếng Anh phổ biến | `courses`, `skills`, `course_skills`, `course_categories` |
+| `data_cf_4114` | Lượt học trên cả 4.114 khóa: 21.413 lượt bổ sung của người học cũ, 57.968 người học mới với 240.508 lượt | `interactions` (`dataset_split = cf`), `users` |
+| CIP 2020, O\*NET-SOC 2019, SOC 2018 | Danh mục ngành / nghề | Các bảng danh mục chuẩn |
+
+Lượt học của tập đánh giá chỉ nằm trên 278 khóa; 3.836 khóa còn lại có lượt học từ `data_cf_4114`. XGBoost học trên 278 khóa; khi xuất bản, BM25 và vector được tính lại cho đủ 4.114 khóa với cùng tham số.
+
+```
+khoa_hoc.csv, train/val/test ──import_data──► courses, skills, course_skills, course_categories, users, interactions
+course_chunks ──encode_bge_m3_chunks──► artifacts/cache/bge_m3_chunks.npz (bộ đệm theo sha1 văn bản)
+data_Final_can_bang ──build_hybrid──► chọn k1/b, cách gộp, XGBoost 54 ô × 2 họ, μ / β / λmax trên val; đo test
+                                       → logs/hybrid_eval_<ts>.{pkl,json}
+                    ──extend_hybrid_catalog──► MỘT giao dịch trên 4.114 khóa: course_chunks, course_chunk_embeddings,
+                                       lexical_terms, course_chunk_lexical, fusion_weights, rec_model_versions (is_active)
+                                       + artifacts/hybrid/<version>/xgb_{lexical,semantic}.json
+learner_profiles ──backfill_profile_chunks──► learner_profile_chunks + learner_profile_chunk_embeddings
+```
+
+Thứ tự lệnh đầy đủ: [README](../README.md#xây-dựng-dữ-liệu-và-mô-hình).
+
+## 8. Bảo trì
+
+**Kiểm tra hiện trạng**
+
+```powershell
+cd backend
+.venv\Scripts\python -m scripts.migrate_db_optimize status   # phiên bản, bảng / cột / chỉ mục thừa, ràng buộc thiếu, dòng vi phạm
+.venv\Scripts\python -m scripts.migrate_hybrid status        # bảng chunk, vector, trigger của mô hình lai
+```
+
+**Sau mỗi lần xuất bản mô hình**
+
+Phiên bản trước vẫn nằm trong DB (khoảng 45 MB mỗi bản: từ điển và trọng số BM25). Test lược đồ yêu cầu chỉ còn một phiên bản, nên quy trình là:
+
+1. `python -m scripts.migrate_db_optimize prune --keep 0`: xóa mọi phiên bản không hoạt động. CASCADE sang `lexical_terms`, `course_chunk_lexical`, `fusion_weights`.
+2. `VACUUM FULL` các bảng vừa xóa hoặc ghi đè nhiều dòng (`lexical_terms`, `course_chunk_lexical`, `course_chunk_embeddings`, `course_chunks`) để trả dung lượng cho hệ điều hành. `prune` chỉ chạy `VACUUM` thường.
+3. Chuyển thư mục `backend/artifacts/hybrid/<phiên bản cũ>` vào archive nếu không cần quay lại.
+
+Muốn giữ một bản để quay lại thì dùng `--keep 1`; khi đó `test_schema_is_lean_and_constrained` báo lỗi cho đến khi xóa bản đó. Tạo lại một phiên bản đã xóa: `extend_hybrid_catalog --from-build logs/hybrid_eval_<ts>.pkl`.
+
+**Test lược đồ** (`tests/test_api.py::test_schema_is_lean_and_constrained`) kiểm tra: bảng và cột trong DB trùng `models.py`; một phiên bản mô hình; không có chỉ mục HNSW; đủ ràng buộc CHECK và kiểu JSONB.
+
+**Sao lưu / khôi phục**
+
+```powershell
+pg_dump -h localhost -U postgres -Fc -f courserec.dump courserec
+pg_restore -h localhost -U postgres -d courserec --clean --if-exists courserec.dump
+```
+
+## 9. Lịch sử thay đổi
+
+Các script migration chạy một lần đã được xóa khỏi `scripts/` sau khi chạy; mã còn trong lịch sử git.
 
 | Ngày | Thay đổi | Bản sao lưu |
 |---|---|---|
-| 19/11/2026 | Chuyển 15 bảng từ SQL Server sang PostgreSQL (giữ nguyên ID) | – |
-| 07/12/2026 | Gỡ `ai_explanations`, `search_logs`; thêm chỉ mục cho 10 khóa ngoại; vector hồ sơ nguyên khối đặt NULL | `_archive\app_backups_20261212\` |
-| 12/12/2026 | Nhập 21.413 lượt CF của `data_cf_4114` (`migrate_cf_history`, còn trong `scripts/`) | `_archive\app_backups_20261212\cf_history_20261212_195744\interactions_before.dump` |
-| 20/12/2026 | Bỏ trạng thái `in_progress`: 35.868 lượt gộp vào `completed` (không đổi lịch sử gợi ý vì trước đó “đã học” đã gồm cả hai), CHECK `ck_interaction_status` = `completed` / `not_learned` (`scripts/migrate_drop_in_progress.py`) | – |
-| 20/12/2026 | Xuất bản `hybrid-lambda-20261220-213451` (công thức λ có trần λmax = 0,4, `build_hybrid` → `extend_hybrid_catalog`), rồi `migrate_db_optimize prune --keep 0` xóa bản `125022` (CASCADE từ điển BM25, vector BM25 chunk, 54 ô). Tái tạo bản cũ: `extend_hybrid_catalog --from-build logs/hybrid_eval_20261213_124944.pkl` | – |
-| 20/12/2026 | Nạp đủ `data_cf_4114`: +57.968 người học (hồ sơ trống) và +240.508 lượt `cf` (`scripts/migrate_cf_users.py`, một giao dịch, COPY); DB 371 → 430 MB. Gỡ: `python -m scripts.migrate_cf_users rollback` | – (không sao lưu theo yêu cầu) |
-| 13/12/2026 | Xóa 10 phiên bản CombSUM, vector e5 và mô hình e5 | `_archive\app_backups_20261212\pre_cleanup_20261213\courserec_full.dump` |
-| **17/12/2026** | **Tối ưu lược đồ** (`scripts/migrate_db_optimize.py`), chi tiết bên dưới | `_archive\app_backups_20261217\optimize_20261217_210236\courserec_before.dump` |
-
-**Lần tối ưu ngày 17/12/2026: 28 → 25 bảng, 922 → 370 MB.**
-
-| Thay đổi | Lý do | Dung lượng thu hồi |
-|---|---|---:|
-| Xóa 3 phiên bản mô hình không hoạt động (`…080320`, `…101243`, `…102246`); cascade từ điển BM25, sparsevec, `fusion_weights` | Chỉ phiên bản đang hoạt động được phục vụ; mỗi phiên bản cũ chiếm khoảng 60 MB | ~180 MB |
-| Bỏ chỉ mục HNSW `ix_cce_hnsw_m2` | 0 lượt dùng (mục 4) | 152 MB |
-| Bỏ bảng `course_embeddings` | Vector toàn văn cho "Similar courses"; giao diện không hiển thị, API trả về nhưng không ai dùng | 23 MB |
-| Bỏ bảng `profile_skills`, `model_registry` | Rỗng / sổ artifact của engine cũ; mã nguồn không đọc | – |
-| Bỏ 10 cột của `learner_profiles` (`education_level`, `current_knowledge`, `learning_goals`, `learning_history_note`, `profile_text`, `profile_vector`, `career_vector`, `vector_model`, `vector_dim`, `vector_updated_at`) | Ngừng dùng, toàn NULL, hoặc là dữ liệu suy ra được (tính khi đọc, mục 2) | – |
-| Bỏ `courses.embedding_text`, `courses.selection_group` | Chỉ phục vụ bảng `course_embeddings` / không dùng | ~10 MB |
-| Thêm / chuẩn hóa 9 ràng buộc CHECK (`ck_interaction_*`, `ck_user_role`, `ck_course_skill_kind`, `ck_course_category_kind`, `ck_taxonomy_alias_kind`, `ck_profile_chunk_key`) | Toàn vẹn dữ liệu (0 dòng vi phạm trước khi thêm) | – |
-| `recommendation_runs.weights`, `recommendation_items.components`: VARCHAR → **JSONB** | Đúng kiểu, truy vấn được bằng toán tử JSON | – |
-| VACUUM FULL ANALYZE | Thu hồi dung lượng phình (bloat) của TOAST / chỉ mục | phần còn lại |
-
-Về mã nguồn, lần tối ưu này cũng gỡ:
-
-- `app/db/vector_store.py`, `recsys/artifacts.py`, phần artifact trong `ai_runtime.py`, trường `similar` của API chi tiết khóa học;
-- các script `build_artifacts` (bước mã hóa toàn văn khoảng 140 phút CPU không còn cần), `migrate_catalog`, `migrate_balanced`.
-
-Bản sao các file này và các artifact không dùng nằm ở `D:\DATN\_archive\app_backups_20261217\`.
-
-**Khôi phục về trước lần tối ưu:** chạy lệnh dưới, rồi khôi phục mã nguồn tương ứng.
-
-```
-pg_restore -h localhost -U postgres -d courserec --clean --if-exists D:\DATN\_archive\app_backups_20261217\optimize_20261217_210236\courserec_before.dump
-```
-
-## 7. Bảo trì
-
-- **Sau mỗi lần xuất bản mô hình** (`extend_hybrid_catalog`, `publish_cf_kaggle`), phiên bản trước vẫn được giữ lại để có thể quay lại.
-  - Chạy `python -m scripts.migrate_db_optimize prune --keep 1` để giữ 1 bản cũ và xóa các bản còn lại.
-  - Thư mục `artifacts/hybrid/<phiên bản>` tương ứng có thể chuyển vào archive.
-- **Kiểm tra hiện trạng:** `python -m scripts.migrate_db_optimize status` liệt kê:
-  - phiên bản mô hình;
-  - bảng / cột / chỉ mục thừa nếu có;
-  - ràng buộc còn thiếu;
-  - số dòng vi phạm.
-- **Test lược đồ:** `test_schema_is_lean_and_constrained` (`tests/test_api.py`) kiểm tra:
-  - bảng và cột trong DB trùng với `models.py`;
-  - chỉ có một phiên bản mô hình, không có chỉ mục HNSW;
-  - các ràng buộc CHECK và kiểu JSONB.
-
-## 8. Thay đổi dữ liệu phục vụ manual test
-
-[`scripts/manual_rec_test.py`](../backend/scripts/manual_rec_test.py) chỉ đổi `status` của **đúng 3 bản ghi** `interactions` sang `not_learned`.
-
-- Trước khi đổi, script ghi backup ra `backend/backups/manual_rec_test_<timestamp>.json`.
-- Khôi phục bằng lệnh `rollback`.
-- Chi tiết: [RECOMMENDATION_MANUAL_TEST.md](RECOMMENDATION_MANUAL_TEST.md).
+| 19/11/2026 | Chuyển 15 bảng từ SQL Server sang PostgreSQL, giữ nguyên ID | – |
+| 07/12/2026 | Gỡ `ai_explanations`, `search_logs`; thêm chỉ mục cho 10 khóa ngoại | `_archive\app_backups_20261212\` |
+| 12/12/2026 | Nhập 21.413 lượt `cf` của người học cũ (`migrate_cf_history`) | `_archive\app_backups_20261212\cf_history_20261212_195744\` |
+| 13/12/2026 | Xóa 10 phiên bản CombSUM, vector và mô hình e5-base-v2 | `_archive\app_backups_20261212\pre_cleanup_20261213\courserec_full.dump` |
+| 17/12/2026 | **Tối ưu lược đồ** (`migrate_db_optimize apply`): 28 → 25 bảng, 922 → 370 MB. Xóa 3 phiên bản cũ (~180 MB), chỉ mục HNSW không dùng (152 MB), bảng `course_embeddings` (*Similar courses*), `profile_skills`, `model_registry`, 10 cột thừa của `learner_profiles`, 2 cột của `courses`; thêm 9 ràng buộc CHECK; `recommendation_runs.weights`, `recommendation_items.components` chuyển sang JSONB | `_archive\app_backups_20261217\optimize_20261217_210236\courserec_before.dump` |
+| 20/12/2026 | Bỏ trạng thái `in_progress`: 35.868 lượt gộp vào `completed`; `ck_interaction_status` chỉ còn `completed`, `not_learned` (`migrate_drop_in_progress`) | – |
+| 20/12/2026 | Nạp đủ `data_cf_4114`: +57.968 người học (hồ sơ trống), +240.508 lượt `cf` (`migrate_cf_users`, một giao dịch, COPY). Gỡ: `migrate_cf_users rollback` | – |
+| 20/12/2026 | Xuất bản `hybrid-lambda-20261220-213451` (thêm trần λmax = 0,4); `prune --keep 0` xóa bản `20261213-125022`; `VACUUM FULL` (610 → 439 MB) | – |

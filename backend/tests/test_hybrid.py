@@ -374,18 +374,19 @@ def test_pair_rows_equal_full_filled_matrix(eng):
 
 
 @needs_db
-def test_items_outside_cf_model_are_neutral(eng):
-    """Chế độ CF = NCF; khóa không có vector NCF (catalog mở rộng) → z = 0 ở NCF, vẫn có điểm từ vựng / ngữ nghĩa."""
+def test_courses_outside_training_set_get_content_scores(eng):
+    """Chế độ CF (NCF) đã gỡ (18/12/2026): engine chỉ tính Markov + BM25 + BGE-M3. Khóa ngoài 278 khóa huấn luyện
+    XGBoost (catalog mở rộng) vẫn có điểm từ vựng / ngữ nghĩa phân biệt được."""
     from recsys.hybrid.engine import HybridContext
     B = eng.B
     keys = B.course_ids
     X = eng.compute(HybridContext(history=[(keys[0], "2024-01-01")], cache_key="pytest-cold"))
-    assert set(X["Z"]) == {"markov", "ncf", "lexical", "semantic"} and X["Z"]["ncf"].shape == (B.n_items,)
-    if B.n_cf < B.n_items:
-        assert np.all(X["Z"]["ncf"][B.n_cf:] == 0)
-        assert np.ptp(X["Z"]["semantic"][B.n_cf:]) > 0
-        res = eng.recommend(HybridContext(history=[(keys[B.n_cf], "2024-01-01")], cache_key="pytest-cold2"), k=5, mode="cf")
-        assert len(res["items"]) == 5 and res["cf_mode"] == "none"   # chỉ học khóa mới → không fold-in được
+    assert set(X["Z"]) == {"markov", "lexical", "semantic"} and X["cf_mode"] == "skipped" and B.ncf is None
+    n_train = 278
+    if B.n_items > n_train:
+        assert np.ptp(X["Z"]["semantic"][n_train:]) > 0 and np.ptp(X["Z"]["lexical"][n_train:]) > 0
+        res = eng.recommend(HybridContext(history=[(keys[n_train], "2024-01-01")], cache_key="pytest-cold2"), k=5)
+        assert len(res["items"]) == 5
 
 
 @needs_db

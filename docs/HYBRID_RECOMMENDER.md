@@ -1,15 +1,15 @@
-# Luồng gợi ý: công thức λ · Markov + BGE-M3 + BM25, và chế độ CF (NCF)
+# Mô hình gợi ý: công thức λ · Markov + BGE-M3 + BM25
 
-> **Phương pháp:** `D:\DATN\BaoCao54_Final_can_bang.ipynb`, mục 3b (công thức λ). Ô 17: XGBoost ghép 54 ô; ô 21: lọc
-> cộng tác; ô 25: công thức λ.
+> **Phương pháp:** `D:\DATN\BaoCao54_Final_can_bang.ipynb`, mục 3b (công thức λ). Ô 17: XGBoost ghép 54 ô; ô 25:
+> công thức λ.
 > **Mã nguồn:**
 > - Phương pháp: `backend/recsys/hybrid/`, gồm `config.py`, `core.py` (z-score), `markov.py`, `content.py` (54 ô +
->   XGBoost), `cf.py` (NeuMF + fold-in), `encoder.py` (BGE-M3), `diversity.py` (vector nội dung khóa cho câu giải thích), `engine.py`.
+>   XGBoost), `encoder.py` (BGE-M3), `diversity.py` (vector nội dung khóa cho câu giải thích), `engine.py`.
 > - Phía app: `backend/app/services/hybrid_service.py` và `recommendation_service.py`.
 > - Huấn luyện / xuất bản: `scripts/build_hybrid.py` → `scripts/extend_hybrid_catalog.py` →
->   `scripts/backfill_profile_chunks.py`; NCF: `scripts/publish_cf_kaggle.py`.
+>   `scripts/backfill_profile_chunks.py`.
 > - Giao diện: `frontend/src/pages/Recommendations.tsx` (tab Compare có bảng λ formula · z-score blend).
-> **Lưu trữ vector:** xem [VECTOR_DB.md](VECTOR_DB.md).
+> **Lưu trữ chunk, vector, BM25 và phiên bản mô hình:** [DATABASE.md](DATABASE.md) §5 (ví dụ cụ thể) và §6 (chi tiết từng bảng). Luồng một request: [FUNCTIONAL_FLOWS.md](FUNCTIONAL_FLOWS.md) §5.
 
 ## 1. Công thức
 
@@ -41,29 +41,27 @@
 - Khóa thiếu một chunk thì ô đó nhận giá trị trung bình của hàng (`trung_tinh`), nên khóa không bị phạt vì thiếu dữ liệu.
 - XGBoost học trên 5.000 người val (`uv`), tách biệt hoàn toàn với 5.000 người dùng để chọn μ/β (`uw`).
 
-## 2. Năm chế độ phục vụ
+## 2. Bốn chế độ phục vụ
 
 Mỗi chế độ là một tab trên trang *Recommended for you*. Tab *Compare* đặt các danh sách cạnh nhau.
 
 | `mode` | Nhãn | Thành phần |
 |---|---|---|
 | **`hybrid`** (mặc định) | Hybrid λ · Markov + BGE-M3 + BM25 | công thức λ ở mục 1 |
-| `cf` | Collaborative Filtering · NCF (NeuMF, sampled softmax) | NCF, **chế độ riêng, không nằm trong công thức λ** |
 | `markov` | Markov · order-1 transitions | Markov |
 | `lexical` | Lexical · BM25 54 cells (XGBoost) | BM25 · 54 ô |
 | `semantic` | Semantic · BGE-M3 54 cells (XGBoost) | BGE‑M3 · 54 ô |
 
-**NCF** (NeuMF, sampled softmax, f = 128) được huấn luyện trên Kaggle với 281.124 lượt của 78.510 người trên cả 4.114
-khóa ([KET_QUA_KAGGLE.md](../../data_cf_4114/KET_QUA_KAGGLE.md)). Người có trong dữ liệu huấn luyện dùng vector đã học.
-Người đăng ký mới dùng **fold-in**: mô hình giữ nguyên, chỉ tối ưu vector của người đó theo đúng hàm mất mát, trong
-200 bước.
+Chế độ CF (NCF, NeuMF huấn luyện trên Kaggle) đã gỡ khỏi ứng dụng ngày 18/12/2026: NCF không thuộc công thức λ, và
+bảng đánh giá của nó dùng giao thức khác nên không so sánh chung được. File `ncf.pt` vẫn nằm trong thư mục artifact của
+phiên bản (có kiểm sha256) để tham chiếu, nhưng engine không nạp.
 
 ## 3. Các bước cho một người học
 
 1. **Lịch sử:** các khóa "đã học" (completed), sắp theo thời gian, với trọng số wⱼ = 0,5^k.
 2. **Hồ sơ:** 3 chunk. Vector BGE‑M3 của mỗi chunk được lưu cache trong `learner_profile_chunk_embeddings`.
 3. **Điểm thành phần:** gồm Markov, 54 ô BM25 và 54 ô BGE‑M3. Mỗi họ được XGBoost cho ra một điểm, rồi tính `ztk` trên
-   các khóa chưa học. Ở chế độ `cf` thì tính điểm NCF.
+   các khóa chưa học.
 4. **Công thức λ:** tính `n_u`, `λ_u`, rồi điểm hybrid. Nếu hòa điểm, khóa phổ biến hơn đứng trước.
 5. **Lọc** (chi tiết ở [RECOMMENDATION_RULES.md](RECOMMENDATION_RULES.md)) — luật chỉ loại khóa, khóa còn lại giữ đúng thứ tự
    điểm, nên #1 luôn có điểm cao nhất ở mọi chế độ:
@@ -85,7 +83,6 @@ Người đăng ký mới dùng **fold-in**: mô hình giữ nguyên, chỉ tố
 | Markov | Khóa nguồn trong lịch sử, xác suất chuyển, và số lượt chuyển: *“4% lượt học tiếp sau “Capstone: …” là khóa này (24/604 lượt chuyển của người học trước)”* (ví dụ thật: [WHY_THIS_COURSE.md](WHY_THIS_COURSE.md) §8) |
 | BM25 | Ô có SHAP lớn nhất, khóa nguồn, và các **thuật ngữ chung** xếp theo trọng số BM25 |
 | BGE‑M3 | Ô có SHAP lớn nhất, cosine, và top % của khóa trong danh mục |
-| NCF (chế độ `cf`) | Mức z so với trung bình, có ghi chú nếu là fold-in |
 
 - Tầng giải thích rule-based và AI/Gemini đã **gỡ ngày 07/12/2026**. Lời giải thích nay chỉ là bằng chứng do engine tính
   trực tiếp, không gọi LLM.
@@ -191,13 +188,10 @@ Người đăng ký mới dùng **fold-in**: mô hình giữ nguyên, chỉ tố
 | Bản cũ (μ 50, không trần) | 0,907 | – | 0,917 | 77% |
 | **Bản mới (μ 50, λmax 0,4)** | **0,363** | 0,241–0,387 | **0,367** | **27%** |
 
-**Lỗi A (gợi ý lại khóa đã học)** đã được đo lại sau khi đồng bộ lượt học CF vào DB (`migrate_cf_history`). Trên 200
-người dataset × 5 chế độ, có **0/2.000** gợi ý trùng khóa đã học, trước đây ở chế độ CF là 14,7%.
-
 ### Kiểm chứng build ↔ phục vụ ↔ DB (13/12/2026)
 
 Build (`Experiment`, vector hóa) và phục vụ (`HybridEngine`, từng người) là hai bộ mã khác nhau. Ba bước kiểm tra độc
-lập đã được chạy:
+lập đã được chạy (khi đó ứng dụng còn chế độ CF, nên có các mục kiểm tra NCF):
 
 1. **Build ↔ phục vụ.** Dựng `HybridEngine` trên đúng 278 khóa và dữ liệu của bản build, rồi so điểm XGBoost từng khóa
    với mã của build trên 3.000 người test.
@@ -222,12 +216,12 @@ lập đã được chạy:
 | Tham số học được | Học trên Colab (GPU) | **Học lại** bằng cùng quy trình trên CPU (không chép số). μ và β trùng (50; 0,5); thêm trần λmax = 0,4 (chọn trên val, mục 5.1); BM25 cao hơn 0,0027, BGE‑M3 thấp hơn 0,0042 |
 | `zt` (z từng ô) | Hàng hằng số khi sd ≤ 1e‑6 (ngưỡng tuyệt đối) | Ngưỡng **tương đối** sd ≤ 1e‑6·max(1, \|mean\|). Hàng mà mọi ứng viên cùng giá trị fill (vd. mọi khóa đã học thiếu chunk `learn`, điểm ≈ 11,4) lệch 1–2 ulp float32, nên ngưỡng tuyệt đối biến nhiễu làm tròn thành z = ±1 |
 | Thứ tự lịch sử cùng ngày | Thứ tự dòng dữ liệu (`ord`) | (ngày, id lượt học), trùng thứ tự dòng của build cho cả 20.544 người. **Đã sửa 13/12/2026:** trước đó engine phá hòa theo mã khóa, làm lệch trọng số 0,5^k của 26% người (5.254 người có khóa cùng ngày) |
-| Catalog phục vụ | 278 khóa | XGBoost học trên 278 khóa, rồi **phục vụ 4.114 khóa**: BM25/BGE‑M3 và giá trị fill được tính lại, tham số giữ nguyên ([CATALOG_4K.md](CATALOG_4K.md)) |
+| Catalog phục vụ | 278 khóa | XGBoost học trên 278 khóa, rồi **phục vụ 4.114 khóa**: từ điển BM25, vector BGE‑M3 và giá trị fill (`config.pair_fill`) được tính lại, tham số giữ nguyên. Mỗi request chỉ tính các hàng của khóa trong lịch sử (`HybridBundle.pair_rows`) thay vì ma trận 4.114 × 4.114 ([DATABASE.md](DATABASE.md) §7) |
 | Markov | Đếm trên lượt train | Đếm từ **mọi lượt trong DB** (359.642 lượt thật của 78.512 người = đủ `data_cf_4114`, 281.126 lượt chuyển tiếp), và tự cập nhật khi người dùng web học |
-| NCF | Huấn luyện trong notebook | Bản Kaggle trên 4.114 khóa, **chế độ riêng**, không xếp chung bảng benchmark vì giao thức khác |
+| NCF | Huấn luyện trong notebook | Không phục vụ (gỡ 18/12/2026); bản Kaggle trên 4.114 khóa giữ làm artifact tham chiếu |
 | Ngành | Định nghĩa CIP 2020 qua bảng tra `nganh_cip.json` (69 tên ngành); tên ngoài bảng tra giữ chữ gốc | Định nghĩa CIP 2020 tra theo **mã** `field_cip_code` ([TAXONOMY.md](TAXONOMY.md)). Chữ chưa có mã không thành chunk |
 | Chunk nghề | Mô tả nghề O\*NET qua bảng tra `mo_ta_nghe.json` (67 mục tiêu, 2.212 người, biến thể *"mô tả thay tên"*); 72 người ngoài bảng tra giữ chữ gốc | Mô tả O\*NET tra theo **mã** nghề (cùng nghề với notebook cho 2.212/2.212 người); 72 người chưa có mã không có chunk |
-| Người mới | Không có | Fold-in cho NCF; λ_u = 0 nên điểm dựa vào hồ sơ và nội dung |
+| Người mới | Không có | λ_u = 0 nên điểm dựa vào 18 ô hồ sơ; chưa có hồ sơ thì xếp theo số lượt học |
 
 **Quay lại phương pháp cũ:** engine hiện tại không nạp được các phiên bản CombSUM. Mã cũ còn trong git (commit `439d898`),
 bản sao DB đầy đủ trước khi dọn nằm ở
@@ -237,8 +231,8 @@ bản sao DB đầy đủ trước khi dọn nằm ở
 
 | Đường dẫn | Ghi chú |
 |---|---|
-| `GET /api/recommendations?k=10&mode=hybrid\|cf\|markov\|lexical\|semantic` | `preset=lai_tat_ca` cũ vẫn chạy, tương ứng `hybrid` |
+| `GET /api/recommendations?k=10&mode=hybrid\|markov\|lexical\|semantic` | `preset=lai_tat_ca` cũ vẫn chạy, tương ứng `hybrid` |
 | `GET /api/recommendations/compare?k=10` | Các danh sách cạnh nhau, số khóa trùng với hybrid, `ranking` (bảng z trước re-ranking) và `formula` |
-| `GET /api/recommendations/presets` | 5 chế độ, kết quả val/test của phiên bản đang chạy, số tham chiếu của notebook |
+| `GET /api/recommendations/presets` | 4 chế độ, kết quả val/test của phiên bản đang chạy, số tham chiếu của notebook |
 
-Mục *khóa tương tự* (bảng `course_embeddings`, vector bge-m3 toàn văn) đã gỡ ngày 17/12/2026: giao diện không hiển thị ([DATABASE.md](DATABASE.md), mục 6).
+Định dạng response đầy đủ: [API.md](API.md) §3.

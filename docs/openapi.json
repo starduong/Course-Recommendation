@@ -955,7 +955,7 @@
         "tags": [
           "Courses & AI"
         ],
-        "summary": "Chi tiết khóa học + khóa tương đồng (BGE-M3)",
+        "summary": "Chi tiết khóa học + các khóa cùng chuỗi, khóa liền trước",
         "operationId": "course_detail_api_courses__course_id__get",
         "security": [
           {

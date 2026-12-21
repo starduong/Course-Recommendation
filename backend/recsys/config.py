@@ -1,4 +1,4 @@
-"""Cấu hình vector khóa học bge-m3 (mục "Similar courses") và bộ mã hóa gợi ý ngành / nghề (taxonomy).
+"""Cấu hình bộ mã hóa bge-m3 dùng cho gợi ý ngành / nghề (taxonomy). Mục "Similar courses" đã gỡ 17/12/2026.
 
 Gợi ý khóa học nay do mô hình lai trong `recsys/hybrid/` đảm nhiệm (docs/HYBRID_RECOMMENDER.md). Đường gợi ý cũ của
 Baseline_Final.ipynb (ensemble 'lai tat ca' có Markov, NCF…) đã gỡ ngày 07/12/2026 – mã lưu trong

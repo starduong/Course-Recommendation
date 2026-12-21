@@ -1,6 +1,6 @@
 """Điều phối luồng gợi ý: hồ sơ + lịch sử (DB) → engine lai → giải thích → lưu lần gợi ý → API.
 
-5 chế độ (`mode`): hybrid = công thức λ · Markov + BGE-M3 + BM25 (BaoCao54_Final_can_bang.ipynb, mục 3b – mặc định);
+4 chế độ (`mode`): hybrid = công thức λ · Markov + BGE-M3 + BM25 (BaoCao54_Final_can_bang.ipynb, mục 3b – mặc định);
 markov / semantic / lexical = đúng 3 thành phần của công thức (chế độ CF · NCF đã gỡ 18/12/2026).
 """
 from __future__ import annotations
