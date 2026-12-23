@@ -4,7 +4,7 @@ import logging
 
 from collections.abc import Iterable
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, defer
 
 from app.db import models as M
@@ -31,7 +31,27 @@ def user_course_state(db: Session, user_id: int | None) -> tuple[set[int], dict[
     return saved, status
 
 
-def card(c: M.Course, saved: set[int] | None = None, status: dict[int, str] | None = None) -> dict:
+def learner_counts(db: Session, course_ids: Iterable[int]) -> dict[int, int]:
+    """Số người học hiện có của từng khóa: đếm trực tiếp lượt "đã học" trong interactions (gồm cả lượt Completed trên
+    web) – cùng nguồn với độ phổ biến của engine. Khác learners_in_data (số của file CSV gốc lúc nạp, không cập nhật)."""
+    ids = sorted({int(i) for i in course_ids})
+    if not ids:
+        return {}
+    rows = db.execute(select(M.Interaction.course_id, func.count()).where(
+        M.Interaction.course_id.in_(ids), M.Interaction.status.in_(M.LEARNED_STATUSES)).group_by(M.Interaction.course_id))
+    return {int(cid): int(n) for cid, n in rows}
+
+
+def learner_count_subquery():
+    """(course_id, n) cho mọi khóa có lượt "đã học" – để sắp xếp "Popular" theo đúng số người học đang hiển thị."""
+    return (select(M.Interaction.course_id.label("course_id"), func.count().label("n"))
+            .where(M.Interaction.status.in_(M.LEARNED_STATUSES)).group_by(M.Interaction.course_id).subquery())
+
+
+def card(c: M.Course, saved: set[int] | None = None, status: dict[int, str] | None = None,
+         learners: dict[int, int] | None = None) -> dict:
+    """Thẻ khóa học. `learners` = learner_counts(...) của các khóa trong danh sách → trường learners_count
+    (None khi nơi gọi không cần số người học)."""
     return {
         "id": c.id, "course_key": c.course_key, "slug": c.slug, "title": c.title,
         "description": c.description, "level": c.level, "domain": c.domain, "subdomain": c.subdomain,
@@ -40,6 +60,7 @@ def card(c: M.Course, saved: set[int] | None = None, status: dict[int, str] | No
         "enrollment_count": c.enrollment_count, "learners_in_data": c.learners_in_data,
         "skills": split_list(c.skills_text)[:12], "is_saved": bool(saved and c.id in saved),
         "status": (status or {}).get(c.id), "is_active": c.is_active,
+        "learners_count": learners.get(c.id, 0) if learners is not None else None,
     }
 
 

@@ -353,6 +353,8 @@ Kích thước 6 dòng BM25 của khóa 48: lưu dạng thưa chỉ tốn vài t
 
 **Tổng cộng:** khóa 48 có 6 + 6 + 6 = 18 dòng. Toàn danh mục mỗi bảng có 20.931 dòng; khóa thiếu trường nào (ví dụ không có mục tiêu học tập) thì không có chunk đó.
 
+Chi tiết từng cột, ràng buộc, trigger, cách ghi / đọc và thống kê của các bảng này: [6.3](#63-embedding-khóa-học-course_chunks-và-course_chunk_embeddings) và [6.4](#64-lexical_terms-và-course_chunk_lexical-bm25).
+
 ### 5.6 Lưu vector hồ sơ người học
 
 Hồ sơ người học 1068 trong `learner_profiles` chỉ chứa **mã**:
@@ -398,6 +400,8 @@ WHERE p.user_id = 1068 AND p.chunk_key = 'career';
 | Không sửa hồ sơ | Giữ nguyên | Giữ nguyên, không gọi BGE-M3 |
 | Đổi nghề sang mã khác | `career` nhận mô tả nghề mới, sha1 đổi | Chỉ mã hóa lại `career`; `field`, `interests` giữ nguyên |
 | Bỏ trống ngành | Xóa chunk `field` | Vector `field` tự bị xóa theo (`ON DELETE CASCADE`) |
+
+Chi tiết từng cột, ràng buộc, các bước của `sync_profile_chunks` và thống kê: [6.5](#65-embedding-người-học-learner_profile_chunks-và-learner_profile_chunk_embeddings).
 | Tài khoản mới chưa điền | Không có dòng | Không có dòng |
 
 ### 5.7 Lịch sử học: lưu dạng dòng, không lưu vector
@@ -580,20 +584,152 @@ Mỗi lần `extend_hybrid_catalog` (hoặc `publish_cf_kaggle`) chạy tạo m�
 | Artifact | `artifact_dir` (`hybrid\<version>`), `artifact_sha256`. Engine kiểm sha256 của `xgb_lexical.json`, `xgb_semantic.json` trước khi nạp |
 | `is_active` | Chỉ mục duy nhất có điều kiện: tại một thời điểm chỉ một phiên bản phục vụ. Đổi phiên bản là một UPDATE trong cùng giao dịch ghi dữ liệu |
 
-### 6.3 `course_chunks` và `course_chunk_embeddings`
+### 6.3 Embedding khóa học: `course_chunks` và `course_chunk_embeddings`
 
-| `chunk_key` | Trường nguồn | Số khóa có |
-|---|---|---:|
-| `title` | Tên khóa | 4.114 |
-| `skills` | Kỹ năng đạt được (`a; b` → `a, b`) | 4.100 |
-| `learn` | Mục tiêu học tập | 2.283 |
-| `prereq` | Yêu cầu đầu vào (`a; b` → `a, b`) | 2.207 |
-| `description` | Mô tả | 4.114 |
-| `syllabus` | Nội dung chương trình | 4.113 |
+Hai bảng này lưu **văn bản** và **vector ngữ nghĩa BGE-M3** của mọi chunk khóa học. Vector từ vựng BM25 của cùng các chunk nằm ở `course_chunk_lexical` (6.4).
 
-- `content` chỉ chứa giá trị, không ghép tên trường. `content_sha1` dùng để phát hiện vector cũ khi văn bản đổi.
-- Chunk rỗng không được lưu. Khi thiếu chunk, ô tương ứng nhận giá trị trung bình của hàng (`pair_fill`), nên khóa không bị phạt vì thiếu dữ liệu.
-- `course_chunk_embeddings`: khóa chính (`chunk_id`, `model_id`), cột `vector` và `content_sha1` của văn bản đã mã hóa.
+- Mỗi khóa có tối đa 6 dòng `course_chunks`, mỗi dòng là một loại chunk.
+- Mỗi dòng `course_chunks` có một vector trong `course_chunk_embeddings` cho **mỗi mô hình mã hóa** (hiện chỉ có `BAAI/bge-m3`, `model_id = 2`).
+
+Số đo ngày 22/12/2026. TOAST là vùng PostgreSQL lưu riêng các giá trị lớn (xem "Cách PostgreSQL lưu cột `vector`" ở 6.3.2):
+
+| Bảng | Dòng | Dữ liệu chính | TOAST | Chỉ mục | Tổng |
+|---|---:|---:|---:|---:|---:|
+| `course_chunks` | 20.931 | 12,0 MB | 3,9 MB | 1,3 MB | 17,2 MB |
+| `course_chunk_embeddings` | 20.931 | 2,2 MB | 109,0 MB | 0,6 MB | 113,2 MB |
+
+#### 6.3.1 `course_chunks`: văn bản của từng chunk
+
+| Cột | Kiểu | Null | Ý nghĩa | Ví dụ (khóa 48, chunk tên) |
+|---|---|:---:|---|---|
+| `id` | `integer`, tự tăng | không | Khóa chính, được `course_chunk_embeddings` và `course_chunk_lexical` tham chiếu | 265 |
+| `course_id` | `integer` | không | Khóa ngoại → `courses.id`, `ON DELETE CASCADE` | 48 |
+| `chunk_key` | `varchar(12)` | không | Loại chunk: `title`, `skills`, `learn`, `prereq`, `description`, `syllabus` | `title` |
+| `content` | `text` | không | Chỉ **giá trị** của trường, không ghép tên trường. Danh sách `a; b` được đổi thành `a, b` (`skills`, `prereq`) | Excel Skills for Business: Advanced |
+| `n_chars` | `integer` | không | Số ký tự của `content` | 35 |
+| `content_sha1` | `varchar(40)` | không | Mã sha1 (hex) của `content` dạng UTF-8: "dấu vân tay" của văn bản | `4dc55377b5…` |
+
+| Ràng buộc / chỉ mục | Định nghĩa | Tác dụng |
+|---|---|---|
+| `course_chunks_pkey` | `PRIMARY KEY (id)` | |
+| `uq_course_chunk` | `UNIQUE (course_id, chunk_key)` | Mỗi khóa có tối đa **một** chunk mỗi loại. Chỉ mục này cũng phục vụ tra theo khóa |
+| `ck_course_chunk_key` | `CHECK (chunk_key IN (6 giá trị))` | Không ghi được loại chunk lạ |
+| `ck_course_chunk_nonempty` | `CHECK (length(content) > 0)` | Chunk rỗng **không được lưu**: khóa thiếu trường nào thì không có dòng đó |
+| `course_chunks_course_id_fkey` | `FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE` | Xóa khóa thì xóa chunk, và xóa tiếp vector theo dây chuyền |
+| `ix_course_chunks_key` | B-tree trên `chunk_key` | Lọc theo loại chunk |
+
+**Thống kê theo loại chunk** (độ dài tính theo ký tự):
+
+| `chunk_key` | Trường nguồn | Số khóa có | Ngắn nhất | Trung vị | Trung bình | Dài nhất |
+|---|---|---:|---:|---:|---:|---:|
+| `title` | Tên khóa | 4.114 | 4 | 39 | 40 | 125 |
+| `skills` | Kỹ năng đạt được | 4.100 | 4 | 256 | 255 | 522 |
+| `learn` | Mục tiêu học tập | 2.283 | 24 | 268 | 292 | 3.061 |
+| `prereq` | Yêu cầu đầu vào | 2.207 | 3 | 101 | 155 | 494 |
+| `description` | Mô tả | 4.114 | 50 | 1.082 | 1.188 | 9.636 |
+| `syllabus` | Nội dung chương trình | 4.113 | 8 | 2.577 | 2.976 | 36.888 |
+
+| Số chunk của một khóa | 6 | 5 | 4 | 3 | 2 | Tổng |
+|---|---:|---:|---:|---:|---:|---:|
+| Số khóa | 1.446 | 1.588 | 1.076 | 3 | 1 | 4.114 khóa = 20.931 chunk |
+
+Hai trường hay thiếu nhất là `learn` và `prereq` (chỉ khoảng 55% khóa có). Khi thiếu chunk, ô tương ứng nhận giá trị trung bình (`pair_fill`, `trung_tinh`), nên khóa không bị phạt vì thiếu dữ liệu. Khi mã hóa, BGE-M3 cắt ở 2.048 token, nên phần cuối của các giáo trình rất dài không vào vector ngữ nghĩa. BM25 (6.4) vẫn dùng toàn văn.
+
+#### 6.3.2 `course_chunk_embeddings`: vector BGE-M3 của chunk
+
+| Cột | Kiểu | Null | Ý nghĩa | Ví dụ (chunk 265) |
+|---|---|:---:|---|---|
+| `chunk_id` | `integer` | không | Khóa chính (1/2). Khóa ngoại → `course_chunks.id`, `ON DELETE CASCADE` | 265 |
+| `model_id` | `smallint` | không | Khóa chính (2/2). Khóa ngoại → `embedding_models.id`, không cascade: không xóa được mô hình khi còn vector của nó | 2 (`BAAI/bge-m3`) |
+| `vector` | `vector`, không cố định số chiều | không | 1.024 số `float32`, đã chuẩn hóa L2 (độ dài = 1) | `[-0.02945, 0.01056, -0.03898, 0.00037, …]` |
+| `content_sha1` | `varchar(40)` | không | sha1 của văn bản **tại thời điểm mã hóa** | `4dc55377b5…` |
+| `created_at` | `timestamp` (UTC) | không | Thời điểm ghi vector | 2026-12-20 14:34:52 |
+
+| Ràng buộc / chỉ mục | Định nghĩa | Tác dụng |
+|---|---|---|
+| `course_chunk_embeddings_pkey` | `PRIMARY KEY (chunk_id, model_id)` | Mỗi chunk có tối đa một vector **mỗi mô hình**. Thêm mô hình mã hóa khác thì thêm dòng mới, không đụng vector cũ |
+| Khóa ngoại `chunk_id`, `model_id` | Như bảng cột | Không có vector "mồ côi" (vector không còn văn bản) |
+| `trg_cce_dim` | Trigger `BEFORE INSERT OR UPDATE`, gọi `check_embedding_dim()` | Vector phải đúng số chiều của mô hình (`embedding_models.dim` = 1.024). Sai thì giao dịch bị hủy |
+| `ix_cce_model` | B-tree trên `model_id` | Lấy mọi vector của một mô hình |
+| Không có chỉ mục HNSW / IVFFlat | | Engine tính chính xác trong RAM (mục 4) |
+
+Hàm của trigger (`app/db/ddl_extras.py`):
+
+```sql
+CREATE FUNCTION check_embedding_dim() RETURNS trigger AS $$
+DECLARE d integer;
+BEGIN
+    SELECT dim INTO d FROM embedding_models WHERE id = NEW.model_id;
+    IF d IS NULL THEN RAISE EXCEPTION 'embedding model % không tồn tại', NEW.model_id; END IF;
+    IF vector_dims(NEW.vector) <> d THEN
+        RAISE EXCEPTION 'vector % chiều, mô hình % yêu cầu % chiều', vector_dims(NEW.vector), NEW.model_id, d;
+    END IF;
+    RETURN NEW;
+END $$ LANGUAGE plpgsql;
+```
+
+**Vì sao cột `vector` không khai báo `vector(1024)`?** Một bảng có thể chứa vector của nhiều mô hình với số chiều khác nhau (trước đây có e5-base-v2, 768 chiều). Kiểu cố định sẽ chặn điều đó. Trigger thay cho kiểm tra kiểu: số chiều vẫn được bảo đảm, nhưng theo **từng mô hình**. Cái giá là nếu muốn tạo chỉ mục HNSW thì phải dùng biểu thức `(vector::vector(1024))`.
+
+**Cách PostgreSQL lưu cột `vector`.** Kiểu `vector` của pgvector có chế độ lưu `EXTERNAL`. Mỗi vector khoảng 4,1 KB (1.024 × 4 byte cộng vài byte đầu), lớn hơn ngưỡng khoảng 2 KB của một dòng, nên PostgreSQL chuyển nó sang **bảng TOAST** và để lại một con trỏ nhỏ trong bảng chính, không nén. Vì vậy:
+
+- Bảng chính chỉ 2,2 MB; 109 MB nằm ở TOAST.
+- Truy vấn chỉ đọc `chunk_id`, `content_sha1` (ví dụ kiểm tra vector cũ) không phải đọc vector.
+- Không nén là hợp lý: số thực gần như ngẫu nhiên, nén không được bao nhiêu mà tốn CPU.
+
+**Ai ghi bảng này.** Chỉ script xuất bản `extend_hybrid_catalog`:
+
+1. Với mỗi chunk, tìm vector trong bộ đệm `artifacts/cache/bge_m3_chunks.npz` theo sha1 văn bản.
+2. Chunk chưa có trong bộ đệm thì mã hóa bằng BGE-M3 (cắt 2.048 token, chuẩn hóa L2).
+3. Ghi `course_chunks`, `course_chunk_embeddings`, `course_chunk_lexical`, `lexical_terms`, `fusion_weights` và bật `rec_model_versions.is_active` trong **một giao dịch**. Engine không bao giờ thấy trạng thái ghi dở. Cả 20.931 vector hiện có cùng `created_at` = 2026-12-20 14:34:52 UTC, tức được ghi trong một giao dịch của phiên bản `hybrid-lambda-20261220-213451`.
+
+Web không ghi vào bảng này.
+
+**Ai đọc bảng này.** `hybrid_service.load_bundle`, chạy một lần khi backend khởi động và khi đổi phiên bản mô hình:
+
+1. Một truy vấn `course_chunks LEFT JOIN course_chunk_embeddings` (lọc `model_id` của phiên bản đang hoạt động).
+2. Mỗi vector được chép vào hàng `vector_index` của ma trận `E[chunk_key]`. Có 6 ma trận 4.114 × 1.024 `float32`, tổng 96,4 MB trong RAM. Khóa thiếu chunk có hàng 0 và cờ `HAS[chunk_key] = false`.
+3. Chunk **chưa có vector** hoặc có `content_sha1` của vector **khác** `content_sha1` của văn bản thì bị đếm là "cũ". Có dù một chunk cũ, engine **từ chối nạp** (`HybridUnavailable`) và báo phải chạy lại bước xuất bản. Hệ thống không bao giờ gợi ý bằng vector không khớp văn bản.
+
+Sau bước nạp, mọi phép so (cosine của 54 ô) là phép nhân ma trận NumPy trong RAM; không có truy vấn vector nào tới PostgreSQL trong lúc gợi ý.
+
+**Vòng đời:**
+
+| Sự kiện | `course_chunks` | `course_chunk_embeddings` |
+|---|---|---|
+| Thêm khóa | Thêm ≤ 6 dòng | Thêm 1 vector / chunk (mã hóa khoảng 5–6 s / khóa trên CPU), qua `extend_hybrid_catalog` |
+| Sửa nội dung một trường | `content`, `content_sha1` đổi | Vector cũ bị phát hiện (sha1 lệch). Lần nạp engine sau báo lỗi cho tới khi xuất bản lại |
+| Xóa khóa | `CASCADE` xóa các chunk | `CASCADE` xóa các vector. Lưu ý: khóa đã có lượt học thì không xóa được (`interactions.course_id` không cascade) |
+| Thêm mô hình mã hóa mới | Không đổi | Thêm dòng với `model_id` mới; vector BGE-M3 giữ nguyên |
+
+**Kiểm tra toàn vẹn hiện tại (22/12/2026):** 20.931/20.931 vector có 1.024 chiều; độ dài nằm trong [0,9999998; 1,0000002]; 0 chunk thiếu vector; 0 vector cũ; sha1 tính lại từ `content` trùng 20.931/20.931.
+
+```sql
+-- 6 vector của khóa 48: số chiều, độ dài, còn khớp văn bản không
+SELECT c.chunk_key, c.n_chars, vector_dims(e.vector) AS dim,
+       round(vector_norm(e.vector)::numeric, 6) AS norm, e.content_sha1 = c.content_sha1 AS fresh
+FROM course_chunks c
+JOIN course_chunk_embeddings e ON e.chunk_id = c.id AND e.model_id = 2
+WHERE c.course_id = 48 ORDER BY c.id;
+```
+
+```
+ chunk_key   | n_chars | dim  |   norm   | fresh
+-------------+---------+------+----------+-------
+ title       |      35 | 1024 | 1.000000 | t
+ skills      |     343 | 1024 | 1.000000 | t
+ learn       |     325 | 1024 | 1.000000 | t
+ prereq      |     262 | 1024 | 1.000000 | t
+ description |    1012 | 1024 | 1.000000 | t
+ syllabus    |    4724 | 1024 | 1.000000 | t
+```
+
+```sql
+-- Toàn danh mục: chunk thiếu vector và vector đã cũ (đúng phép kiểm của load_bundle) → 0 | 0
+SELECT count(*) FILTER (WHERE e.chunk_id IS NULL)            AS thieu,
+       count(*) FILTER (WHERE e.content_sha1 <> c.content_sha1) AS cu
+FROM course_chunks c
+LEFT JOIN course_chunk_embeddings e ON e.chunk_id = c.id AND e.model_id = 2;
+```
 
 ### 6.4 `lexical_terms` và `course_chunk_lexical` (BM25)
 
@@ -606,18 +742,165 @@ Mỗi lần `extend_hybrid_catalog` (hoặc `publish_cf_kaggle`) chạy tạo m�
 - **Định dạng văn bản** của sparsevec (`{chỉ số:giá trị,…}/210215`) đếm chỉ số từ 1, nên `term_id` = chỉ số − 1. Ví dụ giải mã: mục 5.5.
 - **Điểm một ô** (chunk a của truy vấn → chunk b của khóa i) = tích vô hướng giữa vector **nhị phân** của chunk a và `weights` của chunk b. Trong SQL là toán tử `<#>` (trả về giá trị âm của tích vô hướng).
 
-### 6.5 `learner_profile_chunks` và `learner_profile_chunk_embeddings`
+**Các cột của `course_chunk_lexical`** (20.931 dòng; 10,6 MB dữ liệu chính + 6,2 MB TOAST + 0,6 MB chỉ mục = 17,6 MB):
 
-| `chunk_key` | Văn bản |
+| Cột | Kiểu | Ý nghĩa | Ví dụ (chunk 265 – tên khóa 48) |
+|---|---|---|---|
+| `chunk_id` | `integer` | Khóa chính (1/2), khóa ngoại → `course_chunks.id`, `ON DELETE CASCADE` | 265 |
+| `model_version_id` | `integer` | Khóa chính (2/2), khóa ngoại → `rec_model_versions.id`, `ON DELETE CASCADE`: xóa phiên bản thì xóa luôn trọng số BM25 của nó | 16 |
+| `weights` | `sparsevec` (210.215 chiều) | Chỉ các cặp (vị trí, trọng số BM25) khác 0 | `{4908:4.0179, …}/210215` |
+| `n_terms` | `integer` | Số thuật ngữ khác nhau (= số phần tử khác 0) | 7 |
+| `doc_len` | `double precision` | Tổng số lần xuất hiện của các thuật ngữ: độ dài `dl` trong công thức BM25 | 7 |
+
+Trigger `trg_ccl_dim` (hàm `check_lexical_dim()`) bắt `weights` phải đúng kích thước từ điển của phiên bản (`rec_model_versions.vocab_size`). Engine đọc bảng này cùng lúc với vector BGE-M3 trong `load_bundle` và dựng 6 ma trận thưa CSR 4.114 × 210.215 (14,4 MB trong RAM).
+
+| `chunk_key` | `n_terms` trung bình | `n_terms` lớn nhất | `doc_len` trung bình | Dung lượng `weights` trung bình |
+|---|---:|---:|---:|---:|
+| `title` | 7 | 18 | 6,8 | 67 B |
+| `skills` | 42 | 86 | 49,9 | 354 B |
+| `learn` | 42 | 293 | 47,3 | 349 B |
+| `prereq` | 27 | 83 | 31,1 | 227 B |
+| `description` | 136 | 1.031 | 169,5 | 1.105 B |
+| `syllabus` | 234 | 1.416 | 402,2 | 1.888 B |
+
+So với vector BGE-M3 (luôn khoảng 4,1 KB), vector BM25 nhỏ hơn nhiều vì chỉ lưu phần khác 0. Chunk dài như `syllabus` vẫn chỉ dùng khoảng 1/1.000 trong 210.215 chiều.
+
+### 6.5 Embedding người học: `learner_profile_chunks` và `learner_profile_chunk_embeddings`
+
+Hai bảng này lưu **văn bản** và **vector BGE-M3** của tối đa 3 chunk hồ sơ mỗi người. Khác với khóa học, chúng được **web ghi trực tiếp** mỗi khi người học lưu hồ sơ. Hồ sơ không có vector BM25 lưu sẵn: văn bản được tách từ ngay lúc gợi ý (5.9).
+
+Lịch sử học không có vector (5.7).
+
+| Bảng | Dòng | Dữ liệu chính | TOAST | Chỉ mục | Tổng |
+|---|---:|---:|---:|---:|---:|
+| `learner_profile_chunks` | 17.951 | 4,4 MB | 0 | 0,6 MB | 5,0 MB |
+| `learner_profile_chunk_embeddings` | 17.951 | 2,0 MB | 95,3 MB | 0,7 MB | 99,3 MB |
+
+#### 6.5.1 `learner_profile_chunks`: văn bản của từng chunk hồ sơ
+
+| Cột | Kiểu | Null | Ý nghĩa | Ví dụ (người 1068) |
+|---|---|:---:|---|---|
+| `user_id` | `integer` | không | Khóa chính (1/2). Khóa ngoại → `users.id`, `ON DELETE CASCADE` | 1068 |
+| `chunk_key` | `varchar(12)` | không | Khóa chính (2/2): `field`, `career` hoặc `interests` | `career` |
+| `content` | `text` | không | Văn bản đưa vào mô hình, **không phải** chữ người học gõ (xem bảng dưới) | Develop and implement a set of techniques or analytics applications… |
+| `content_sha1` | `varchar(40)` | không | sha1 của `content` | `1876cffc1e…` |
+| `source` | `varchar(60)` | không | Văn bản lấy từ đâu, để truy vết | `onet_occupations.description` |
+| `updated_at` | `timestamp` (UTC) | không | Lần cuối văn bản đổi. Chỉ ghi lại khi sha1 đổi | 2026-12-13 05:44:39 |
+
+Văn bản của từng loại chunk (`hybrid_service._chunks_of`, biến thể "mô tả thay tên" của notebook):
+
+| `chunk_key` | `content` lấy từ | `source` | Khi không có |
+|---|---|---|---|
+| `field` | Định nghĩa CIP 2020 của `learner_profiles.field_cip_code` | `cip_programs.definition` (không có định nghĩa thì `cip_programs.title`) | Chưa chọn ngành, hoặc ngành chưa có mã → không có dòng |
+| `career` | Mô tả nghề O\*NET của `learner_profiles.career_onet_code` | `onet_occupations.description` (không có mô tả thì `.title`) | Chưa chọn nghề → không có dòng |
+| `interests` | `learner_profiles.interests`, `a; b` → `a, b` | `learner_profiles.interests` | Chưa có sở thích → không có dòng |
+
+| Ràng buộc | Định nghĩa | Tác dụng |
+|---|---|---|
+| `learner_profile_chunks_pkey` | `PRIMARY KEY (user_id, chunk_key)` | Mỗi người tối đa một chunk mỗi loại. Khóa tự nhiên, không cần cột `id` |
+| `ck_profile_chunk_key` | `CHECK (chunk_key IN ('field','career','interests'))` | |
+| `ck_profile_chunk_nonempty` | `CHECK (length(content) > 0)` | Trường bỏ trống thì **xóa** dòng, không lưu chuỗi rỗng |
+| `learner_profile_chunks_user_id_fkey` | `FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE` | Xóa tài khoản thì xóa chunk, rồi xóa tiếp vector |
+
+**Thống kê:**
+
+| `chunk_key` | `source` | Dòng | Văn bản khác nhau | Độ dài ký tự (ngắn nhất / TB / dài nhất) |
+|---|---|---:|---:|---|
+| `field` | `cip_programs.definition` | 2.294 | 39 | 161 / 399 / 701 |
+| `career` | `onet_occupations.description` | 2.213 | 41 | 69 / 329 / 689 |
+| `interests` | `learner_profiles.interests` | 13.444 | 1.967 | 3 / 42 / 92 |
+
+**Ai có chunk hồ sơ.** 14.216 người có ít nhất 1 chunk: 14.215 người của bộ dữ liệu và 1 tài khoản web. Trong đó 11.418 người có 1 chunk, 1.861 người có 2 chunk, 937 người có đủ 3 chunk. 64.298 hồ sơ còn lại không có chunk nào, gồm:
+
+- 57.968 người học bổ sung từ `data_cf_4114`: dữ liệu gốc không có hồ sơ;
+- 6.329 người của tập đánh giá không khai báo hồ sơ;
+- 1 tài khoản web chưa điền.
+
+Với những người này, 18 ô hồ sơ bằng 0 và gợi ý chỉ dựa vào lịch sử.
+
+#### 6.5.2 `learner_profile_chunk_embeddings`: vector BGE-M3 của chunk hồ sơ
+
+| Cột | Kiểu | Null | Ý nghĩa | Ví dụ |
+|---|---|:---:|---|---|
+| `user_id` | `integer` | không | Khóa chính (1/3) | 1068 |
+| `chunk_key` | `varchar(12)` | không | Khóa chính (2/3). Cùng `user_id` tạo **khóa ngoại tổng hợp** → `learner_profile_chunks(user_id, chunk_key)`, `ON DELETE CASCADE` | `career` |
+| `model_id` | `smallint` | không | Khóa chính (3/3). Khóa ngoại → `embedding_models.id` | 2 |
+| `vector` | `vector`, không cố định số chiều | không | 1.024 số `float32`, chuẩn hóa L2. **Cùng mô hình, cùng không gian** với vector khóa học, nên so trực tiếp được | `[-0.03185, -0.00078, -0.01320, 0.05834, …]` |
+| `content_sha1` | `varchar(40)` | không | sha1 của văn bản lúc mã hóa | `1876cffc1e…` |
+| `created_at` | `timestamp` (UTC) | không | Thời điểm mã hóa. Giao diện hiện cột này là "vector cập nhật lúc" | 2026-12-13 05:44:39 |
+
+| Ràng buộc / chỉ mục | Định nghĩa | Tác dụng |
+|---|---|---|
+| `learner_profile_chunk_embeddings_pkey` | `PRIMARY KEY (user_id, chunk_key, model_id)` | Một vector / chunk / mô hình. Đọc 3 vector của một người bằng chỉ mục này |
+| Khóa ngoại tổng hợp `(user_id, chunk_key)` | → `learner_profile_chunks`, `ON DELETE CASCADE` | Không thể có vector khi không có văn bản. Bảng này **không** trỏ thẳng tới `users`: xóa tài khoản đi theo dây chuyền `users` → `learner_profile_chunks` → `learner_profile_chunk_embeddings` |
+| `trg_lpce_dim` | Trigger gọi cùng hàm `check_embedding_dim()` như 6.3.2 | Đúng 1.024 chiều |
+| `ix_lpce_model` | B-tree trên `model_id` | |
+
+**Ai ghi bảng này** (hàm `hybrid_service.sync_profile_chunks`):
+
+| Lúc nào | Gọi từ |
 |---|---|
-| `field` | `cip_programs.definition` của `field_cip_code` (định nghĩa ngành CIP 2020) |
-| `career` | `onet_occupations.description` của `career_onet_code` (mô tả nghề O\*NET, không phải tên nghề) |
-| `interests` | `learner_profiles.interests` |
+| Người học lưu hồ sơ (`PUT /api/me/profile`) | `profile_service.update`, ngay sau khi lưu mã CIP / O\*NET / sở thích |
+| Trước mỗi lần gợi ý | `hybrid_service.build_context`; thường không làm gì vì sha1 không đổi |
+| Nạp hàng loạt người học của bộ dữ liệu | `scripts.backfill_profile_chunks` (dùng bộ đệm sha1) |
 
-- Ngành / nghề chưa có mã không tạo chunk.
-- `hybrid_service.sync_profile_chunks` dựng lại chunk mỗi khi lưu hồ sơ và trước mỗi lần gợi ý. Vector chỉ được mã hóa lại khi `content_sha1` đổi.
-- Nạp hàng loạt cho người học của bộ dữ liệu: `scripts.backfill_profile_chunks`.
-- Khóa ngoại tổng hợp (`user_id`, `chunk_key`) có `ON DELETE CASCADE`: xóa chunk thì vector của chunk đó bị xóa theo.
+Các bước của `sync_profile_chunks(user_id)`:
+
+1. Dựng 3 văn bản bằng một truy vấn `learner_profiles` JOIN `cip_programs`, `onet_occupations`.
+2. Chunk có trong DB nhưng không còn trong hồ sơ (ví dụ vừa bỏ trống ngành) → `DELETE`; vector bị xóa theo `CASCADE`.
+3. Chunk mới hoặc có sha1 khác → `INSERT … ON CONFLICT (user_id, chunk_key) DO UPDATE` văn bản, sha1, `source`, `updated_at`.
+4. Danh sách cần mã hóa = các chunk **chưa có vector** hoặc vector có `content_sha1` khác văn bản.
+5. Mã hóa cả danh sách trong **một** lần gọi BGE-M3 (khoảng 0,4 s / chunk; 3 chunk khoảng 1,2 s), rồi `INSERT … ON CONFLICT (user_id, chunk_key, model_id) DO UPDATE` vector, sha1, `created_at`.
+6. `COMMIT`. Trả về văn bản và vector cho engine.
+
+Nếu BGE-M3 chưa sẵn sàng lúc lưu hồ sơ, văn bản vẫn được lưu. Vector còn thiếu sẽ được mã hóa ở lần gợi ý kế tiếp (bước 4 phát hiện thiếu). Bảng tình huống cụ thể (không sửa, đổi nghề, bỏ trống ngành): 5.6.
+
+**Ai đọc bảng này.** Khác với vector khóa học, vector hồ sơ **không** được nạp hết vào RAM khi khởi động. Mỗi request gợi ý chỉ đọc 3 dòng của đúng người đó (theo khóa chính) trong `build_context`, rồi nhân với 6 ma trận khóa học trong RAM để ra 18 ô hồ sơ. Trang hồ sơ đọc `created_at` để hiện trạng thái vector (`has_vector`, `vector_updated_at`).
+
+**Kiểm tra toàn vẹn hiện tại (22/12/2026):** 17.951 chunk ↔ 17.951 vector; 0 chunk thiếu vector; 0 vector cũ; độ dài vector trong [0,9999998; 1,0000002]. `created_at` từ 13/12/2026 (lần chạy `backfill_profile_chunks`) đến 19/12/2026 (lần lưu hồ sơ gần nhất trên web).
+
+```sql
+-- 3 chunk hồ sơ của người 1068 và vector của chúng
+SELECT p.chunk_key, p.source, length(p.content) AS n_chars, e.created_at,
+       e.content_sha1 = p.content_sha1 AS fresh
+FROM learner_profile_chunks p
+LEFT JOIN learner_profile_chunk_embeddings e
+       ON e.user_id = p.user_id AND e.chunk_key = p.chunk_key AND e.model_id = 2
+WHERE p.user_id = 1068 ORDER BY p.chunk_key;
+```
+
+```
+ chunk_key | source                       | n_chars | created_at          | fresh
+-----------+------------------------------+---------+---------------------+-------
+ career    | onet_occupations.description |     436 | 2026-12-13 05:44:39 | t
+ field     | cip_programs.definition      |     462 | 2026-12-13 05:44:39 | t
+ interests | learner_profiles.interests   |      50 | 2026-12-13 05:44:39 | t
+```
+
+#### 6.5.3 Một đánh đổi cần biết: vector hồ sơ bị lặp
+
+Văn bản `field` và `career` lấy từ danh mục chuẩn, nên nhiều người có **cùng** văn bản và do đó cùng vector. Ví dụ 93 người có chung chunk `career` = mô tả nghề *Data Scientists* với người 1068. Cả bảng chỉ có 39 + 41 + 1.967 = **2.047** văn bản khác nhau cho 17.951 vector.
+
+| Cách lưu | Dung lượng vector | Ưu điểm | Nhược điểm |
+|---|---:|---|---|
+| **Hiện tại:** một vector / người / chunk | 99 MB | Đơn giản: đọc theo khóa chính; xóa tài khoản thì `CASCADE` dọn sạch; người này đổi hồ sơ không ảnh hưởng người khác | Lặp dữ liệu |
+| Lưu theo văn bản: bảng `(content_sha1, model_id) → vector`, chunk hồ sơ chỉ trỏ tới sha1 | khoảng 10 MB | Mỗi văn bản chỉ mã hóa và lưu một lần | Thêm một bảng, cần dọn vector không còn ai dùng |
+
+Với 99 MB thì cách hiện tại chấp nhận được. Khi số người học tăng mạnh, cách thứ hai là hướng tối ưu tự nhiên.
+
+#### 6.5.4 So sánh hai nhóm bảng embedding
+
+| | Khóa học (6.3) | Người học (6.5) |
+|---|---|---|
+| Bảng văn bản | `course_chunks`: 6 loại, khóa `id` + `UNIQUE (course_id, chunk_key)` | `learner_profile_chunks`: 3 loại, khóa `(user_id, chunk_key)` |
+| Bảng vector BGE-M3 | `course_chunk_embeddings`, khóa `(chunk_id, model_id)` | `learner_profile_chunk_embeddings`, khóa `(user_id, chunk_key, model_id)` |
+| Vector BM25 lưu sẵn | Có: `course_chunk_lexical`, theo phiên bản | Không: tách từ lúc gợi ý |
+| Ai ghi | Script xuất bản, một giao dịch | Web khi lưu hồ sơ; script `backfill_profile_chunks` |
+| Mã hóa lúc nào | Trước, offline | Lúc lưu hồ sơ, chỉ chunk đổi |
+| Engine đọc | Toàn bộ, một lần khi nạp → 6 ma trận trong RAM | 3 dòng mỗi request |
+| Vector cũ (sha1 lệch) | Từ chối nạp engine | Mã hóa lại ngay |
+| Kiểm số chiều | Trigger `trg_cce_dim` | Trigger `trg_lpce_dim` |
+| Dung lượng | 20.931 vector, 113 MB | 17.951 vector, 99 MB |
 
 ### 6.6 `fusion_weights`
 

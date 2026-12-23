@@ -324,7 +324,7 @@ sequenceDiagram
 | `sort` | `popular` (số người học trong dữ liệu, mặc định), `rating`, `enrollment`, `duration_asc`, `title`. Bằng nhau thì theo `id` |
 | `page`, `page_size` | Mặc định 12 khóa / trang, tối đa 60 |
 
-**Trang chi tiết (`GET /api/courses/{id}`)** trả thêm: nội dung tách thành từng module, mục tiêu học, kỹ năng đạt được, kỹ năng yêu cầu, các khóa cùng chuỗi theo thứ tự, khóa liền trước (khi khóa nằm giữa chuỗi), trạng thái, đánh giá sao và nguồn bản ghi lịch sử (`history_source`: `dataset`, `web` hoặc rỗng) của người dùng.
+**Trang chi tiết (`GET /api/courses/{id}`)** trả thêm: nội dung tách thành từng module, mục tiêu học, kỹ năng đạt được, kỹ năng yêu cầu, các khóa cùng chuỗi theo thứ tự, khóa liền trước (khi khóa nằm giữa chuỗi), trạng thái, đánh giá sao nguồn bản ghi lịch sử (`history_source`: `dataset`, `web` hoặc rỗng) của người dùng, và số người học khóa này hiện có trong dữ liệu (`learners_count`, đếm trực tiếp lượt *Completed* trong `interactions`, gồm cả lượt trên web; khác `learners_in_data` là số của file CSV gốc lúc nạp).
 
 **Lưu ý:**
 

@@ -5,12 +5,12 @@ import { ArrowRight, ArrowUpRight } from 'lucide-react'
 import { api } from '@/api/endpoints'
 import { toApiError } from '@/api/client'
 import { useAuth } from '@/hooks/useAuth'
-import { Button, Field, InfoTip, inputCls } from '@/components/ui'
+import { Button, Field, InfoTip, clsx, inputCls } from '@/components/ui'
 import { Logo } from '@/layouts/AppLayout'
 
 function Shell({ title, subtitle, children, aside }: { title: string; subtitle?: string; children: React.ReactNode; aside?: React.ReactNode }) {
   return (
-    <div className="grid min-h-screen bg-white lg:grid-cols-[1fr_minmax(0,560px)]">
+    <div className={clsx('grid min-h-screen bg-white', aside && 'lg:grid-cols-[1fr_minmax(0,560px)]')}>
       <div className="flex flex-col px-6 py-6 sm:px-10">
         <Logo />
         <div className="mx-auto flex w-full max-w-[360px] flex-1 flex-col justify-center py-12">
@@ -19,11 +19,13 @@ function Shell({ title, subtitle, children, aside }: { title: string; subtitle?:
           <div className="mt-8">{children}</div>
         </div>
       </div>
-      <div className="relative isolate hidden overflow-hidden p-10 lg:flex lg:flex-col lg:justify-center" style={{ backgroundImage: "linear-gradient(140deg, #002f75 0%, #0056d2 55%, #2f8cff 100%)" }}>
-        <span className="absolute -right-20 -top-20 -z-10 h-72 w-72 rounded-full bg-white/10" />
-        <span className="absolute -bottom-24 -left-10 -z-10 h-72 w-72 rounded-full bg-sky-300/20" />
-        <div className="rounded-2xl bg-white p-6 shadow-lift">{aside}</div>
-      </div>
+      {aside && (
+        <div className="relative isolate hidden overflow-hidden p-10 lg:flex lg:flex-col lg:justify-center" style={{ backgroundImage: "linear-gradient(140deg, #002f75 0%, #0056d2 55%, #2f8cff 100%)" }}>
+          <span className="absolute -right-20 -top-20 -z-10 h-72 w-72 rounded-full bg-white/10" />
+          <span className="absolute -bottom-24 -left-10 -z-10 h-72 w-72 rounded-full bg-sky-300/20" />
+          <div className="rounded-2xl bg-white p-6 shadow-lift">{aside}</div>
+        </div>
+      )}
     </div>
   )
 }
@@ -110,17 +112,7 @@ export function Register() {
   }
 
   return (
-    <Shell title="Create account" subtitle="Get a personalized learning path in two minutes."
-      aside={
-        <ol className="mx-auto w-full max-w-md space-y-7">
-          {[['User Profile', 'Field of Study, Interests, Career Goal'], ['Semantic Representation', 'BGE-M3 · 1,024-d vector'], ['Explainable Recommendations', 'Top-K with reasons']].map(([t, d], i) => (
-            <li key={t} className="flex gap-4">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-xs font-semibold tnum text-slate-700 ring-1 ring-slate-200">{i + 1}</span>
-              <div><p className="text-sm font-medium text-slate-900">{t}</p><p className="mt-0.5 text-[13px] text-slate-500">{d}</p></div>
-            </li>
-          ))}
-        </ol>
-      }>
+    <Shell title="Create account" subtitle="Get a personalized learning path in two minutes.">
       <form onSubmit={submit} className="space-y-4" noValidate>
         <Field label="Full name" error={errs.full_name} required><input className={inputCls} value={f.full_name} onChange={set('full_name')} autoComplete="name" /></Field>
         <Field label="Email" error={errs.email} required><input className={inputCls} type="email" value={f.email} onChange={set('email')} autoComplete="email" required /></Field>

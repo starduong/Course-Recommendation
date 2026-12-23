@@ -129,6 +129,8 @@ export interface CourseCard {
   rating_count: number | null
   enrollment_count: number | null
   learners_in_data: number
+  /** Số người học hiện có (đếm lượt Completed trong interactions); null khi API không tính */
+  learners_count?: number | null
   skills: string[]
   is_saved: boolean
   status: CourseStatus | null
@@ -153,6 +155,8 @@ export interface CourseDetail extends CourseCard {
   rating_user: number | null
   /** Nguồn bản ghi lịch sử của người dùng với khóa này: chỉ bản ghi 'web' xóa được. */
   history_source: 'dataset' | 'web' | null
+  /** Số người học khóa này hiện có trong dữ liệu (đếm trực tiếp lượt Completed) */
+  learners_count: number
   predecessor: CourseCard | null
   series_courses: CourseCard[]
   modules: CourseModule[]

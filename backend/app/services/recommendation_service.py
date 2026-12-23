@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.db import models as M
 from app.services import hybrid_service
-from app.services.common import card, courses_by_index, hidden_indexes, log_event, user_course_state
+from app.services.common import card, courses_by_index, hidden_indexes, learner_counts, log_event, user_course_state
 from recsys.hybrid import config as HC
 
 log = logging.getLogger(__name__)
@@ -66,8 +66,9 @@ def recommend(db: Session, user: M.User, k: int = 10, preset: str | None = None,
     need |= {e["from_idx"] for e in refs}
     by_idx = courses_by_index(db, need)
     saved, status = user_course_state(db, user.id)
+    cnt = learner_counts(db, [c.id for c in by_idx.values()])
     for it in res["items"]:
-        it["course"] = card(by_idx[it.pop("idx")], saved, status)
+        it["course"] = card(by_idx[it.pop("idx")], saved, status, cnt)
     for e in {id(e): e for e in refs}.values():       # các lý do có thể dùng chung một dict bằng chứng
         e["from_id"] = by_idx[e.pop("from_idx")].id
 
@@ -114,9 +115,10 @@ def compare(db: Session, user: M.User, k: int = 10) -> dict:
         x["id"] = by_idx[x["idx"]].id
         x["why_score"] = why_score.get(x["idx"])        # đúng câu "Xếp hạng" của panel Why this course
     out = {}
+    cnt = learner_counts(db, [c.id for c in by_idx.values()])
     for mode, res in res_by_mode.items():
         out[mode] = [{"rank": it["rank"], "score": round(it["score"], 4), "groups": it["groups"],
-                      "course": card(by_idx[it["idx"]], saved, status)} for it in res["items"]]
+                      "course": card(by_idx[it["idx"]], saved, status, cnt)} for it in res["items"]]
     sets = {m: {x["course"]["id"] for x in v} for m, v in out.items()}
     overlap = {m: len(sets["hybrid"] & sets[m]) for m in HC.MODES if m != "hybrid"}
     # bảng "λ formula · z-score blend": mọi khóa chưa học theo thứ tự điểm Hybrid đến khóa cuối của Top-K – z của 3

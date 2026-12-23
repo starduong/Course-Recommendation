@@ -521,7 +521,21 @@ class HybridEngine:
                 continue
             S = np.stack([np.where(self.B.HAS[b], self.B.E[b] @ v, -np.inf) for b in C.COURSE_KEYS]).astype(np.float32)
             prof_best[h] = (S.max(0), S.argmax(0))
-        return {"prof_best": prof_best, "hist": set(X["hidx"]), "_ctx": ctx, "covered": covered, "series_done": series_done,
+        # Chế độ Lexical: mức khớp TỪ KHÓA của từng chunk hồ sơ với khóa – cùng cách engine tính ô hồ sơ BM25 (vector
+        # truy vấn nhị phân × trọng số BM25 của chunk khóa), lấy chunk khóa khớp nhất
+        prof_best_lex = {}
+        if mode == "lexical":
+            for h in self.B.profile_keys:
+                q_text = ctx.profile_chunks.get(h)
+                if not q_text:
+                    continue
+                q = self.B.vectorizer.transform([q_text]).tocsr()
+                q.data[:] = 1
+                S = np.stack([np.where(self.B.HAS[b], (q @ self.B.D[b].T).toarray()[0], -np.inf)
+                              for b in C.COURSE_KEYS]).astype(np.float32)
+                prof_best_lex[h] = (S.max(0), S.argmax(0))
+        return {"mode": mode, "prof_best": prof_best, "prof_best_lex": prof_best_lex,
+                "hist": set(X["hidx"]), "_ctx": ctx, "covered": covered, "series_done": series_done,
                 "interests": {_tag(x) for x in ctx.interests if x.strip()}, "career": career,
                 "profile": self.profile_similarity(ctx), "unseen": ~X["seen"][0], "shap": shap, "ncf_near": ncf_near}
 
@@ -796,8 +810,17 @@ class HybridEngine:
                     out.append(t)
         return out[:n]
 
+    # Câu giải thích chỉ nêu bằng chứng của các mô hình TẠO RA điểm của chế độ đang xem (yêu cầu 22/12/2026):
+    #   hybrid   – Markov + BGE-M3 + BM25 (đủ mọi câu);   markov – chỉ lượt học tiếp (không câu hồ sơ / nội dung);
+    #   lexical  – chỉ BM25 (từ khóa chung, mức khớp từ khóa);   semantic – chỉ BGE-M3 (cosine).
+    # Câu Kỹ năng tiên quyết / Chuỗi khóa học giữ ở mọi chế độ vì luật lọc áp dụng cho mọi chế độ.
+    @staticmethod
+    def _uses(ec: dict, model: str) -> bool:
+        return model in C.MODES[ec.get("mode", C.DEFAULT_MODE)]["components"]
+
     def _why_profile(self, h: str, i: int, ec: dict) -> dict:
         ctx = ec["_ctx"]
+        lex, sem = self._uses(ec, "lexical"), self._uses(ec, "semantic")
         lab = self.WHY_PROFILE_LABEL[h]
         name = {"field": ctx.field_name, "career": ctx.career_goal,
                 "interests": ", ".join(ctx.interests)}.get(h) or ctx.profile_chunks.get(h, "")[:60]
@@ -805,56 +828,125 @@ class HybridEngine:
                 "interests": f"Sở thích “{name}”"}[h]
         parts = []
         ev: dict = {"profile_chunk": h, "name": name}
-        if h == "interests":
+        if h == "interests" and lex:          # khớp chữ của sở thích với chủ đề khóa – bằng chứng kiểu từ khóa
             tags = {_tag(x): x for x in self.cat[i].domains + self.cat[i].subdomains}
             hit = [x for n_, x in tags.items() if n_ in ec["interests"]]
             if hit:
                 parts.append(f"trùng chủ đề của khóa ({', '.join(hit)})")
                 ev["matched_tags"] = hit
-        pb = ec["prof_best"].get(h)
+        who = {"field": "ngành của bạn", "career": "mục tiêu nghề của bạn", "interests": "sở thích của bạn"}[h]
+        pl = ec.get("prof_best_lex", {}).get(h) if lex and not sem else None
+        if pl is not None and np.isfinite(pl[0][i]):
+            best, arg = pl
+            b = C.COURSE_KEYS[int(arg[i])]
+            where = "tên khóa" if b == "title" else f"{C.LABEL_VI[b]} của khóa"
+            if best[i] > 0:
+                mask = ec["unseen"] & np.isfinite(best)
+                rank, n, beat = self._standing(best, i, mask)
+                parts.append(f"{self._strength(beat)} – {where} khớp từ khóa với {who} hơn {beat}% số khóa chưa học "
+                             f"(hạng {self._vn(rank)}/{self._vn(n)}, điểm BM25 {best[i]:.2f})")
+                ev.update({"bm25": round(float(best[i]), 3), "rank": rank, "n": n, "beat_percent": beat, "doc_chunk": b})
+            else:
+                parts.append(f"không có từ khóa chung với {who} (điểm BM25 0)")
+                ev.update({"bm25": 0.0})
+        pb = ec["prof_best"].get(h) if sem else None
         if pb is not None and np.isfinite(pb[0][i]):
             best, arg = pb
             mask = ec["unseen"] & np.isfinite(best)
             rank, n, beat = self._standing(best, i, mask)
             b = C.COURSE_KEYS[int(arg[i])]
             where = "tên khóa" if b == "title" else f"{C.LABEL_VI[b]} của khóa"
-            who = {"field": "ngành của bạn", "career": "mục tiêu nghề của bạn", "interests": "sở thích của bạn"}[h]
             parts.append(f"{self._strength(beat)} – {where} gần {who} hơn {beat}% số khóa chưa học "
                          f"(hạng {self._vn(rank)}/{self._vn(n)}, cosine BGE-M3 {best[i]:.2f})")
             ev.update({"cosine": round(float(best[i]), 3), "rank": rank, "n": n, "beat_percent": beat, "doc_chunk": b})
-        terms = self._profile_terms(h, i, ctx)
+        terms = self._profile_terms(h, i, ctx) if lex else []
         if terms:
             parts.append(f"từ khóa chung: {', '.join(terms)}")
             ev["terms"] = terms
         if not parts:
-            parts.append("chưa tính được mức liên quan (thiếu vector hồ sơ)")
+            parts.append("chưa tính được mức liên quan (thiếu vector hồ sơ)" if sem else "không có từ khóa chung với khóa này")
         return {"kind": h, "label": lab, "text": f"{what}: {'; '.join(parts)}.", "evidence": ev}
 
     def _why_history(self, i: int, X: dict, ec: dict) -> list[dict]:
-        """Khóa đã học liên quan nhất về nội dung (cosine BGE-M3 tên + kỹ năng + mục tiêu học) + kỹ năng chung; thêm
-        câu Markov nếu có người học thật sự đi từ một khóa đã học sang khóa này."""
+        """Câu "Khóa đã học" theo chế độ: nội dung (BGE-M3 – hybrid, semantic; BM25 – lexical) + câu Markov nếu có người
+        học thật sự đi từ một khóa đã học sang khóa này (hybrid, markov)."""
         hidx = X["hidx"]
         if not hidx:
             return []
+        out = []
+        if self._uses(ec, "semantic"):
+            out += self._why_history_semantic(i, hidx)
+        elif self._uses(ec, "lexical"):
+            out += self._why_history_lexical(i, hidx)
+        if self._uses(ec, "markov"):
+            mk = self._markov_evidence(i, X)
+            if mk:
+                ev = mk[0]
+                out.append({"kind": "history", "label": "Khóa đã học",
+                            "text": f"Sau “{ev['from_course']}”, {self._vn(ev['transitions'])}/{self._vn(ev['out_transitions'])} lượt học "
+                                    f"tiếp ({self._fmt_pct(ev['probability'])}) trên hệ thống đã chọn khóa này.",
+                            "evidence": ev})
+            elif ec.get("mode") == "markov":
+                # chế độ Markov chỉ có tín hiệu này: khóa không có lượt học tiếp nào thì nói rõ vì sao vẫn vào danh sách
+                out.append({"kind": "history", "label": "Khóa đã học",
+                            "text": "Chưa có lượt học tiếp nào từ các khóa bạn đã học sang khóa này trên hệ thống; khóa vào "
+                                    "danh sách nhờ số lượt học (các khóa cùng điểm xếp theo số lượt học).",
+                            "evidence": {"transitions": 0}})
+        return out
+
+    @staticmethod
+    def _sentence(s: str) -> str:
+        """Kết câu bằng dấu chấm, trừ khi câu đã kết bằng dấu ba chấm (danh sách bị cắt) – tránh "…."."""
+        return s if s.endswith(("…", ".")) else s + "."
+
+    def _shared_skills(self, i: int, j: int) -> list[str]:
+        return [x for x in self.cat[i].skills if _norm(x) in self.teach[j]]
+
+    def _why_history_semantic(self, i: int, hidx: list[int]) -> list[dict]:
+        """Khóa đã học gần nhất về nội dung (cosine BGE-M3 của tên + kỹ năng + mục tiêu học) + kỹ năng chung."""
         sims = self.div_vec[hidx] @ self.div_vec[i]
         r = int(np.argmax(sims))
         j = hidx[r]
-        shared = [x for x in self.cat[i].skills if _norm(x) in self.teach[j]]
+        shared = self._shared_skills(i, j)
         parts = [f"nội dung gần với khóa này (cosine {float(sims[r]):.2f})"]
         if shared:
             parts.append(f"cùng kỹ năng: {', '.join(shared[:4])}{'…' if len(shared) > 4 else ''}")
-        out = [{"kind": "history", "label": "Khóa đã học",
-                "text": f"Bạn đã học “{self.cat[j].title}”: {'; '.join(parts)}.",
-                "evidence": {"from_idx": int(j), "from_course": self.cat[j].title, "cosine": round(float(sims[r]), 3),
-                             "shared_skills": shared}}]
-        mk = self._markov_evidence(i, X)
-        if mk:
-            ev = mk[0]
-            out.append({"kind": "history", "label": "Khóa đã học",
-                        "text": f"Sau “{ev['from_course']}”, {self._vn(ev['transitions'])}/{self._vn(ev['out_transitions'])} lượt học "
-                                f"tiếp ({self._fmt_pct(ev['probability'])}) trên hệ thống đã chọn khóa này.",
-                        "evidence": ev})
-        return out
+        return [{"kind": "history", "label": "Khóa đã học",
+                 "text": self._sentence(f"Bạn đã học “{self.cat[j].title}”: {'; '.join(parts)}"),
+                 "evidence": {"from_idx": int(j), "from_course": self.cat[j].title, "cosine": round(float(sims[r]), 3),
+                              "shared_skills": shared}}]
+
+    WHY_HISTORY_LEX_CHUNKS = ("title", "skills", "learn")
+
+    def _why_history_lexical(self, i: int, hidx: list[int]) -> list[dict]:
+        """Khóa đã học chung nhiều từ khóa nhất với khóa i (BM25, cùng loại chunk: tên, kỹ năng, mục tiêu học – như câu
+        nội dung BGE-M3) + từ khóa chung + kỹ năng chung."""
+        sc = np.zeros(len(hidx), np.float64)
+        for b in self.WHY_HISTORY_LEX_CHUNKS:
+            if self.B.HAS[b][i]:
+                sc += (self.B.Q[b][hidx] @ self.B.D[b][i].T).toarray().ravel()
+        r = int(np.argmax(sc))
+        if sc[r] <= 0:
+            return [{"kind": "history", "label": "Khóa đã học",
+                     "text": "Các khóa bạn đã học không có từ khóa chung với tên, kỹ năng và mục tiêu học của khóa này.",
+                     "evidence": {"bm25": 0.0}}]
+        j = hidx[r]
+        terms: list[str] = []
+        for b in self.WHY_HISTORY_LEX_CHUNKS:
+            if not (self.B.HAS[b][i] and self.B.HAS[b][j]):
+                continue
+            for t_ in self.shared_terms(self.B.Q[b].getrow(j), b, i, n=4, q_text=self.B.chunk_text[b][j]):
+                if t_ not in terms and not any(t_ in x.split() or x in t_.split() for x in terms):
+                    terms.append(t_)
+        shared = self._shared_skills(i, j)
+        parts = [f"chung từ khóa với khóa này (điểm BM25 {float(sc[r]):.2f}"
+                 + (f"; từ khóa: {', '.join(terms[:5])})" if terms else ")")]
+        if shared:
+            parts.append(f"cùng kỹ năng: {', '.join(shared[:4])}{'…' if len(shared) > 4 else ''}")
+        return [{"kind": "history", "label": "Khóa đã học",
+                 "text": self._sentence(f"Bạn đã học “{self.cat[j].title}”: {'; '.join(parts)}"),
+                 "evidence": {"from_idx": int(j), "from_course": self.cat[j].title, "bm25": round(float(sc[r]), 3),
+                              "terms": terms[:5], "shared_skills": shared}}]
 
     def _why_prereq(self, i: int, ec: dict) -> dict:
         c = self.cat[i]
@@ -964,9 +1056,10 @@ class HybridEngine:
         ctx = ec["_ctx"]
         out: list[dict] = []
         filled = [h for h in self.B.profile_keys if ctx.profile_chunks.get(h)]
-        for h in ("field", "career", "interests"):
-            if h in filled:
-                out.append(self._why_profile(h, i, ec))
+        if self._uses(ec, "lexical") or self._uses(ec, "semantic"):      # Markov không dùng hồ sơ
+            for h in ("field", "career", "interests"):
+                if h in filled:
+                    out.append(self._why_profile(h, i, ec))
         out += self._why_history(i, X, ec)
         out.append(self._why_prereq(i, ec))
         sr = self._why_series(i, ec)

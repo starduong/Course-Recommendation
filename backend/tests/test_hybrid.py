@@ -239,6 +239,48 @@ def test_why_one_sentence_per_filled_profile_field(eng, keys):
 
 
 @needs_db
+@pytest.mark.parametrize("mode", ["hybrid", "markov", "lexical", "semantic"])
+def test_why_only_cites_models_of_the_mode(eng, mode):
+    """Panel Why chỉ nêu bằng chứng của mô hình tạo ra điểm của chế độ: Markov – lượt học tiếp (không câu hồ sơ /
+    nội dung); Lexical – BM25 (không cosine, không Markov); Semantic – BGE-M3 (không từ khóa, không Markov); Hybrid –
+    cả ba. Câu Kỹ năng tiên quyết / Chuỗi giữ ở mọi chế độ (luật lọc chung)."""
+    from recsys.hybrid.engine import HybridContext
+    ch, vec = _fake_profile(eng, ("field", "career", "interests"))
+    src = int(np.argmax(eng.markov.t))                        # khóa có nhiều lượt học tiếp nhất → có câu Markov
+    ctx = HybridContext(history=[(eng.cat[src].course_id, "2024-01-01")], profile_chunks=ch, profile_vecs=vec,
+                        field_name="F", career_goal="C", interests=["I"], cache_key=f"pytest-why-{mode}")
+    res = eng.recommend(ctx, k=10, mode=mode)
+    seen_markov = False
+    for it in res["items"]:
+        why = it["why"]
+        assert why[0]["kind"] == "score" and sum(w["kind"] == "prereq" for w in why) == 1
+        body = [w for w in why[1:] if w["kind"] not in ("prereq", "series")]
+        kinds = {w["kind"] for w in body}
+        texts = " ".join(w["text"] for w in body)
+        markov_line = "lượt học tiếp" in texts
+        seen_markov |= markov_line
+        if mode == "markov":
+            assert kinds <= {"history"} and "cosine" not in texts and "BM25" not in texts and "từ khóa" not in texts
+            assert all("lượt học tiếp" in w["text"] for w in body)
+        if mode == "lexical":
+            assert {"field", "career", "interests"} <= kinds
+            assert "cosine" not in texts and not markov_line
+            for w in body:
+                if w["kind"] in ("field", "career", "interests"):
+                    assert "điểm BM25" in w["text"] or "không có từ khóa chung" in w["text"]
+                    if "beat_percent" in w["evidence"]:
+                        assert 1 <= w["evidence"]["rank"] <= w["evidence"]["n"]
+        if mode == "semantic":
+            assert {"field", "career", "interests"} <= kinds
+            assert "BM25" not in texts and "từ khóa" not in texts and "trùng chủ đề" not in texts and not markov_line
+            assert all("cosine" in w["text"] for w in body)
+        if mode == "hybrid":
+            assert {"field", "career", "interests", "history"} <= kinds and "cosine BGE-M3" in texts
+        assert "…." not in " ".join(w["text"] for w in why)
+    assert seen_markov == (mode in ("hybrid", "markov"))
+
+
+@needs_db
 def test_why_history_prereq_and_series(eng):
     from recsys.hybrid.engine import HybridContext
     lst = next(v for v in eng.series.values() if len(v) >= 3)

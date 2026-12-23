@@ -21,7 +21,7 @@ Nội dung áp dụng cho phiên bản mô hình `hybrid-lambda-20261220-213451`
 
 1. [Panel trên giao diện](#1-panel-trên-giao-diện)
 2. [Luồng dữ liệu trong code](#2-luồng-dữ-liệu-trong-code)
-3. [Câu nào xuất hiện trong tình huống nào](#3-câu-nào-xuất-hiện-trong-tình-huống-nào)
+3. [Câu nào xuất hiện trong tình huống nào](#3-câu-nào-xuất-hiện-trong-tình-huống-nào) (3.1: câu theo từng chế độ Hybrid / Markov / Lexical / Semantic)
 4. [Nguyên liệu chung: chunk, vector BGE-M3, từ điển BM25](#4-nguyên-liệu-chung)
 5. [Câu Ngành học / Mục tiêu nghề / Sở thích](#5-câu-ngành-học--mục-tiêu-nghề--sở-thích): cosine, "hơn X% khóa", hạng, mức liên quan, từ khóa chung
 6. [Câu Khóa đã học](#6-câu-khóa-đã-học): cosine giữa hai khóa, kỹ năng chung, lượt học tiếp Markov
@@ -119,6 +119,40 @@ Các tổ hợp thường gặp:
 - Ngành chỉ thành chunk khi gắn được mã CIP; mục tiêu nghề chỉ thành chunk khi gắn được mã O*NET (xem [TAXONOMY.md](TAXONOMY.md)).
 - Chữ tự do chưa gắn được mã thì không thành chunk, nên không có câu tương ứng.
 - Sở thích luôn thành chunk nếu không rỗng.
+
+### 3.1 Câu theo chế độ gợi ý
+
+Bảng ở trên là chế độ **Hybrid**. Ba chế độ còn lại chỉ dùng **một** mô hình để tính điểm, nên panel chỉ nêu bằng chứng
+của đúng mô hình đó (`HybridEngine._uses`, cập nhật 22/12/2026). Câu Kỹ năng tiên quyết và câu Chuỗi khóa học giữ ở mọi
+chế độ, vì luật lọc áp dụng cho mọi chế độ.
+
+| Câu | Hybrid | Markov | Lexical (BM25) | Semantic (BGE-M3) |
+|---|---|---|---|---|
+| Xếp hạng | "Điểm Hybrid = …" | "Điểm Markov = …" | "Điểm BM25 = …" | "Điểm BGE-M3 = …" |
+| Ngành / Nghề / Sở thích | Cosine BGE-M3 (hạng, % khóa) + từ khóa chung | **Không có** (Markov không dùng hồ sơ) | Mức khớp **BM25** (hạng, % khóa, điểm BM25) + từ khóa chung | Chỉ cosine BGE-M3 (hạng, % khóa) |
+| "Trùng chủ đề của khóa" (Sở thích) | Có | Không | Có (khớp chữ, cùng bản chất từ khóa) | Không |
+| Khóa đã học: nội dung | Cosine BGE-M3 + kỹ năng chung | **Không có** | Khóa đã học chung nhiều từ khóa nhất (điểm BM25 + từ khóa) + kỹ năng chung | Cosine BGE-M3 + kỹ năng chung |
+| Khóa đã học: lượt học tiếp | Có, khi có lượt học tiếp thật | Có; nếu khóa không có lượt học tiếp nào thì nói rõ khóa vào danh sách nhờ số lượt học | Không | Không |
+| Kỹ năng tiên quyết · Chuỗi | Có | Có | Có | Có |
+
+**Cách tính câu hồ sơ của chế độ Lexical.**
+1. Mỗi chunk hồ sơ thành vector BM25 nhị phân, giống cách engine tính 18 ô hồ sơ.
+2. Nhân với trọng số BM25 của 6 chunk khóa, lấy chunk khóa khớp nhất.
+3. Xếp hạng điểm đó trên các khóa chưa học, như câu cosine ở mục 5.2.
+
+Điểm BM25 bằng 0 nghĩa là không có từ khóa chung, và câu ghi đúng như vậy.
+
+**Cách tính câu "Khóa đã học" của chế độ Lexical.** Lấy tổng điểm BM25 giữa khóa đã học và khóa đang xét trên ba cặp
+chunk cùng loại: tên ↔ tên, kỹ năng ↔ kỹ năng, mục tiêu học ↔ mục tiêu học. Đây cũng là ba chunk mà câu cosine BGE-M3
+dùng. Khóa đã học có tổng lớn nhất được nêu, kèm các từ khóa chung.
+
+**Ví dụ** (người học demo 1, `learner217905228`, 9 khóa đã học):
+
+| Chế độ | Khóa | Câu (rút gọn) |
+|---|---|---|
+| Markov | #1 Applied Data Science Capstone | Xếp hạng: Điểm Markov = 49.96 … · Khóa đã học: Sau "Databases and SQL for Data Science with Python", 39/1.043 lượt học tiếp (3.7%) … · Tiên quyết 6/6 |
+| Lexical | #1 IBM Data Analyst Capstone Project | Mục tiêu nghề: rất sát – nội dung chương trình của khóa khớp từ khóa với mục tiêu nghề của bạn hơn 99% số khóa chưa học (hạng 11/4.105, điểm BM25 53.09); từ khóa chung: data, analytics, visualization software, analyze · Khóa đã học: "Data Visualization with Python": chung từ khóa với khóa này (điểm BM25 114.52; …) |
+| Semantic | #1 SQL: A Practical Introduction for Querying Databases | Mục tiêu nghề: khá sát – mục tiêu học tập của khóa gần mục tiêu nghề của bạn hơn 86% số khóa chưa học (hạng 558/4.105, cosine BGE-M3 0.67) · Khóa đã học: "Databases and SQL for Data Science with Python": nội dung gần với khóa này (cosine 0.90) … |
 
 ## 4. Nguyên liệu chung
 

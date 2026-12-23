@@ -43,7 +43,7 @@ export default function CourseDetail() {
             { label: 'Remove from history', icon: <Trash2 />, danger: true, hidden: c.history_source !== 'web', onClick: () => remove.mutate(c.id) },
           ]} />}
         </div>
-        <p className="mt-3 text-[13px] tnum text-slate-600"><b className="font-bold text-ink">{fmt.compact(c.enrollment_count)}</b> already enrolled<span className="text-slate-400" title="Learners in dataset"> · {fmt.num(c.learners_in_data)} in dataset</span></p>
+        <p className="mt-3 text-[13px] tnum text-slate-600" title="Learners who completed this course in the current dataset"><b className="font-bold text-ink">{fmt.num(c.learners_count)}</b> learners</p>
         </div>
         <CourseThumb domain={c.domain} title={c.title} seed={c.id} size="lg" className="hidden aspect-[4/3] rounded-2xl shadow-lift lg:block" />
         </div>

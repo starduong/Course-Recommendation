@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError, NotFound
 from app.db import models as M
 from app.schemas import EnrollIn, EnrollUpdateIn
-from app.services.common import card, log_event, user_course_state
+from app.services.common import card, learner_counts, log_event, user_course_state
 
 
 def _course(db: Session, course_id: int) -> M.Course:
@@ -27,8 +27,10 @@ def my_courses(db: Session, user_id: int, status: str | None = None) -> list[dic
     if status:
         stmt = stmt.where(M.Interaction.status == status)
     saved, st = user_course_state(db, user_id)
-    return [{"course": card(c, saved, st), "status": i.status, "rating": i.rating, "date": i.interaction_date,
-             "source": i.source, "updated_at": i.updated_at} for i, c in db.execute(stmt).all()]
+    rows = db.execute(stmt).all()
+    cnt = learner_counts(db, [c.id for _, c in rows])
+    return [{"course": card(c, saved, st, cnt), "status": i.status, "rating": i.rating, "date": i.interaction_date,
+             "source": i.source, "updated_at": i.updated_at} for i, c in rows]
 
 
 def enroll(db: Session, user_id: int, data: EnrollIn) -> dict:
@@ -76,7 +78,8 @@ def saved(db: Session, user_id: int) -> list[dict]:
     rows = db.execute(select(M.SavedCourse, M.Course).join(M.Course, M.Course.id == M.SavedCourse.course_id)
                       .where(M.SavedCourse.user_id == user_id).order_by(M.SavedCourse.created_at.desc())).all()
     sv, st = user_course_state(db, user_id)
-    return [{"course": card(c, sv, st), "saved_at": s.created_at} for s, c in rows]
+    cnt = learner_counts(db, [c.id for _, c in rows])
+    return [{"course": card(c, sv, st, cnt), "saved_at": s.created_at} for s, c in rows]
 
 
 def save(db: Session, user_id: int, course_id: int) -> None:

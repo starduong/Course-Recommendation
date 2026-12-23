@@ -8,11 +8,11 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import NotFound
 from app.db import models as M
-from app.services.common import card, log_event, user_course_state
+from app.services.common import card, learner_count_subquery, learner_counts, log_event, user_course_state
 from recsys.text import split_list
 
 SORTS = {
-    "popular": M.Course.learners_in_data.desc(),
+    "popular": None,          # số người học hiện có (learner_count_subquery) – xem list_courses
     "rating": M.Course.rating.desc(),
     "enrollment": M.Course.enrollment_count.desc(),
     "duration_asc": M.Course.duration_hours.asc(),
@@ -40,10 +40,16 @@ def list_courses(db: Session, user_id: int | None, q: str | None, domain: str | 
     if series:
         cond.append(M.Course.series == series)
     total = db.scalar(select(func.count()).select_from(M.Course).where(*cond)) or 0
-    stmt = (select(M.Course).where(*cond).order_by(SORTS.get(sort, SORTS["popular"]), M.Course.id)
-            .offset((page - 1) * page_size).limit(page_size))
+    stmt = select(M.Course).where(*cond)
+    if SORTS.get(sort) is None:           # "popular": nhiều người học nhất trước – đúng con số hiện trên thẻ
+        lc = learner_count_subquery()
+        stmt = stmt.outerjoin(lc, lc.c.course_id == M.Course.id).order_by(func.coalesce(lc.c.n, 0).desc(), M.Course.id)
+    else:
+        stmt = stmt.order_by(SORTS[sort], M.Course.id)
+    courses = db.scalars(stmt.offset((page - 1) * page_size).limit(page_size)).all()
     saved, status = user_course_state(db, user_id)
-    items = [card(c, saved, status) for c in db.scalars(stmt)]
+    cnt = learner_counts(db, [c.id for c in courses])
+    items = [card(c, saved, status, cnt) for c in courses]
     return {"items": items, "total": total, "page": page, "page_size": page_size,
             "pages": max(1, math.ceil(total / page_size))}
 
@@ -68,7 +74,10 @@ def detail(db: Session, course_id: int, user: M.User | None) -> dict:
     if c is None or (not c.is_active and not (user and user.role == "admin")):
         raise NotFound("khóa học")
     saved, status = user_course_state(db, user.id if user else None)
-    d = card(c, saved, status)
+    sc = db.scalars(select(M.Course).where(M.Course.series == c.series).order_by(M.Course.series_order)).all() \
+        if c.series else []
+    cnt = learner_counts(db, [c.id] + [x.id for x in sc])
+    d = card(c, saved, status, cnt)
     rating_user = history_source = None
     if user:
         # nguồn của bản ghi lịch sử: giao diện chỉ cho xóa bản ghi tạo trên web (lịch sử gốc → Not Learned)
@@ -78,11 +87,10 @@ def detail(db: Session, course_id: int, user: M.User | None) -> dict:
             rating_user, history_source = row
     series_courses, pred = [], None
     if c.series:
-        sc = db.scalars(select(M.Course).where(M.Course.series == c.series).order_by(M.Course.series_order)).all()
-        series_courses = [card(x, saved, status) for x in sc]
+        series_courses = [card(x, saved, status, cnt) for x in sc]
         if c.prerequisite_source == "spec_prev" and c.series_order and c.series_order > 1:
             p = next((x for x in sc if x.series_order == c.series_order - 1), None)
-            pred = card(p, saved, status) if p else None
+            pred = card(p, saved, status, cnt) if p else None
     d.update({
         "content": c.content, "n_modules": c.n_modules, "n_lessons": c.n_lessons,
         "learning_objectives": c.learning_objectives, "skills": split_list(c.skills_text),

@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { CheckCircle2, Star } from 'lucide-react'
+import { CheckCircle2, Star, Users } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { CourseCard as Course } from '@/types'
 import { Badge, LevelBadge, clsx, fmt } from './ui'
@@ -10,14 +10,18 @@ export function StatusBadge({ status }: { status: Course['status'] }) {
   return null
 }
 
-/** Dòng meta chuẩn: cấp độ · rating · thời lượng. */
-export function CourseMeta({ course, className, learners }: { course: Course; className?: string; learners?: boolean }) {
+/** Dòng meta chuẩn: cấp độ · rating · thời lượng · số người học hiện có (learners_count, đếm lượt Completed). */
+export function CourseMeta({ course, className, learners = true }: { course: Course; className?: string; learners?: boolean }) {
   return (
     <div className={clsx('flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500', className)}>
       <LevelBadge level={course.level} />
       {course.rating != null && <span className="inline-flex items-center gap-1 font-semibold tnum text-ink"><Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />{course.rating.toFixed(1)}</span>}
       {course.duration_hours != null && <span className="tnum">{fmt.hours(course.duration_hours)}</span>}
-      {learners && <span className="tnum" title="Learners in dataset">{fmt.compact(course.learners_in_data)} learners</span>}
+      {learners && course.learners_count != null && (
+        <span className="inline-flex items-center gap-1 tnum" title={`${fmt.num(course.learners_count)} learners completed this course`}>
+          <Users className="h-3.5 w-3.5 text-slate-400" />{fmt.compact(course.learners_count)} learners
+        </span>
+      )}
     </div>
   )
 }

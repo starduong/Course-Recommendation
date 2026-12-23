@@ -249,4 +249,5 @@ Thứ tự đọc từ tổng quát đến chi tiết:
 | 10 | [TESTING.md](docs/TESTING.md) | Test tự động, kiểm thử thủ công, đánh giá offline |
 | 11 | [DEMO.md](docs/DEMO.md) | Kịch bản trình diễn |
 | 12 | [THUYET_TRINH.md](docs/report/THUYET_TRINH.md) | Bài thuyết trình 10 phút: lời nói, slide, demo |
+| 13 | [PERFORMANCE.md](docs/PERFORMANCE.md) | Tốc độ xử lý đo thật: khởi động, BGE-M3, BM25, gợi ý, pgvector, API, tải đồng thời |
 

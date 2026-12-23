@@ -139,13 +139,34 @@ def test_dataset_history_cannot_be_deleted(client):
     assert client.delete(f"/api/me/courses/{cid}", headers=h).status_code == 409
 
 
+def test_course_cards_show_live_learner_counts(client):
+    """Thẻ khóa học mang learners_count = số lượt "đã học" hiện có; sắp xếp "Popular" giảm dần đúng theo số này."""
+    from sqlalchemy import func, select
+    from app.db import models as M
+    from app.db.session import SessionLocal
+    items = client.get("/api/courses", params={"sort": "popular", "page_size": 12}).json()["items"]
+    counts = [it["learners_count"] for it in items]
+    assert all(isinstance(n, int) for n in counts) and counts == sorted(counts, reverse=True)
+    with SessionLocal() as db:
+        real = db.scalar(select(func.count()).select_from(M.Interaction).where(
+            M.Interaction.course_id == items[0]["id"], M.Interaction.status.in_(M.LEARNED_STATUSES)))
+    assert counts[0] == real
+    d = client.get(f"/api/courses/{items[0]['id']}").json()
+    assert d["learners_count"] == real and all(isinstance(x["learners_count"], int) for x in d["series_courses"])
+
+
 def test_web_history_source_and_delete(client):
     h = _register(client)
-    assert client.get("/api/courses/1", headers=h).json()["history_source"] is None      # chưa có bản ghi
+    d0 = client.get("/api/courses/1", headers=h).json()
+    assert d0["history_source"] is None      # chưa có bản ghi
     assert client.post("/api/me/courses", headers=h, json={"course_id": 1}).status_code == 201
-    assert client.get("/api/courses/1", headers=h).json()["history_source"] == "web"
+    d1 = client.get("/api/courses/1", headers=h).json()
+    assert d1["history_source"] == "web"
+    # số người học hiện có trong dữ liệu: đếm trực tiếp lượt Completed → tăng 1 khi học, trở lại như cũ khi xóa
+    assert d1["learners_count"] == d0["learners_count"] + 1
     assert client.delete("/api/me/courses/1", headers=h).status_code == 204
-    assert client.get("/api/courses/1", headers=h).json()["history_source"] is None
+    d2 = client.get("/api/courses/1", headers=h).json()
+    assert d2["history_source"] is None and d2["learners_count"] == d0["learners_count"]
 
 
 def test_presets_and_bad_preset(client):

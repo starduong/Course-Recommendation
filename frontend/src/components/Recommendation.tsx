@@ -119,7 +119,8 @@ export function RecommendationCard({ item }: { item: RecItem; showTech?: boolean
               >
                 {c.title}
               </Link>
-              <CourseMeta course={c} className="mt-1.5" />
+              {/* tài khoản trống: số lượt học đã hiện dưới #N → không lặp lại trên dòng meta */}
+              <CourseMeta course={c} className="mt-1.5" learners={item.display_value?.kind !== "learners"} />
             </div>
             <div className="flex shrink-0 flex-col items-center gap-1">
               <span
