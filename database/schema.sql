@@ -196,7 +196,7 @@ CREATE TABLE learner_profile_chunks (
 	source VARCHAR(60) NOT NULL, 
 	updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
 	PRIMARY KEY (user_id, chunk_key), 
-	CONSTRAINT ck_profile_chunk_key CHECK (chunk_key IN ('field', 'career', 'interests')), 
+	CONSTRAINT ck_profile_chunk_key CHECK (chunk_key IN ('field', 'career', 'interests', 'field_2', 'field_3', 'field_4', 'field_5', 'career_2', 'career_3', 'career_4', 'career_5')), 
 	CONSTRAINT ck_profile_chunk_nonempty CHECK (length(content) > 0), 
 	FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE
 );
@@ -417,6 +417,26 @@ CREATE INDEX ix_taxonomy_aliases_cip ON taxonomy_aliases (cip_code);
 CREATE INDEX ix_taxonomy_aliases_major ON taxonomy_aliases (soc_major);
 
 CREATE INDEX ix_taxonomy_aliases_onet ON taxonomy_aliases (onet_code);
+
+CREATE TABLE learner_profile_extras (
+	user_id INTEGER NOT NULL, 
+	kind VARCHAR(6) NOT NULL, 
+	position SMALLINT NOT NULL, 
+	cip_code VARCHAR(7), 
+	onet_code VARCHAR(10), 
+	input_text VARCHAR(255), 
+	match_method VARCHAR(20), 
+	created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
+	PRIMARY KEY (user_id, kind, position), 
+	CONSTRAINT ck_profile_extra_kind CHECK (kind IN ('field', 'career')), 
+	CONSTRAINT ck_profile_extra_position CHECK (position BETWEEN 2 AND 5), 
+	CONSTRAINT ck_profile_extra_code CHECK ((kind = 'field' AND cip_code IS NOT NULL AND onet_code IS NULL) OR (kind = 'career' AND onet_code IS NOT NULL AND cip_code IS NULL)), 
+	CONSTRAINT uq_profile_extra_cip UNIQUE (user_id, cip_code), 
+	CONSTRAINT uq_profile_extra_onet UNIQUE (user_id, onet_code), 
+	FOREIGN KEY(user_id) REFERENCES learner_profiles (user_id) ON DELETE CASCADE, 
+	FOREIGN KEY(cip_code) REFERENCES cip_programs (code), 
+	FOREIGN KEY(onet_code) REFERENCES onet_occupations (code)
+);
 
 -- Trigger kiểm tra số chiều vector (app/db/ddl_extras.py)
 CREATE OR REPLACE FUNCTION check_embedding_dim() RETURNS trigger AS $$

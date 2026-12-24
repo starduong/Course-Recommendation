@@ -97,7 +97,7 @@ flowchart LR
 | `api/deps.py` | Phụ thuộc dùng chung: phiên DB, người dùng hiện tại từ JWT, kiểm tra quyền admin |
 | `services/` | Nghiệp vụ, mỗi file một nhóm chức năng (bảng ở mục 3.3) |
 | `schemas.py` | Mô hình Pydantic cho request / response |
-| `db/` | `models.py` (25 bảng SQLAlchemy, nguồn của `database/schema.sql`), `session.py`, `ddl_extras.py` (trigger kiểm số chiều vector) |
+| `db/` | `models.py` (26 bảng SQLAlchemy, nguồn của `database/schema.sql`), `session.py`, `ddl_extras.py` (trigger kiểm số chiều vector) |
 | `core/` | `config.py` (cấu hình đọc từ `.env`), `security.py` (bcrypt, JWT), `errors.py` (định dạng lỗi chung), `logging.py` |
 
 ### 3.3 Service
@@ -134,7 +134,7 @@ Gói Python độc lập với FastAPI. Cả script huấn luyện và backend d
 
 ### 3.5 Cơ sở dữ liệu
 
-PostgreSQL 17.10 với pgvector 0.8.7, 25 bảng, khoảng 440 MB. Có 4 nhóm bảng: người học và hoạt động, khóa học, danh mục chuẩn, mô hình lai. Vector dense (BGE-M3, 1.024 chiều) và vector thưa BM25 (`sparsevec`) đều nằm trong DB. Chi tiết: [DATABASE.md](DATABASE.md).
+PostgreSQL 17.10 với pgvector 0.8.7, 26 bảng, khoảng 440 MB. Có 4 nhóm bảng: người học và hoạt động, khóa học, danh mục chuẩn, mô hình lai. Vector dense (BGE-M3, 1.024 chiều) và vector thưa BM25 (`sparsevec`) đều nằm trong DB. Chi tiết: [DATABASE.md](DATABASE.md).
 
 ### 3.6 Script offline (`backend/scripts`)
 

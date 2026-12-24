@@ -273,3 +273,62 @@ def test_onet_codes_follow_soc_2018():
         cols = {r[0] for r in db.execute(sql_text(
             "SELECT column_name FROM information_schema.columns WHERE table_name = 'onet_occupations'"))}
         assert not {"soc_minor", "soc_broad"} & cols      # cấp SOC không suy được từ mã → không lưu
+
+
+# ---------------------------------------------------------------- nhiều ngành / nhiều mục tiêu nghề (23/12/2026)
+def test_profile_multiple_fields_and_careers(client):
+    from app.services.hybrid_service import profile_chunk_texts
+    h = _register(client)
+    body = {"fields": [{"code": "30.7001", "match": "browse"}, {"code": "11.0701", "input": "comp sci", "match": "lexical"}],
+            "careers": [{"code": "15-2051.00"}, {"code": "15-1252.00"}, {"code": "15-2051.00"}],   # trùng → bỏ
+            "interests": ["Machine Learning"]}
+    p = client.put("/api/me/profile", headers=h, json=body).json()
+    assert p["fields_of_study"] == ["Data Science, General", "Computer Science"]
+    assert p["field_of_study"] == "Data Science, General"                      # lựa chọn đầu = ngành chính
+    assert p["career_goals"] == ["Data Scientists", "Software Developers"] and p["career_goal"] == "Data Scientists"
+    t = p["taxonomy"]
+    assert [x["field"]["code"] for x in t["fields"]] == ["30.7001", "11.0701"] and t["fields"][1]["input"] == "comp sci"
+    assert [x["onet"]["code"] for x in t["careers"]] == ["15-2051.00", "15-1252.00"] and t["max_choices"] == 5
+    assert t["careers"][1]["major"]["code"] == "15-0000"
+    assert "Field of study: Data Science, General; Computer Science." in p["profile_text"]
+    assert p["completeness"] == 75
+    uid = client.get("/api/auth/me", headers=h).json()["id"]
+    with SessionLocal() as db:
+        texts, src = profile_chunk_texts(db, db.get(M.LearnerProfile, uid))
+        assert texts["field_2"] == db.get(M.CipProgram, "11.0701").definition and src["field_2"] == "cip_programs.definition"
+        assert texts["career_2"] == db.get(M.OnetOccupation, "15-1252.00").description
+        ex = db.execute(sql_text("SELECT kind, position, coalesce(cip_code, onet_code) FROM learner_profile_extras "
+                                 "WHERE user_id = :u ORDER BY kind, position"), {"u": uid}).all()
+        assert [tuple(r) for r in ex] == [("career", 2, "15-1252.00"), ("field", 2, "11.0701")]
+    # đổi thứ tự: ngành chính đổi theo, giữ chữ đã gõ của từng mã
+    p = client.put("/api/me/profile", headers=h, json={**body, "fields": [{"code": "11.0701"}, {"code": "30.7001"}]}).json()
+    assert p["fields_of_study"] == ["Computer Science", "Data Science, General"]
+    assert p["taxonomy"]["fields"][0]["input"] == "comp sci" and p["taxonomy"]["field_match"] == "rule"   # "comp sci" khớp quy ước
+    # gỡ bớt → bảng bổ sung và chunk field_2 / career_2 bị xóa
+    p = client.put("/api/me/profile", headers=h, json={"fields": [{"code": "11.0701"}], "careers": [{"code": "15-1252.00"}]}).json()
+    assert p["fields_of_study"] == ["Computer Science"] and p["career_goals"] == ["Software Developers"]
+    with SessionLocal() as db:
+        assert db.execute(sql_text("SELECT count(*) FROM learner_profile_extras WHERE user_id = :u"), {"u": uid}).scalar() == 0
+        keys = set(db.execute(sql_text("SELECT chunk_key FROM learner_profile_chunks WHERE user_id = :u"), {"u": uid}).scalars())
+        assert keys == {"field", "career"}
+
+
+def test_profile_multi_choice_validation(client):
+    h = _register(client)
+    ok = client.put("/api/me/profile", headers=h, json={"fields": [{"code": "30.7001"}, {"code": "11.0701"}]})
+    assert ok.status_code == 200
+    # một phần tử ngoài danh mục → 422, không ghi gì (giữ 2 ngành cũ)
+    r = client.put("/api/me/profile", headers=h, json={"fields": [{"code": "52.0801"}, {"code": "21.0101"}]})
+    assert r.status_code == 422 and r.json()["error"]["details"]["field"] == "fields[1]"
+    r = client.put("/api/me/profile", headers=h, json={"careers": [{"text": "qwzx not a job"}]})
+    assert r.status_code == 422 and r.json()["error"]["details"]["field"] == "careers[0]"
+    assert client.get("/api/me/profile", headers=h).json()["fields_of_study"] == ["Data Science, General", "Computer Science"]
+    # quá 5 lựa chọn
+    six = [{"code": c} for c in ("30.7001", "11.0701", "52.0801", "52.0301", "27.0501", "14.0903")]
+    assert client.put("/api/me/profile", headers=h, json={"fields": six}).status_code == 422
+    # chữ khớp tất định vẫn nhận trong danh sách
+    p = client.put("/api/me/profile", headers=h, json={"fields": [{"text": "Finance"}, {"code": "52.0301"}]}).json()
+    assert p["fields_of_study"] == ["Finance, General", "Accounting"] and p["taxonomy"]["field_match"] == "rule"
+    # API cũ (một ngành) thay cả danh sách bằng đúng một ngành
+    p = client.put("/api/me/profile", headers=h, json={"field_cip_code": "27.0501"}).json()
+    assert p["fields_of_study"] == ["Statistics, General"] and p["taxonomy"]["fields"][0]["field"]["code"] == "27.0501"

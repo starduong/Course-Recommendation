@@ -1872,6 +1872,61 @@
         "type": "object",
         "title": "AdminUserUpdate"
       },
+      "CareerChoiceIn": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{2}-\\d{4}\\.\\d{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
+          "match": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match"
+          }
+        },
+        "type": "object",
+        "title": "CareerChoiceIn",
+        "description": "Một mục tiêu nghề đã chọn: mã O*NET-SOC 2019 (ưu tiên) hoặc chữ khớp tất định một nghề."
+      },
       "DemoLoginIn": {
         "properties": {
           "user_id": {
@@ -1963,6 +2018,61 @@
         "type": "object",
         "title": "EnrollUpdateIn"
       },
+      "FieldChoiceIn": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{2}\\.\\d{4}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
+          "match": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match"
+          }
+        },
+        "type": "object",
+        "title": "FieldChoiceIn",
+        "description": "Một ngành đã chọn: mã CIP 2020 (ưu tiên) hoặc chữ khớp tất định một mã."
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2020,6 +2130,36 @@
       },
       "ProfileIn": {
         "properties": {
+          "fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FieldChoiceIn"
+                },
+                "type": "array",
+                "maxItems": 5
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fields"
+          },
+          "careers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CareerChoiceIn"
+                },
+                "type": "array",
+                "maxItems": 5
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Careers"
+          },
           "field_of_study": {
             "anyOf": [
               {
@@ -2150,7 +2290,7 @@
         },
         "type": "object",
         "title": "ProfileIn",
-        "description": "Ngành / mục tiêu nghề bị ràng buộc theo danh mục (docs/TAXONOMY.md):\n- gửi mã đã chọn: field_cip_code (CIP 2020, dạng 11.0701, mã chọn được), career_onet_code (O*NET-SOC 2019) hoặc chỉ\n  career_soc_major (nhóm nghề lớn); field_of_study / career_goal được máy chủ đặt bằng TÊN CHUẨN của mã;\n- chỉ gửi chữ (field_of_study / career_goal): chấp nhận khi khớp tất định (quy ước, trùng tên, bảng tra),\n  ngược lại trả 422 `taxonomy_unresolved` kèm danh sách ứng viên;\n- field_of_study / career_goal luôn là tên chuẩn của mã (CHECK ck_profile_field_coded / ck_profile_career_coded)."
+        "description": "Ngành / mục tiêu nghề bị ràng buộc theo danh mục (docs/TAXONOMY.md):\n- gửi mã đã chọn: field_cip_code (CIP 2020, dạng 11.0701, mã chọn được), career_onet_code (O*NET-SOC 2019) hoặc chỉ\n  career_soc_major (nhóm nghề lớn); field_of_study / career_goal được máy chủ đặt bằng TÊN CHUẨN của mã;\n- chỉ gửi chữ (field_of_study / career_goal): chấp nhận khi khớp tất định (quy ước, trùng tên, bảng tra),\n  ngược lại trả 422 `taxonomy_unresolved` kèm danh sách ứng viên;\n- field_of_study / career_goal luôn là tên chuẩn của mã (CHECK ck_profile_field_coded / ck_profile_career_coded).\n\nNhiều ngành / nhiều nghề (từ 23/12/2026): gửi `fields` / `careers` = DANH SÁCH ĐẦY ĐỦ theo thứ tự (tối đa 5 mỗi\nloại, phần tử đầu = ngành / nghề chính). Có `fields` thì các trường field_* đơn lẻ bị bỏ qua (tương tự `careers`);\nkhông gửi (null) thì các trường đơn lẻ vẫn dùng như cũ và hồ sơ còn đúng một ngành / một nghề. `[]` = xóa hết."
       },
       "RegisterIn": {
         "properties": {

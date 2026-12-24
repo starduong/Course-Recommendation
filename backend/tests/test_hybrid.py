@@ -485,3 +485,53 @@ def test_display_value_decreases_with_rank_in_every_mode(eng, mode):
         assert it["display_value"]["text"] in sc["text"]
         assert ("cao nhất" in sc["text"]) == (it["rank"] == 1)
         assert f"khóa #{it['rank'] + 1}" not in sc["text"] and "z-score" not in sc["text"]
+
+
+# ====================================================================== nhiều ngành / nhiều mục tiêu nghề (23/12/2026)
+def _two_profiles(eng):
+    js = np.flatnonzero(eng.B.HAS["description"])
+    a, b = int(js[3]), int(js[400])
+    return [(eng.B.chunk_text["description"][j], eng.B.E["description"][j].copy()) for j in (a, b)]
+
+
+@needs_db
+@pytest.mark.parametrize("h", ["field", "career"])
+def test_multi_choice_profile_cell_is_max_over_choices(eng, h):
+    """Ô hồ sơ của nhiều lựa chọn = MAX theo khóa của điểm thô từng lựa chọn (trên các khóa có chunk); một lựa chọn →
+    đúng phép tính cũ."""
+    from recsys.hybrid.engine import HybridContext
+    (ta, va), (tb, vb) = _two_profiles(eng)
+    h2 = C.variant_key(h, 2)
+    X_a = eng.compute(HybridContext(profile_chunks={h: ta}, profile_vecs={h: va}, cache_key="pytest-mc-a"))
+    X_b = eng.compute(HybridContext(profile_chunks={h: tb}, profile_vecs={h: vb}, cache_key="pytest-mc-b"))
+    X_ab = eng.compute(HybridContext(profile_chunks={h: ta, h2: tb}, profile_vecs={h: va, h2: vb}, cache_key="pytest-mc-ab"))
+    for fam in C.CONTENT:
+        for (f, _, ra), (_, _, rb), (_, _, rab) in zip(X_a["rows"][fam], X_b["rows"][fam], X_ab["rows"][fam]):
+            if f["side"] != "profile" or f["q"] != h:
+                continue
+            m = eng.B.HAS[f["d"]]
+            assert np.allclose(rab[m], np.maximum(ra, rb)[m], atol=1e-5), (fam, f["d"])
+    assert not np.allclose(X_ab["raw"]["semantic"], X_a["raw"]["semantic"])     # lựa chọn thứ 2 có tác dụng
+
+
+@needs_db
+def test_multi_choice_why_names_best_matching_choice(eng):
+    from recsys.hybrid.engine import HybridContext
+    (ta, va), (tb, vb) = _two_profiles(eng)
+    ctx = HybridContext(profile_chunks={"field": ta, "field_2": tb}, profile_vecs={"field": va, "field_2": vb},
+                        profile_names={"field": "Ngành A", "field_2": "Ngành B"}, cache_key="pytest-mc-why")
+    res = eng.recommend(ctx, k=5)
+    seen = set()
+    for it in res["items"]:
+        w = next(w for w in it["why"] if w["kind"] == "field")
+        ev = w["evidence"]
+        assert ev["n_choices"] == 2 and ev["profile_variant"] in ("field", "field_2")
+        assert ev["name"] == {"field": "Ngành A", "field_2": "Ngành B"}[ev["profile_variant"]]
+        assert f"Ngành học “{ev['name']}” – khớp nhất trong 2 ngành bạn chọn" in w["text"]
+        # lựa chọn được nêu đúng là lựa chọn có cosine cao nhất với khóa (cùng phép MAX của ô hồ sơ)
+        i = it["idx"]
+        best = {k: max(float(eng.B.E[b][i] @ v) for b in C.COURSE_KEYS if eng.B.HAS[b][i])
+                for k, v in (("field", va), ("field_2", vb))}
+        assert ev["profile_variant"] == max(best, key=best.get)
+        seen.add(ev["profile_variant"])
+    assert seen

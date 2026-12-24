@@ -236,12 +236,54 @@ def _chunks_of(r) -> tuple[dict[str, str], dict[str, str]]:
     return {k: v for k, v in ch.items() if v}, src
 
 
+# Ngành / nghề BỔ SUNG (lựa chọn thứ 2…5, learner_profile_extras) → chunk "field_k" / "career_k": cùng loại văn bản với
+# lựa chọn chính (định nghĩa CIP / mô tả nghề O*NET), dựng bằng cùng hàm core.profile_chunks.
+EXTRA_SQL = """
+    SELECT e.kind, e.position, cp.definition AS field_description, cp.title AS field_name,
+           o.description AS career_description, o.title AS career_name
+    FROM learner_profile_extras e
+    LEFT JOIN cip_programs cp ON cp.code = e.cip_code
+    LEFT JOIN onet_occupations o ON o.code = e.onet_code
+    WHERE e.user_id = :u
+    ORDER BY e.kind, e.position
+"""
+
+
+def _extra_chunks(db: Session, user_id: int) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+    """→ ({chunk: văn bản}, {chunk: nguồn}, {chunk: tên ngành / nghề}) của các lựa chọn bổ sung."""
+    texts, src, names = {}, {}, {}
+    for r in db.execute(sql_text(EXTRA_SQL), {"u": user_id}):
+        key = C.variant_key(r.kind, int(r.position))
+        if r.kind == "field":
+            t = profile_chunks(r.field_description, r.field_name, None, None, None)["field"]
+            src[key] = "cip_programs.definition" if r.field_description else "cip_programs.title"
+            names[key] = r.field_name
+        else:
+            t = profile_chunks(None, None, None, r.career_description, r.career_name)["career"]
+            src[key] = "onet_occupations.description" if r.career_description else "onet_occupations.title"
+            names[key] = r.career_name
+        if t:
+            texts[key] = t
+    return texts, {k: v for k, v in src.items() if k in texts}, {k: v for k, v in names.items() if k in texts}
+
+
 def profile_chunk_texts(db: Session, p: M.LearnerProfile | None) -> tuple[dict[str, str], dict[str, str]]:
-    """→ ({chunk: văn bản}, {chunk: nguồn}). Chunk "career" = mô tả nghề O*NET của mã đã chọn (không dùng tên nghề)."""
+    """→ ({chunk: văn bản}, {chunk: nguồn}). Chunk "career" = mô tả nghề O*NET của mã đã chọn (không dùng tên nghề).
+    Nhiều ngành / nghề: lựa chọn thứ k ≥ 2 là chunk "field_k" / "career_k" (recsys.hybrid.config.variant_key)."""
     if p is None:
         return {}, {}
     r = db.execute(sql_text(PROFILE_SQL.format(where="p.user_id = :u")), {"u": p.user_id}).one_or_none()
-    return _chunks_of(r) if r is not None else ({}, {})
+    texts, src = _chunks_of(r) if r is not None else ({}, {})
+    if texts.get("field") or texts.get("career"):       # bổ sung chỉ có khi đã có lựa chọn chính
+        et, es, _ = _extra_chunks(db, p.user_id)
+        texts, src = {**texts, **et}, {**src, **es}
+    return texts, src
+
+
+def profile_chunk_names(db: Session, p: M.LearnerProfile) -> dict[str, str]:
+    """{chunk: tên ngành / nghề đã chọn} – để câu giải thích nêu đúng ngành / nghề khớp nhất với khóa."""
+    names = {k: v for k, v in (("field", p.field_of_study), ("career", p.career_goal)) if v}
+    return {**names, **_extra_chunks(db, p.user_id)[2]}
 
 
 def dataset_profile_chunks(db: Session) -> dict[int, dict[str, str]]:
@@ -302,5 +344,5 @@ def build_context(db: Session, user: M.User) -> HybridContext:
     return HybridContext(history=history(db, user.id), profile_chunks=texts, profile_vecs=vecs,
                          dataset_user_id=user.dataset_user_id if user.is_dataset_user else None,
                          interests=split_list(p.interests), current_skills=known, career_goal=p.career_goal,
-                         field_name=p.field_of_study,
+                         field_name=p.field_of_study, profile_names=profile_chunk_names(db, p),
                          cache_key=f"u{user.id}")

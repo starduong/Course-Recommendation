@@ -46,12 +46,23 @@ export interface ProfileTaxonomy {
   career_match?: TaxonomyMatch | null
   career_match_label?: string | null
   career_state?: 'ok' | 'empty'
+  /** Mọi lựa chọn theo thứ tự (phần tử đầu = field_cip / career_onet) – chọn được nhiều ngành / nhiều nghề. */
+  fields?: { field: CipProgram; input: string | null; match: TaxonomyMatch | null; match_label: string | null }[]
+  careers?: { onet: OnetOccupation; major: SocMajor; input: string | null; match: TaxonomyMatch | null; match_label: string | null }[]
+  /** Số lựa chọn tối đa mỗi loại (5) */
+  max_choices?: number
 }
 
 export interface Profile {
+  /** Ngành chính (lựa chọn đầu tiên) */
   field_of_study: string | null
+  /** Mọi ngành đã chọn, theo thứ tự */
+  fields_of_study: string[]
   interests: string[]
+  /** Mục tiêu nghề chính (lựa chọn đầu tiên) */
   career_goal: string | null
+  /** Mọi mục tiêu nghề đã chọn, theo thứ tự */
+  career_goals: string[]
   taxonomy: ProfileTaxonomy
   /** Knowledge & Skills: tổng hợp từ ky_nang_dat_duoc của các khóa đã học (chỉ đọc). */
   knowledge: Knowledge
@@ -84,8 +95,15 @@ export interface Knowledge {
 
 export type ProfileInput = Omit<Profile,
   'profile_text' | 'has_vector' | 'vector_model' | 'vector_dim' | 'vector_updated_at' | 'completeness' |
-  'missing_fields' | 'updated_at' | 'n_history' | 'onboarding_completed' | 'knowledge' | 'taxonomy'> & {
+  'missing_fields' | 'updated_at' | 'n_history' | 'onboarding_completed' | 'knowledge' | 'taxonomy' |
+  'field_of_study' | 'career_goal' | 'fields_of_study' | 'career_goals'> & {
   onboarding_completed?: boolean
+  /** Danh sách đầy đủ theo thứ tự (tối đa 5) – thay cả danh sách đang lưu; [] = xóa hết */
+  fields?: ChoiceInput[]
+  careers?: ChoiceInput[]
+  /** API cũ: một ngành / một nghề (không dùng khi đã gửi fields / careers) */
+  field_of_study?: string | null
+  career_goal?: string | null
   field_cip_code?: string | null
   field_input?: string | null
   field_match?: TaxonomyMatch | null
@@ -94,6 +112,8 @@ export type ProfileInput = Omit<Profile,
   career_input?: string | null
   career_match?: TaxonomyMatch | null
 }
+
+export interface ChoiceInput { code: string; input?: string | null; match?: TaxonomyMatch | null }
 
 export interface ProfileOptions {
   interests: string[]

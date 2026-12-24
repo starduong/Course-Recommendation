@@ -95,11 +95,13 @@ Bảng danh mục được nạp từ `backend/data/taxonomy/`:
 
 Văn bản dùng để mã hóa vector cho mỗi mã CIP: `"{tên}. Field of education: {series}; {nhóm}. {định nghĩa}"`. Chỉ mã chọn được mới có vector.
 
-Cột của `learner_profiles` liên quan:
+Cột của `learner_profiles` liên quan (ngành / nghề **chính** = lựa chọn thứ nhất):
 
 - mã: `field_cip_code` (FK → `cip_programs`), `career_onet_code` (FK), `career_soc_major` (FK, luôn = nhóm của nghề);
 - chữ người học đã gõ: `field_input`, `career_input`;
 - cách ra mã: `field_match`, `career_match`.
+
+**Nhiều ngành / nhiều nghề (từ 23/12/2026).** Người học chọn tối đa **5 ngành và 5 mục tiêu nghề**. Lựa chọn thứ 2…5 nằm ở bảng `learner_profile_extras` (`kind` = `field` | `career`, `position` 2–5, `cip_code` / `onet_code` là FK tới danh mục, `input_text`, `match_method`). Mọi lựa chọn chịu cùng ràng buộc với lựa chọn chính: phải thuộc danh mục, chữ hiển thị là tên chuẩn của mã, không trùng mã trong một hồ sơ. Chi tiết bảng: [DATABASE.md](DATABASE.md) §2.1.
 
 Ràng buộc CHECK:
 
@@ -132,8 +134,8 @@ Ràng buộc CHECK:
 | GET         | `/api/meta/taxonomy/onet/search?q=`      | Ứng viên O\*NET: tất định → chữ (cả chức danh thay thế) → bge-m3 top-12 |
 | GET         | `/api/meta/taxonomy/soc-majors`          | 23 nhóm SOC major, kèm `n_occupations` (tổng = 1.016)         |
 | GET         | `/api/meta/taxonomy/onet?major=15-0000`  | Danh mục 1.016 nghề O\*NET (lọc theo nhóm nếu có `major`), không kèm mô tả |
-| PUT         | `/api/me/profile`                        | Nhận `field_cip_code`, `career_onet_code`, `career_soc_major` (+ `*_input`, `*_match`). Nếu chỉ gửi chữ (`field_of_study` / `career_goal`), chữ đó phải khớp tất định; nếu không, trả **422 `taxonomy_unresolved`** kèm `details.candidates`. |
-| GET         | `/api/me/profile`                        | Khối `taxonomy`: `field_cip` (mã, tên, series, nhóm, định nghĩa), nghề, cách ra mã, trạng thái `ok` / `empty` |
+| PUT         | `/api/me/profile`                        | Nhận `fields` / `careers` = **danh sách đầy đủ** theo thứ tự (tối đa 5 mỗi loại; mỗi phần tử `{code, text?, input?, match?}`; phần tử đầu = ngành / nghề chính; `[]` = xóa). API cũ một giá trị vẫn nhận: `field_cip_code`, `career_onet_code`, `career_soc_major` (+ `*_input`, `*_match`). Nếu chỉ gửi chữ, chữ đó phải khớp tất định; nếu không, trả **422 `taxonomy_unresolved`** kèm `details.candidates` và `details.field` (ví dụ `fields[1]`). Một phần tử sai → cả hồ sơ không bị ghi. |
+| GET         | `/api/me/profile`                        | `fields_of_study`, `career_goals` (mọi lựa chọn) + `field_of_study`, `career_goal` (lựa chọn chính). Khối `taxonomy`: `field_cip` (mã, tên, series, nhóm, định nghĩa), nghề, cách ra mã, trạng thái `ok` / `empty`, cùng `fields`, `careers` (đủ danh sách) và `max_choices` = 5 |
 | GET         | `/api/meta/profile-options`              | `popular_fields` (mã CIP + thứ bậc + số người), `popular_careers`, dùng làm chip chọn nhanh |
 
 Thêm `semantic=false` vào hai API search để bỏ bước bge-m3. Nếu bộ mã hóa chưa nạp, API tự bỏ bước này và trả `semantic_used: false`.
@@ -141,11 +143,10 @@ Thêm `semantic=false` vào hai API search để bỏ bước bge-m3. Nếu bộ
 ## 6. Giao diện (User Profile → bước *Field & Career*)
 
 - **Ô tìm có gợi ý:** gõ tên ngành hoặc mã CIP. Dùng phím ↑/↓/Enter để chọn. Mỗi dòng có mã, tên, thứ bậc và nhãn cách khớp.
-- **Ô sau khi chọn:** mã, tên CIP, thứ bậc *nhóm › series*, nhãn *CIP 2020* và chữ người học đã gõ. Có nút *Change* và nút xóa.
-  Hồ sơ đã có mã luôn mở trang ở trạng thái này (ô tìm chỉ hiện khi chưa có mã hoặc khi bấm *Change*).
+- **Chọn nhiều (từ 23/12/2026):** mỗi ngành / nghề đã chọn là một thẻ (tên, thứ bậc *nhóm › series*, nút *Change* và nút xóa); các thẻ xếp chồng theo thứ tự chọn, thẻ đầu là ngành / nghề chính. **Ô tìm, chip phổ biến và *Browse by category* luôn hiện bên dưới** để thêm lựa chọn tiếp theo; nhãn `n/5 selected` cạnh tiêu đề. Đủ 5 thì ô tìm ẩn và hiện nhắc gỡ bớt. Mục đã chọn không còn trong chip, danh mục duyệt; trong kết quả tìm thì hiện nhãn *Added* và không chọn lại được. *Change* mở ô tìm ngay tại thẻ đó để thay đúng lựa chọn ấy.
 - **Chọn nhanh:** chip các ngành phổ biến trong dữ liệu.
 - **Duyệt danh mục:** 2 bước — chọn 1 trong 50 nhóm, rồi chọn ngành trong nhóm (xếp theo series 4 chữ số).
-- **Career Goal:** chọn **1 trong 1.016 nghề O\*NET**. Gõ tên nghề hoặc tên gọi khác (54.269 *Job Titles* + 8.189 *Reported
+- **Career Goal:** chọn **tối đa 5 trong 1.016 nghề O\*NET**. Gõ tên nghề hoặc tên gọi khác (54.269 *Job Titles* + 8.189 *Reported
   Titles*), hoặc duyệt 2 bước: chọn 1 trong 23 nhóm SOC major (chỉ để thu hẹp), rồi chọn nghề trong nhóm.
 
 ## 7. Vận hành

@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 
-from sqlalchemy import and_, exists, func, or_, select, true
+from sqlalchemy import and_, exists, func, or_, select, true, union_all
 from sqlalchemy.orm import Session
 
 from app.core.errors import NotFound
@@ -129,13 +129,20 @@ def options(db: Session) -> dict:
     it = Counter(x for i in rows for x in split_list(i))
     cip_cols = (M.CipProgram.code, M.CipProgram.title, M.CipProgram.series_code, M.CipProgram.series_title,
                 M.CipProgram.family_code, M.CipProgram.family_title)
+    # mọi lựa chọn đều được đếm: ngành / nghề chính (learner_profiles) + bổ sung (learner_profile_extras)
+    cip_sel = union_all(select(M.LearnerProfile.field_cip_code.label("code")),
+                        select(M.LearnerProfileExtra.cip_code.label("code")).where(M.LearnerProfileExtra.kind == "field")
+                        ).subquery()
+    onet_sel = union_all(select(M.LearnerProfile.career_onet_code.label("code")),
+                         select(M.LearnerProfileExtra.onet_code.label("code")).where(M.LearnerProfileExtra.kind == "career")
+                         ).subquery()
     fos = db.execute(select(*cip_cols, func.count().label("count"))
-                     .join(M.LearnerProfile, M.LearnerProfile.field_cip_code == M.CipProgram.code)
-                     .group_by(*cip_cols).order_by(func.count().desc()).limit(40)).all()
+                     .join(cip_sel, cip_sel.c.code == M.CipProgram.code)
+                     .group_by(*cip_cols).order_by(func.count().desc(), M.CipProgram.code).limit(40)).all()
     cg = db.execute(select(M.OnetOccupation.code, M.OnetOccupation.title, M.OnetOccupation.soc_major, func.count())
-                    .join(M.LearnerProfile, M.LearnerProfile.career_onet_code == M.OnetOccupation.code)
+                    .join(onet_sel, onet_sel.c.code == M.OnetOccupation.code)
                     .group_by(M.OnetOccupation.code, M.OnetOccupation.title, M.OnetOccupation.soc_major)
-                    .order_by(func.count().desc()).limit(40)).all()
+                    .order_by(func.count().desc(), M.OnetOccupation.code).limit(40)).all()
     return {
         "interests": sorted(set(cats) | set(doms) | {x for x, _ in it.most_common(60)}),
         "fields_of_study": [r.title for r in fos],

@@ -69,6 +69,22 @@ class PasswordChangeIn(BaseModel):
 
 
 # ---------------------------------------------------------------- profile
+class FieldChoiceIn(BaseModel):
+    """Một ngành đã chọn: mã CIP 2020 (ưu tiên) hoặc chữ khớp tất định một mã."""
+    code: str | None = Field(default=None, pattern=r"^\d{2}\.\d{4}$")
+    text: str | None = Field(default=None, max_length=255)
+    input: str | None = Field(default=None, max_length=255)      # chữ người học gõ trước khi chọn
+    match: str | None = Field(default=None, max_length=20)       # lexical | semantic | browse (gợi ý của client)
+
+
+class CareerChoiceIn(BaseModel):
+    """Một mục tiêu nghề đã chọn: mã O*NET-SOC 2019 (ưu tiên) hoặc chữ khớp tất định một nghề."""
+    code: str | None = Field(default=None, pattern=r"^\d{2}-\d{4}\.\d{2}$")
+    text: str | None = Field(default=None, max_length=255)
+    input: str | None = Field(default=None, max_length=255)
+    match: str | None = Field(default=None, max_length=20)
+
+
 class ProfileIn(BaseModel):
     """Ngành / mục tiêu nghề bị ràng buộc theo danh mục (docs/TAXONOMY.md):
     - gửi mã đã chọn: field_cip_code (CIP 2020, dạng 11.0701, mã chọn được), career_onet_code (O*NET-SOC 2019) hoặc chỉ
@@ -76,7 +92,13 @@ class ProfileIn(BaseModel):
     - chỉ gửi chữ (field_of_study / career_goal): chấp nhận khi khớp tất định (quy ước, trùng tên, bảng tra),
       ngược lại trả 422 `taxonomy_unresolved` kèm danh sách ứng viên;
     - field_of_study / career_goal luôn là tên chuẩn của mã (CHECK ck_profile_field_coded / ck_profile_career_coded).
+
+    Nhiều ngành / nhiều nghề (từ 23/12/2026): gửi `fields` / `careers` = DANH SÁCH ĐẦY ĐỦ theo thứ tự (tối đa 5 mỗi
+    loại, phần tử đầu = ngành / nghề chính). Có `fields` thì các trường field_* đơn lẻ bị bỏ qua (tương tự `careers`);
+    không gửi (null) thì các trường đơn lẻ vẫn dùng như cũ và hồ sơ còn đúng một ngành / một nghề. `[]` = xóa hết.
     """
+    fields: list[FieldChoiceIn] | None = Field(default=None, max_length=5)
+    careers: list[CareerChoiceIn] | None = Field(default=None, max_length=5)
     field_of_study: str | None = Field(default=None, max_length=255)
     field_cip_code: str | None = Field(default=None, pattern=r"^\d{2}\.\d{4}$")
     field_input: str | None = Field(default=None, max_length=255)        # chữ người học gõ trước khi chọn
@@ -102,10 +124,12 @@ class ProfileIn(BaseModel):
 
 
 class ProfileOut(BaseModel):
-    field_of_study: str | None
+    field_of_study: str | None                 # ngành chính (lựa chọn thứ nhất)
+    fields_of_study: list[str]                 # mọi ngành đã chọn, theo thứ tự
     taxonomy: dict
     interests: list[str]
-    career_goal: str | None
+    career_goal: str | None                    # nghề chính (lựa chọn thứ nhất)
+    career_goals: list[str]                    # mọi mục tiêu nghề đã chọn, theo thứ tự
     knowledge: dict
     onboarding_completed: bool
     profile_text: str | None

@@ -160,6 +160,15 @@ class HybridContext:
     career_goal: str | None = None
     cache_key: str | None = None
     field_name: str | None = None          # tên ngành CIP đã chọn – chỉ để viết câu giải thích
+    profile_names: dict[str, str] = field(default_factory=dict)   # chunk (field, field_2, career…) → tên ngành / nghề
+
+    def variants(self, h: str) -> list[str]:
+        """Các chunk hồ sơ của trường h theo thứ tự lựa chọn: ["field", "field_2", …]; trường một giá trị → [h].
+        Chỉ chunk có văn bản. Nhiều ngành / nghề: mỗi ô hồ sơ lấy MAX theo khóa trên các chunk này (config.py)."""
+        if h not in C.MULTI_PROFILE_KEYS:
+            return [h] if self.profile_chunks.get(h) else []
+        ks = [k for k, t in self.profile_chunks.items() if t and C.variant_base(k)[0] == h]
+        return sorted(ks, key=lambda k: C.variant_base(k)[1])
 
 
 class HybridEngine:
@@ -253,9 +262,11 @@ class HybridEngine:
         rows = []
         qvec = None
         if fam == "lexical":
-            qm = B.vectorizer.transform([ctx.profile_chunks.get(h, "") for h in B.profile_keys]).tocsr()
-            qm.data[:] = 1
-            qvec = {h: qm.getrow(j) for j, h in enumerate(B.profile_keys)}
+            keys = [k for h in B.profile_keys for k in ctx.variants(h)]
+            if keys:
+                qm = B.vectorizer.transform([ctx.profile_chunks[k] for k in keys]).tocsr()
+                qm.data[:] = 1
+                qvec = {k: qm.getrow(j) for j, k in enumerate(keys)}
         for j, f in enumerate(feats):
             if f["side"] == "course":
                 if hidx:
@@ -266,14 +277,13 @@ class HybridEngine:
                     S = np.zeros((1, self.n), np.float32)
             else:
                 h, b = f["q"], f["d"]
-                if not ctx.profile_chunks.get(h):
-                    S = np.zeros((1, self.n), np.float32)
-                elif fam == "lexical":
-                    S = trung_tinh((qvec[h] @ B.D[b].T).toarray().astype(np.float32), B.HAS[b])
+                # một hoặc nhiều lựa chọn (ngành / nghề): điểm thô của từng lựa chọn, MAX theo khóa, rồi điền trung tính
+                if fam == "lexical":
+                    raws = [(qvec[k] @ B.D[b].T).toarray().astype(np.float32) for k in ctx.variants(h)]
                 else:
-                    v = ctx.profile_vecs.get(h)
-                    S = trung_tinh((v[None] @ B.E[b].T).astype(np.float32), B.HAS[b]) if v is not None \
-                        else np.zeros((1, self.n), np.float32)
+                    raws = [(ctx.profile_vecs[k][None] @ B.E[b].T).astype(np.float32)
+                            for k in ctx.variants(h) if ctx.profile_vecs.get(k) is not None]
+                S = trung_tinh(np.max(np.stack(raws), 0), B.HAS[b]) if raws else np.zeros((1, self.n), np.float32)
             z = zt(S, seen)
             X[:, j] = z[0]
             rows.append((f, z[0], np.asarray(S[0], np.float32)))
@@ -465,11 +475,12 @@ class HybridEngine:
         """Trung bình cosine BGE-M3 giữa các chunk hồ sơ có mặt và 6 chunk của khóa (khóa thiếu chunk: trung_tinh)."""
         parts = []
         for h in self.B.profile_keys:
-            v = ctx.profile_vecs.get(h)
-            if v is None or not ctx.profile_chunks.get(h):
+            vs = [ctx.profile_vecs[k] for k in ctx.variants(h) if ctx.profile_vecs.get(k) is not None]
+            if not vs:
                 continue
+            V = np.stack(vs)                                         # lựa chọn × 1024 – nhiều ngành / nghề: MAX
             for b in C.COURSE_KEYS:
-                parts.append(trung_tinh((v[None] @ self.B.E[b].T).astype(np.float32), self.B.HAS[b])[0])
+                parts.append(trung_tinh((V @ self.B.E[b].T).max(0, keepdims=True).astype(np.float32), self.B.HAS[b])[0])
         return np.mean(parts, 0) if parts else None
 
     # ================================================================== giải thích
@@ -483,11 +494,14 @@ class HybridEngine:
             if cj.series and cj.series_order:
                 series_done[cj.series] = max(series_done.get(cj.series, 0), cj.series_order)
         career = None
-        v = ctx.profile_vecs.get("career")
-        if v is not None and ctx.profile_chunks.get("career"):
+        has = np.stack([self.B.HAS[b] for b in ("skills", "learn", "description")])
+        for k in ctx.variants("career"):                 # nhiều mục tiêu nghề: mức khớp của nghề hợp nhất
+            v = ctx.profile_vecs.get(k)
+            if v is None:
+                continue
             parts = [self.B.E[b] @ v for b in ("skills", "learn", "description")]
-            has = np.stack([self.B.HAS[b] for b in ("skills", "learn", "description")])
-            career = np.nan_to_num(np.nanmean(np.where(has, np.stack(parts), np.nan).astype(np.float64), 0), nan=0.0)
+            c_k = np.nan_to_num(np.nanmean(np.where(has, np.stack(parts), np.nan).astype(np.float64), 0), nan=0.0)
+            career = c_k if career is None else np.maximum(career, c_k)
         comps = C.MODES[mode]["components"]
         # SHAP của XGBoost cho các khóa cần giải thích (một lần / họ)
         shap = {}
@@ -514,30 +528,42 @@ class HybridEngine:
                                "co_learners": int(co[r, c_]), "from_learners": int(self.cat[hcf[r]].learners)}
         # Hồ sơ × khóa (BGE-M3): với mỗi chunk hồ sơ, chunk khóa gần nhất và cosine của nó – cho câu "ngành / nghề / sở
         # thích liên quan thế nào tới khóa này"
+        # Nhiều ngành / nghề: lấy cặp (lựa chọn, chunk khóa) gần nhất; phần tử thứ 3 = chỉ số lựa chọn trong variants(h)
         prof_best = {}
         for h in self.B.profile_keys:
-            v = ctx.profile_vecs.get(h)
-            if v is None or not ctx.profile_chunks.get(h):
+            ks = [k for k in ctx.variants(h) if ctx.profile_vecs.get(k) is not None]
+            if not ks:
                 continue
-            S = np.stack([np.where(self.B.HAS[b], self.B.E[b] @ v, -np.inf) for b in C.COURSE_KEYS]).astype(np.float32)
-            prof_best[h] = (S.max(0), S.argmax(0))
+            S = np.stack([np.stack([np.where(self.B.HAS[b], self.B.E[b] @ ctx.profile_vecs[k], -np.inf)
+                                    for b in C.COURSE_KEYS]) for k in ks]).astype(np.float32)   # lựa chọn × chunk × khóa
+            prof_best[h] = self._best_over(S, ks)
         # Chế độ Lexical: mức khớp TỪ KHÓA của từng chunk hồ sơ với khóa – cùng cách engine tính ô hồ sơ BM25 (vector
         # truy vấn nhị phân × trọng số BM25 của chunk khóa), lấy chunk khóa khớp nhất
         prof_best_lex = {}
         if mode == "lexical":
             for h in self.B.profile_keys:
-                q_text = ctx.profile_chunks.get(h)
-                if not q_text:
+                ks = ctx.variants(h)
+                if not ks:
                     continue
-                q = self.B.vectorizer.transform([q_text]).tocsr()
-                q.data[:] = 1
-                S = np.stack([np.where(self.B.HAS[b], (q @ self.B.D[b].T).toarray()[0], -np.inf)
-                              for b in C.COURSE_KEYS]).astype(np.float32)
-                prof_best_lex[h] = (S.max(0), S.argmax(0))
+                S = []
+                for k in ks:
+                    q = self.B.vectorizer.transform([ctx.profile_chunks[k]]).tocsr()
+                    q.data[:] = 1
+                    S.append(np.stack([np.where(self.B.HAS[b], (q @ self.B.D[b].T).toarray()[0], -np.inf)
+                                       for b in C.COURSE_KEYS]))
+                prof_best_lex[h] = self._best_over(np.stack(S).astype(np.float32), ks)
         return {"mode": mode, "prof_best": prof_best, "prof_best_lex": prof_best_lex,
                 "hist": set(X["hidx"]), "_ctx": ctx, "covered": covered, "series_done": series_done,
                 "interests": {_tag(x) for x in ctx.interests if x.strip()}, "career": career,
                 "profile": self.profile_similarity(ctx), "unseen": ~X["seen"][0], "shap": shap, "ncf_near": ncf_near}
+
+    @staticmethod
+    def _best_over(S: np.ndarray, keys: list[str]) -> tuple[np.ndarray, np.ndarray, list[str], np.ndarray]:
+        """S: lựa chọn × chunk khóa × khóa → (điểm tốt nhất, chunk khóa tốt nhất, keys, lựa chọn tốt nhất) theo khóa."""
+        by_choice = S.max(1)                                        # lựa chọn × khóa
+        best_choice = by_choice.argmax(0)
+        cols = np.arange(S.shape[2])
+        return by_choice.max(0), S[best_choice, :, cols].argmax(1), keys, best_choice
 
     def _ncf_item_vectors(self) -> np.ndarray:
         """Embedding khóa của NeuMF (GMF ‖ MLP), chuẩn hóa L2 – tính một lần cho phiên bản đang phục vụ."""
@@ -631,16 +657,32 @@ class HybridEngine:
                 mask[j] = False
                 ev.update({"cosine": round(val, 3), "top_percent": self._top_percent(Gh[t], i, mask)})
         else:
-            h = f["q"]
-            ev["profile_text"] = ctx.profile_chunks.get(h, "")[:180]
+            k = self._best_variant(fam, f["q"], b, i, ctx)       # ngành / nghề khớp nhất với khóa i (nếu chọn nhiều)
+            ev.update({"profile_text": ctx.profile_chunks.get(k, "")[:180], "profile_variant": k,
+                       "profile_name": ctx.profile_names.get(k)})
             if fam == "lexical":
-                q = self.B.vectorizer.transform([ctx.profile_chunks.get(h, "")]).tocsr()
-                ev.update({"bm25": round(raw_i, 2), "terms": self.shared_terms(q, b, i, q_text=ctx.profile_chunks.get(h, ""))})
+                q = self.B.vectorizer.transform([ctx.profile_chunks.get(k, "")]).tocsr()
+                ev.update({"bm25": round(raw_i, 2), "terms": self.shared_terms(q, b, i, q_text=ctx.profile_chunks.get(k, ""))})
             else:
                 ev["cosine"] = round(raw_i, 3)
-                if h in ctx.profile_vecs:
-                    ev["top_percent"] = self._top_percent(self.B.E[b] @ ctx.profile_vecs[h], i, self.B.HAS[b])
+                if k in ctx.profile_vecs:
+                    ev["top_percent"] = self._top_percent(self.B.E[b] @ ctx.profile_vecs[k], i, self.B.HAS[b])
         return ev
+
+    def _best_variant(self, fam: str, h: str, b: str, i: int, ctx: HybridContext) -> str:
+        """Chunk hồ sơ (trong các lựa chọn của trường h) có điểm thô cao nhất với chunk b của khóa i – cùng phép MAX
+        của ô hồ sơ trong _cells. Một lựa chọn → chính nó."""
+        ks = ctx.variants(h)
+        if len(ks) <= 1:
+            return ks[0] if ks else h
+        if fam == "lexical":
+            q = self.B.vectorizer.transform([ctx.profile_chunks[k] for k in ks]).tocsr()
+            q.data[:] = 1
+            sc = (q @ self.B.D[b][i].T).toarray().ravel()
+        else:
+            sc = np.array([float(self.B.E[b][i] @ ctx.profile_vecs[k]) if ctx.profile_vecs.get(k) is not None
+                           else -np.inf for k in ks])
+        return ks[int(np.argmax(sc))]
 
     def _family_evidence(self, fam: str, i: int, X: dict, ec: dict, n: int = 2) -> list[dict]:
         """Các ô có SHAP dương lớn nhất cho khóa i (đóng góp thật của ô vào điểm XGBoost), bỏ ô không trình bày được."""
@@ -798,7 +840,8 @@ class HybridEngine:
         return rank, n, beat
 
     def _profile_terms(self, h: str, i: int, ctx: HybridContext, n: int = 4) -> list[str]:
-        """Từ khóa chung (BM25) giữa chunk hồ sơ h và các chunk văn bản của khóa i."""
+        """Từ khóa chung (BM25) giữa chunk hồ sơ h (khóa chunk, có thể là lựa chọn "field_2"…) và các chunk văn bản
+        của khóa i."""
         q_text = ctx.profile_chunks.get(h, "")
         q = self.B.vectorizer.transform([q_text]).tocsr()
         out: list[str] = []
@@ -822,12 +865,21 @@ class HybridEngine:
         ctx = ec["_ctx"]
         lex, sem = self._uses(ec, "lexical"), self._uses(ec, "semantic")
         lab = self.WHY_PROFILE_LABEL[h]
-        name = {"field": ctx.field_name, "career": ctx.career_goal,
-                "interests": ", ".join(ctx.interests)}.get(h) or ctx.profile_chunks.get(h, "")[:60]
-        what = {"field": f"Ngành học “{name}”", "career": f"Mục tiêu nghề “{name}” (mô tả nghề O*NET)",
+        pl = ec.get("prof_best_lex", {}).get(h) if lex and not sem else None
+        pb = ec["prof_best"].get(h) if sem else None
+        # nhiều ngành / nghề: câu nêu lựa chọn khớp nhất với khóa này (cùng phép MAX của ô hồ sơ)
+        ks = ctx.variants(h)
+        src = pb if pb is not None else pl
+        k = src[2][int(src[3][i])] if src is not None else (ks[0] if ks else h)
+        name = (ctx.profile_names.get(k) or {"field": ctx.field_name, "career": ctx.career_goal,
+                                              "interests": ", ".join(ctx.interests)}.get(h)
+                or ctx.profile_chunks.get(k, "")[:60])
+        kind_n = {"field": "ngành", "career": "mục tiêu nghề"}.get(h)
+        among = f" – khớp nhất trong {len(ks)} {kind_n} bạn chọn" if kind_n and len(ks) > 1 else ""
+        what = {"field": f"Ngành học “{name}”{among}", "career": f"Mục tiêu nghề “{name}” (mô tả nghề O*NET){among}",
                 "interests": f"Sở thích “{name}”"}[h]
         parts = []
-        ev: dict = {"profile_chunk": h, "name": name}
+        ev: dict = {"profile_chunk": h, "profile_variant": k, "name": name, "n_choices": len(ks)}
         if h == "interests" and lex:          # khớp chữ của sở thích với chủ đề khóa – bằng chứng kiểu từ khóa
             tags = {_tag(x): x for x in self.cat[i].domains + self.cat[i].subdomains}
             hit = [x for n_, x in tags.items() if n_ in ec["interests"]]
@@ -835,9 +887,8 @@ class HybridEngine:
                 parts.append(f"trùng chủ đề của khóa ({', '.join(hit)})")
                 ev["matched_tags"] = hit
         who = {"field": "ngành của bạn", "career": "mục tiêu nghề của bạn", "interests": "sở thích của bạn"}[h]
-        pl = ec.get("prof_best_lex", {}).get(h) if lex and not sem else None
         if pl is not None and np.isfinite(pl[0][i]):
-            best, arg = pl
+            best, arg = pl[0], pl[1]
             b = C.COURSE_KEYS[int(arg[i])]
             where = "tên khóa" if b == "title" else f"{C.LABEL_VI[b]} của khóa"
             if best[i] > 0:
@@ -849,9 +900,8 @@ class HybridEngine:
             else:
                 parts.append(f"không có từ khóa chung với {who} (điểm BM25 0)")
                 ev.update({"bm25": 0.0})
-        pb = ec["prof_best"].get(h) if sem else None
         if pb is not None and np.isfinite(pb[0][i]):
-            best, arg = pb
+            best, arg = pb[0], pb[1]
             mask = ec["unseen"] & np.isfinite(best)
             rank, n, beat = self._standing(best, i, mask)
             b = C.COURSE_KEYS[int(arg[i])]
@@ -859,7 +909,7 @@ class HybridEngine:
             parts.append(f"{self._strength(beat)} – {where} gần {who} hơn {beat}% số khóa chưa học "
                          f"(hạng {self._vn(rank)}/{self._vn(n)}, cosine BGE-M3 {best[i]:.2f})")
             ev.update({"cosine": round(float(best[i]), 3), "rank": rank, "n": n, "beat_percent": beat, "doc_chunk": b})
-        terms = self._profile_terms(h, i, ctx) if lex else []
+        terms = self._profile_terms(k, i, ctx) if lex else []
         if terms:
             parts.append(f"từ khóa chung: {', '.join(terms)}")
             ev["terms"] = terms

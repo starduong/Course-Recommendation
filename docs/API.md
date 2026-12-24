@@ -200,13 +200,24 @@ Ví dụ thật, rút gọn: người học `users.id = 1068`.
 - `completeness` tính trên 4 mục: Field of Study, Interests, Career Goal, Completed Courses.
 - `profile_text`, `has_vector`, `vector_*` tính khi đọc, không lưu.
 
-**`PUT /api/me/profile`** nhận:
+**`PUT /api/me/profile`** nhận (từ 23/12/2026: nhiều ngành / nhiều mục tiêu nghề, tối đa 5 mỗi loại):
+
+```jsonc
+{ "fields":  [{ "code": "30.7001", "input": "data science", "match": "lexical" }, { "code": "11.0701" }],
+  "careers": [{ "code": "15-2051.00", "input": "data scientist", "match": "semantic" }, { "code": "15-1252.00" }],
+  "interests": ["Data Analysis", "Business Essentials"], "onboarding_completed": true }
+```
+
+- `fields` / `careers` là **danh sách đầy đủ**, thay cả danh sách đang lưu; phần tử đầu là ngành / nghề chính, `[]` xóa hết, mã trùng bị bỏ. Phần tử có thể chỉ gửi `text` (chữ khớp tất định).
+- Không gửi `fields` / `careers` thì dùng dạng cũ, một giá trị:
 
 ```jsonc
 { "field_cip_code": "30.7001", "field_input": "data science", "field_match": "lexical",
   "career_onet_code": "15-2051.00", "career_soc_major": null, "career_input": "data scientist", "career_match": "semantic",
   "interests": ["Data Analysis", "Business Essentials"], "onboarding_completed": true }
 ```
+
+- Response có thêm `fields_of_study`, `career_goals` (mọi lựa chọn), `taxonomy.fields`, `taxonomy.careers`, `taxonomy.max_choices`.
 
 - Ngành và nghề **ràng buộc theo danh mục**. Gửi mã thì máy chủ tự đặt `field_of_study` / `career_goal` bằng tên chuẩn.
 - Chỉ gửi chữ (`field_of_study`, `career_goal`) thì chữ phải khớp tất định; nếu không, trả `422 taxonomy_unresolved` kèm `details.candidates`.

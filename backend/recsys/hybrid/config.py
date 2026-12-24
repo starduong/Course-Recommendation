@@ -42,8 +42,37 @@ PROFILE_KEYS = tuple(k for k, _, _ in PROFILE_CHUNKS)
 # khóa chunk hồ sơ của các phiên bản mô hình cũ (để nạp / giải thích được khi quay lại phiên bản trước)
 LEGACY_PROFILE_CHUNKS = {"career_desc": ("Mô tả nghề (O*NET)", "mô tả nghề O*NET")}
 
-LABEL = {k: lab for k, lab, _ in COURSE_CHUNKS + PROFILE_CHUNKS} | {k: v[0] for k, v in LEGACY_PROFILE_CHUNKS.items()}
-LABEL_VI = {k: vi for k, _, vi in COURSE_CHUNKS + PROFILE_CHUNKS} | {k: v[1] for k, v in LEGACY_PROFILE_CHUNKS.items()}
+# ---- nhiều ngành / nhiều mục tiêu nghề (yêu cầu 23/12/2026)
+# Người học chọn tối đa MAX_PROFILE_CHOICES ngành và chừng ấy nghề. Lựa chọn thứ nhất giữ khóa chunk gốc ("field",
+# "career"); lựa chọn thứ k ≥ 2 là chunk "field_k" / "career_k" (cùng loại văn bản: định nghĩa CIP / mô tả nghề O*NET).
+# Mô hình (XGBoost 54 ô) học với MỘT ngành và MỘT nghề mỗi người, nên mỗi ô hồ sơ của nhóm nhiều lựa chọn lấy MAX theo
+# từng khóa trên các lựa chọn (khóa hợp với bất kỳ ngành / nghề nào đã chọn đều được điểm của lựa chọn hợp nhất), rồi mới
+# điền trung tính và chuẩn hóa z như cũ. Chỉ một lựa chọn → đúng phép tính cũ (kết quả không đổi).
+MULTI_PROFILE_KEYS = ("field", "career")
+MAX_PROFILE_CHOICES = 5
+
+
+def variant_key(base: str, position: int) -> str:
+    """Khóa chunk của lựa chọn thứ `position` (1 = khóa gốc)."""
+    return base if position == 1 else f"{base}_{position}"
+
+
+def variant_base(key: str) -> tuple[str, int]:
+    """'career_3' → ('career', 3); 'field' → ('field', 1); khóa khác (interests, career_desc…) → (key, 1)."""
+    head, _, tail = key.rpartition("_")
+    if head in MULTI_PROFILE_KEYS and tail.isdigit() and 2 <= int(tail) <= MAX_PROFILE_CHOICES:
+        return head, int(tail)
+    return key, 1
+
+
+PROFILE_VARIANT_KEYS = tuple(variant_key(h, n) for h in MULTI_PROFILE_KEYS for n in range(2, MAX_PROFILE_CHOICES + 1))
+_VARIANT_LABEL = {variant_key(h, n): (f"{lab} {n}", f"{vi} thứ {n}") for h, lab, vi in PROFILE_CHUNKS
+                  if h in MULTI_PROFILE_KEYS for n in range(2, MAX_PROFILE_CHOICES + 1)}
+
+LABEL = ({k: lab for k, lab, _ in COURSE_CHUNKS + PROFILE_CHUNKS} | {k: v[0] for k, v in LEGACY_PROFILE_CHUNKS.items()}
+         | {k: v[0] for k, v in _VARIANT_LABEL.items()})
+LABEL_VI = ({k: vi for k, _, vi in COURSE_CHUNKS + PROFILE_CHUNKS} | {k: v[1] for k, v in LEGACY_PROFILE_CHUNKS.items()}
+            | {k: v[1] for k, v in _VARIANT_LABEL.items()})
 
 # ---- từ vựng: BM25 trên chunk (ô 2: TOK_CH, GRID)
 TOK_CH = dict(stop_words="english", min_df=2, max_df=0.5, ngram_range=(1, 2))

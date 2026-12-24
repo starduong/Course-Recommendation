@@ -73,6 +73,9 @@ class LearnerProfile(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=NOW, onupdate=NOW)
 
     user: Mapped[User] = relationship(back_populates="profile")
+    # ngành / nghề thứ 2…5 (lựa chọn thứ nhất là các cột field_* / career_* ở trên)
+    extras: Mapped[list[LearnerProfileExtra]] = relationship(
+        cascade="all, delete-orphan", order_by=lambda: [LearnerProfileExtra.kind, LearnerProfileExtra.position])
     __table_args__ = (
         CheckConstraint("field_cip_code IS NULL OR field_cip_code ~ '^[0-9]{2}\\.[0-9]{4}$'", name="ck_profile_cip_format"),
         CheckConstraint("career_onet_code IS NULL OR career_soc_major = left(career_onet_code, 2) || '-0000'",
@@ -82,6 +85,36 @@ class LearnerProfile(Base):
         # mục tiêu nghề = 1 trong 1.016 nghề O*NET; nhóm SOC major chỉ là thứ bậc suy từ mã nghề, không chọn riêng
         CheckConstraint("career_goal IS NULL OR career_onet_code IS NOT NULL", name="ck_profile_career_onet"),
         CheckConstraint("career_soc_major IS NULL OR career_onet_code IS NOT NULL", name="ck_profile_major_from_onet"),
+    )
+
+
+PROFILE_EXTRA_KINDS = ("field", "career")
+MAX_PROFILE_CHOICES = 5          # = recsys.hybrid.config.MAX_PROFILE_CHOICES
+
+
+class LearnerProfileExtra(Base):
+    """Ngành / mục tiêu nghề BỔ SUNG (lựa chọn thứ 2…5) – từ 23/12/2026 người học chọn được nhiều ngành và nhiều nghề.
+
+    Lựa chọn thứ nhất (ngành chính / nghề chính) vẫn nằm ở learner_profiles (field_cip_code, career_onet_code) như mọi
+    tài khoản dataset (mỗi người một ngành, một nghề); bảng này chỉ giữ các lựa chọn thêm, theo đúng thứ tự người học
+    chọn. Mọi mã là khóa ngoại tới danh mục chuẩn (CIP 2020 / O*NET-SOC 2019); cùng một mã không lặp lại trong hồ sơ
+    (UNIQUE + kiểm tra trùng lựa chọn chính ở taxonomy_service.apply_choices). Chỉ ghi qua taxonomy_service."""
+    __tablename__ = "learner_profile_extras"
+    user_id: Mapped[int] = mapped_column(ForeignKey("learner_profiles.user_id", ondelete="CASCADE"), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(6), primary_key=True)            # field | career
+    position: Mapped[int] = mapped_column(SmallInteger, primary_key=True)     # 2…5 (1 = lựa chọn chính ở learner_profiles)
+    cip_code: Mapped[str | None] = mapped_column(ForeignKey("cip_programs.code"))
+    onet_code: Mapped[str | None] = mapped_column(ForeignKey("onet_occupations.code"))
+    input_text: Mapped[str | None] = mapped_column(String(255))      # chữ người học gõ trước khi chọn
+    match_method: Mapped[str | None] = mapped_column(String(20))     # như learner_profiles.field_match / career_match
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=NOW)
+    __table_args__ = (
+        CheckConstraint(_in("kind", PROFILE_EXTRA_KINDS), name="ck_profile_extra_kind"),
+        CheckConstraint(f"position BETWEEN 2 AND {MAX_PROFILE_CHOICES}", name="ck_profile_extra_position"),
+        CheckConstraint("(kind = 'field' AND cip_code IS NOT NULL AND onet_code IS NULL) OR "
+                        "(kind = 'career' AND onet_code IS NOT NULL AND cip_code IS NULL)", name="ck_profile_extra_code"),
+        UniqueConstraint("user_id", "cip_code", name="uq_profile_extra_cip"),
+        UniqueConstraint("user_id", "onet_code", name="uq_profile_extra_onet"),
     )
 
 
@@ -293,7 +326,9 @@ class RecommendationItem(Base):
 # của khóa học / hồ sơ là một CHUNK riêng (chỉ giữ giá trị), mã hóa riêng → so chunk × chunk (36 ô lịch sử + 18 ô hồ sơ),
 # ghép 54 ô bằng XGBoost LambdaMART.
 COURSE_CHUNK_KEYS = ("title", "skills", "learn", "prereq", "description", "syllabus")
-PROFILE_CHUNK_KEYS = ("field", "career", "interests")
+PROFILE_CHUNK_KEYS = ("field", "career", "interests",
+                      # ngành / nghề thứ 2…5 (learner_profile_extras) – recsys.hybrid.config.PROFILE_VARIANT_KEYS
+                      "field_2", "field_3", "field_4", "field_5", "career_2", "career_3", "career_4", "career_5")
 
 
 class EmbeddingModel(Base):

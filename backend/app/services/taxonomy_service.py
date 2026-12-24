@@ -485,73 +485,145 @@ def _bad(field: str, message: str, candidates: list | None = None) -> AppError:
     return AppError(422, "taxonomy_unresolved", message, {"field": field, "candidates": candidates or []})
 
 
-def apply_field(db: Session, p: M.LearnerProfile, code: str | None, text: str | None, raw_input: str | None,
-                hint: str | None) -> None:
-    """Gán ngành: ưu tiên mã người học đã chọn; chỉ có chữ → phải khớp tất định MỘT mục của danh mục, nếu không thì báo
-    lỗi kèm ứng viên. field_of_study luôn = tên CIP của mã (DB: CHECK ck_profile_field_coded)."""
-    ix = index(db)
-    code = (code or "").strip() or None
-    text = (text or "").strip() or None
-    raw_input = (raw_input or "").strip()[:255] or None
-    if code is None and text is None:
-        p.field_cip_code = p.field_of_study = p.field_input = p.field_match = None
-        return
-    if code is None:
-        if text == p.field_of_study and p.field_cip_code:
-            return                       # không sửa, đã thuộc danh mục → giữ nguyên
-        m = resolve_field(ix, text)
-        if m is None:
-            raise _bad("field_of_study", f"Ngành “{text}” không thuộc danh mục CIP 2020. Hãy chọn một ngành trong danh "
-                       "sách gợi ý (hoặc để trống).", search_fields(db, text, 8)["items"])
-        code, raw_input, hint = m.cip_code, raw_input or text, m.method
-    r = ix.cip.get(code)
-    if r is None:
-        raise _bad("field_cip_code", f"Mã {code} không có trong danh mục CIP 2020.")
-    if not r.selectable:
-        raise _bad("field_cip_code", f"Mã {code} ({r.title}) không được chọn: mã giữ chỗ hoặc đã dời / xóa ở CIP 2020.")
-    if code == p.field_cip_code and raw_input is None:
-        p.field_of_study = r.title       # không đổi mã → chỉ bảo đảm văn bản = tên CIP chuẩn
-        return
-    m = resolve_field(ix, raw_input) if raw_input else None
-    p.field_cip_code, p.field_of_study, p.field_input = code, r.title, raw_input
-    p.field_match = m.method if m and m.cip_code == code else (hint if hint in CLIENT_MATCH_HINTS | set(MATCH_LABELS) else "user_pick")
+@dataclass
+class Choice:
+    """Một ngành / nghề đã ra mã, chờ ghi vào hồ sơ."""
+    code: str
+    raw_input: str | None
+    hint: str | None
 
 
-def apply_career(db: Session, p: M.LearnerProfile, code: str | None, major: str | None, text: str | None,
-                 raw_input: str | None, hint: str | None) -> None:
-    ix = index(db)
-    code = (code or "").strip() or None
-    major = (major or "").strip() or None
-    text = (text or "").strip() or None
-    raw_input = (raw_input or "").strip()[:255] or None
-    if code is None and major is None and text is None:
-        p.career_onet_code = p.career_soc_major = p.career_goal = p.career_input = p.career_match = None
-        return
+MAX_CHOICES = M.MAX_PROFILE_CHOICES      # tối đa 5 ngành và 5 nghề mỗi hồ sơ
+_KIND_LABEL = {"field": "ngành", "career": "mục tiêu nghề"}
+
+
+def _existing(p: M.LearnerProfile, kind: str) -> list[tuple[str, str | None, str | None]]:
+    """Các lựa chọn đang lưu theo thứ tự: (mã, chữ đã gõ, cách ra mã). Thứ nhất ở learner_profiles, còn lại ở
+    learner_profile_extras."""
+    if kind == "field":
+        out = [(p.field_cip_code, p.field_input, p.field_match)] if p.field_cip_code else []
+        return out + [(e.cip_code, e.input_text, e.match_method) for e in p.extras if e.kind == "field"]
+    out = [(p.career_onet_code, p.career_input, p.career_match)] if p.career_onet_code else []
+    return out + [(e.onet_code, e.input_text, e.match_method) for e in p.extras if e.kind == "career"]
+
+
+def legacy_field_items(code: str | None, text: str | None, raw_input: str | None, hint: str | None) -> list[dict]:
+    """Các trường đơn lẻ cũ (field_cip_code / field_of_study) → danh sách 0 hoặc 1 lựa chọn."""
+    if not (code or "").strip() and not (text or "").strip():
+        return []
+    return [{"code": code, "text": text, "input": raw_input, "match": hint}]
+
+
+def legacy_career_items(db: Session, code: str | None, major: str | None, text: str | None, raw_input: str | None,
+                        hint: str | None) -> list[dict]:
+    """Như legacy_field_items cho mục tiêu nghề; giữ các kiểm tra nhóm SOC major của API cũ."""
+    code, major = (code or "").strip() or None, (major or "").strip() or None
     if code is None and major is not None:
         raise _bad("career_onet_code", "Mục tiêu nghề phải là 1 trong 1.016 nghề O*NET-SOC 2019; nhóm nghề lớn SOC "
                    "chỉ dùng để duyệt, không lưu riêng. Hãy chọn một nghề cụ thể.")
-    if code is None:
-        if text == p.career_goal and p.career_onet_code:
-            return                       # không sửa, đã thuộc danh mục → giữ nguyên
-        m = resolve_career(ix, text)
-        if m is None:
-            res = search_careers(db, text, 8)
-            raise _bad("career_goal", f"Mục tiêu “{text}” không thuộc danh mục O*NET-SOC 2019. Hãy chọn một nghề "
-                       "trong danh sách gợi ý (hoặc để trống).", res["items"])
-        code, raw_input, hint = m.onet_code, raw_input or text, m.method
-    r = ix.onet.get(code)
-    if r is None:
-        raise _bad("career_onet_code", f"Mã {code} không có trong O*NET-SOC 2019.")
-    if major is not None and major != r.soc_major:
-        raise _bad("career_soc_major", f"Nghề {code} thuộc nhóm {r.soc_major}, không phải {major}.")
-    if code == p.career_onet_code and raw_input is None:
-        p.career_soc_major, p.career_goal = r.soc_major, r.title   # không đổi mã → chỉ bảo đảm tên chuẩn
-        return
-    m = resolve_career(ix, raw_input) if raw_input else None
-    p.career_onet_code, p.career_soc_major, p.career_goal = code, r.soc_major, r.title
-    p.career_input = raw_input
-    p.career_match = m.method if m and m.onet_code == code else (
-        hint if hint in CLIENT_MATCH_HINTS | set(MATCH_LABELS) else "user_pick")
+    if code is not None and major is not None:
+        r = index(db).onet.get(code)
+        if r is not None and major != r.soc_major:
+            raise _bad("career_soc_major", f"Nghề {code} thuộc nhóm {r.soc_major}, không phải {major}.")
+    if code is None and not (text or "").strip():
+        return []
+    return [{"code": code, "text": text, "input": raw_input, "match": hint}]
+
+
+def resolve_choices(db: Session, p: M.LearnerProfile, kind: str, items: list[dict], err_field) -> list[Choice]:
+    """Danh sách lựa chọn người học gửi → mã chuẩn, theo thứ tự, bỏ phần tử rỗng và mã trùng. KHÔNG ghi gì: lỗi 422
+    (taxonomy_unresolved) nếu một phần tử không thuộc danh mục, để cả hồ sơ được giữ nguyên.
+
+    - có mã → phải thuộc danh mục (ngành: mã CIP chọn được; nghề: 1 trong 1.016 nghề O*NET);
+    - chỉ có chữ → trùng tên một lựa chọn đang lưu thì giữ nguyên; ngược lại phải khớp tất định đúng một mục;
+    - err_field(n, "code" | "text") → tên trường báo trong lỗi (API cũ: field_cip_code / field_of_study…)."""
+    ix = index(db)
+    field = kind == "field"
+    table = ix.cip if field else ix.onet
+    by_title = {table[c].title: c for c, _, _ in _existing(p, kind) if c in table}
+    out: list[Choice] = []
+    seen: set[str] = set()
+    for n, it in enumerate(items):
+        code = (it.get("code") or "").strip() or None
+        text = (it.get("text") or "").strip() or None
+        raw = (it.get("input") or "").strip()[:255] or None
+        hint = it.get("match")
+        if code is None and text is None:
+            continue
+        if code is None:
+            if text in by_title:                 # không sửa, đã thuộc danh mục → giữ nguyên
+                code = by_title[text]
+            else:
+                m = resolve_field(ix, text) if field else resolve_career(ix, text)
+                if m is None:
+                    if field:
+                        raise _bad(err_field(n, "text"), f"Ngành “{text}” không thuộc danh mục CIP 2020. Hãy chọn một "
+                                   "ngành trong danh sách gợi ý (hoặc để trống).", search_fields(db, text, 8)["items"])
+                    raise _bad(err_field(n, "text"), f"Mục tiêu “{text}” không thuộc danh mục O*NET-SOC 2019. Hãy chọn "
+                               "một nghề trong danh sách gợi ý (hoặc để trống).", search_careers(db, text, 8)["items"])
+                code, raw, hint = (m.cip_code if field else m.onet_code), raw or text, m.method
+        r = table.get(code)
+        if r is None:
+            raise _bad(err_field(n, "code"), f"Mã {code} không có trong danh mục {'CIP 2020' if field else 'O*NET-SOC 2019'}.")
+        if field and not r.selectable:
+            raise _bad(err_field(n, "code"), f"Mã {code} ({r.title}) không được chọn: mã giữ chỗ hoặc đã dời / xóa ở CIP 2020.")
+        if code in seen:
+            continue
+        seen.add(code)
+        out.append(Choice(code, raw, hint))
+    if len(out) > MAX_CHOICES:
+        raise _bad(err_field(MAX_CHOICES, "code"), f"Chỉ chọn tối đa {MAX_CHOICES} {_KIND_LABEL[kind]}.")
+    return out
+
+
+def write_choices(db: Session, p: M.LearnerProfile, kind: str, choices: list[Choice]) -> None:
+    """Ghi danh sách đã kiểm (resolve_choices): lựa chọn thứ nhất → cột của learner_profiles, các lựa chọn sau →
+    learner_profile_extras (vị trí 2…). Chữ hiển thị luôn là tên chuẩn của mã. Mã đã lưu mà người học không chọn lại
+    trong phiên (không gửi chữ đã gõ) giữ nguyên chữ đã gõ và cách ra mã cũ."""
+    ix = index(db)
+    field = kind == "field"
+    cur = {c: (inp, mm) for c, inp, mm in _existing(p, kind)}
+
+    def meta(ch: Choice) -> tuple[str | None, str]:
+        if ch.raw_input is None and ch.code in cur:
+            return cur[ch.code]
+        m = (resolve_field(ix, ch.raw_input) if field else resolve_career(ix, ch.raw_input)) if ch.raw_input else None
+        same = m is not None and (m.cip_code if field else m.onet_code) == ch.code
+        return ch.raw_input, (m.method if same else (ch.hint if ch.hint in CLIENT_MATCH_HINTS | set(MATCH_LABELS)
+                                                      else "user_pick"))
+
+    metas = [meta(c) for c in choices]
+    if field:
+        c0 = choices[0] if choices else None
+        p.field_cip_code = c0.code if c0 else None
+        p.field_of_study = ix.cip[c0.code].title if c0 else None
+        p.field_input, p.field_match = metas[0] if c0 else (None, None)
+    else:
+        c0 = choices[0] if choices else None
+        r = ix.onet[c0.code] if c0 else None
+        p.career_onet_code, p.career_soc_major, p.career_goal = (r.code, r.soc_major, r.title) if r else (None, None, None)
+        p.career_input, p.career_match = metas[0] if c0 else (None, None)
+    old = [e for e in p.extras if e.kind == kind]
+    new = [(pos, c.code, *mt) for pos, (c, mt) in enumerate(zip(choices[1:], metas[1:]), start=2)]
+    if [(e.position, e.cip_code if field else e.onet_code, e.input_text, e.match_method) for e in old] == new:
+        return                                   # bổ sung không đổi
+    for e in old:
+        p.extras.remove(e)
+    if old:
+        db.flush()                               # xóa trước khi thêm: (user, kind, position) và mã là duy nhất
+    for pos, code, inp, mm in new:
+        p.extras.append(M.LearnerProfileExtra(kind=kind, position=pos, cip_code=code if field else None,
+                                              onet_code=None if field else code, input_text=inp, match_method=mm))
+
+
+def choice_titles(p: M.LearnerProfile, db: Session) -> tuple[list[str], list[str]]:
+    """(tên các ngành, tên các mục tiêu nghề) đã chọn, theo thứ tự – tên chuẩn của mã."""
+    try:
+        ix = index(db)
+    except AppError:
+        return ([p.field_of_study] if p.field_of_study else []), ([p.career_goal] if p.career_goal else [])
+    return ([ix.cip[c].title for c, _, _ in _existing(p, "field") if c in ix.cip],
+            [ix.onet[c].title for c, _, _ in _existing(p, "career") if c in ix.onet])
 
 
 def profile_view(db: Session, p: M.LearnerProfile) -> dict:
@@ -573,4 +645,11 @@ def profile_view(db: Session, p: M.LearnerProfile) -> dict:
         "career_input": p.career_input, "career_match": p.career_match,
         "career_match_label": MATCH_LABELS.get(p.career_match or "", None),
         "career_state": career_state,
+        # mọi lựa chọn theo thứ tự (phần tử đầu = field_cip / career_onet ở trên) – giao diện chọn nhiều
+        "fields": [{"field": cip_out(ix, c), "input": inp, "match": mm, "match_label": MATCH_LABELS.get(mm or "", None)}
+                   for c, inp, mm in _existing(p, "field") if c in ix.cip],
+        "careers": [{"onet": onet_out(ix, c), "major": major_out(ix, ix.onet[c].soc_major), "input": inp, "match": mm,
+                     "match_label": MATCH_LABELS.get(mm or "", None)}
+                    for c, inp, mm in _existing(p, "career") if c in ix.onet],
+        "max_choices": MAX_CHOICES,
     }

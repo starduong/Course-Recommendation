@@ -6,7 +6,7 @@
 | Extension | pgvector 0.8.7: kiểu `vector`, `sparsevec`, `halfvec` |
 | Kết nối | SQLAlchemy 2 + psycopg 3 (`postgresql+psycopg://`) |
 | Nguồn lược đồ | `backend/app/db/models.py`. DDL đầy đủ được sinh ra ở [`database/schema.sql`](../database/schema.sql) bởi `python -m scripts.init_db` hoặc `migrate_db_optimize apply` |
-| Quy mô (21/12/2026) | **25 bảng, 439 MB**, một phiên bản mô hình đang hoạt động (`hybrid-lambda-20261220-213451`) |
+| Quy mô (21/12/2026) | **26 bảng** (từ 23/12/2026 thêm `learner_profile_extras`), **439 MB**, một phiên bản mô hình đang hoạt động (`hybrid-lambda-20261220-213451`) |
 
 **Quy ước kiểu dữ liệu:**
 
@@ -15,9 +15,46 @@
 - `JSONB` cho cấu hình, số liệu đánh giá, đóng góp điểm.
 - Vector dense dùng `vector`, vector thưa dùng `sparsevec`.
 
-## 1. Sơ đồ quan hệ
+## 1. Sơ đồ quan hệ (ERD)
 
-Có 4 nhóm bảng: **người học và hoạt động**, **khóa học**, **danh mục chuẩn**, **mô hình lai**.
+Có 26 bảng, chia 4 nhóm:
+
+- **người học và hoạt động**;
+- **khóa học**;
+- **danh mục chuẩn**;
+- **mô hình lai**.
+
+Hình 1.1 cho cái nhìn tổng quan. Hình 1.2–1.5 vẽ chi tiết từng nhóm, đủ mọi cột. Các sơ đồ được vẽ theo lược đồ thật của DB (đọc từ `information_schema` và `pg_constraint` ngày 23/12/2026). Danh sách cột kèm ý nghĩa và ví dụ ở mục 2.
+
+**Cách đọc sơ đồ**
+
+| Ký hiệu | Ý nghĩa |
+|---|---|
+| `PK` | Khóa chính. Nhiều cột cùng ghi `PK` là khóa chính ghép |
+| `FK` | Khóa ngoại, trỏ tới bảng ở đầu kia của đường nối |
+| `UK` | Duy nhất (UNIQUE). Ghi chú "UK cùng …" là ràng buộc duy nhất trên nhiều cột |
+| `\|\|` ở một đầu | Đúng một dòng |
+| `o\|` ở một đầu | Không hoặc một dòng (khóa ngoại cho phép NULL) |
+| `o{` ở một đầu | Không, một hoặc nhiều dòng |
+| `\|{` ở một đầu | Một hoặc nhiều dòng |
+| Bảng chỉ có 1–2 cột, ghi "chi tiết ở Hình …" | Bảng thuộc nhóm khác, chỉ vẽ cột khóa để thấy liên kết |
+
+Kiểu dữ liệu ghi theo PostgreSQL:
+
+- `varchar(n)`: chuỗi tối đa n ký tự;
+- `float8`: số thực 8 byte;
+- `vector(1024)`: vector 1.024 chiều của pgvector. Riêng `vector` không ghi số chiều là cột chấp nhận nhiều mô hình, số chiều do trigger kiểm;
+- `sparsevec`: vector thưa;
+- `halfvec`: vector số thực nửa độ chính xác.
+
+### 1.1 Tổng quan
+
+![Hình 1.1. Tổng quan quan hệ giữa 26 bảng](images/erd_0_tong_quan.png)
+
+*Hình 1.1. Tổng quan quan hệ giữa 26 bảng (không vẽ cột).*
+
+<details>
+<summary>Mã nguồn sơ đồ (Mermaid)</summary>
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "fontSize": "13px", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "lineColor": "#64748B", "textColor": "#0F172A", "tertiaryColor": "#FFFFFF", "relationLabelBackground": "#FFFFFF", "relationLabelColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "attributeBackgroundColorOdd": "#FFFFFF", "attributeBackgroundColorEven": "#F1F5F9"}, "themeCSS": "& { background-color: #FFFFFF !important; border: 1px solid #CBD5E1; border-radius: 6px; } .labelBkg { background-color: #FFFFFF !important; } .relationshipLabelBox { opacity: 1 !important; }"}}%%
@@ -28,7 +65,7 @@ erDiagram
   users ||--o{ activity_logs : ""
   users ||--o{ recommendation_runs : ""
   recommendation_runs ||--o{ recommendation_items : ""
-  users ||--o{ learner_profile_chunks : "≤ 3 chunk"
+  users ||--o{ learner_profile_chunks : "≤ 11 chunk"
   learner_profile_chunks ||--o{ learner_profile_chunk_embeddings : "vector / mô hình"
   courses ||--o{ interactions : ""
   courses ||--o{ saved_courses : ""
@@ -47,9 +84,436 @@ erDiagram
   rec_model_versions ||--o{ fusion_weights : "54 ô × 2 họ"
   learner_profiles }o--o| cip_programs : "field_cip_code"
   learner_profiles }o--o| onet_occupations : "career_onet_code"
+  learner_profiles ||--o{ learner_profile_extras : "ngành / nghề 2…5"
+  learner_profile_extras }o--o| cip_programs : "cip_code"
+  learner_profile_extras }o--o| onet_occupations : "onet_code"
   onet_occupations }o--|| soc_major_groups : ""
   onet_occupations ||--o{ onet_alt_titles : ""
 ```
+
+</details>
+
+### 1.2 Người học và hoạt động
+
+Bảng trung tâm là `users`. Mỗi người có tối đa 1 hồ sơ, nhiều lượt học, khóa đã lưu, nhật ký và lần gợi ý. Hồ sơ trỏ tới ba danh mục chuẩn: ngành CIP, nghề O\*NET và nhóm nghề SOC.
+
+Từ 23/12/2026 người học chọn được **tối đa 5 ngành và 5 mục tiêu nghề**. Lựa chọn thứ nhất (ngành / nghề chính) vẫn nằm ở `learner_profiles`; lựa chọn thứ 2…5 nằm ở `learner_profile_extras`. Nhờ vậy 78.512 hồ sơ của bộ dữ liệu (mỗi người một ngành, một nghề) không phải chuyển dữ liệu.
+
+![Hình 1.2. ERD nhóm người học và hoạt động](images/erd_1_nguoi_hoc.png)
+
+*Hình 1.2. ERD nhóm người học và hoạt động: 8 bảng, đủ cột.*
+
+<details>
+<summary>Mã nguồn sơ đồ (Mermaid)</summary>
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "fontSize": "13px", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "lineColor": "#64748B", "textColor": "#0F172A", "tertiaryColor": "#FFFFFF", "relationLabelBackground": "#FFFFFF", "relationLabelColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "attributeBackgroundColorOdd": "#FFFFFF", "attributeBackgroundColorEven": "#F1F5F9"}, "themeCSS": "& { background-color: #FFFFFF !important; border: 1px solid #CBD5E1; border-radius: 6px; } .labelBkg { background-color: #FFFFFF !important; } .relationshipLabelBox { opacity: 1 !important; }"}}%%
+erDiagram
+  users ||--o| learner_profiles : "1 hồ sơ"
+  users ||--o{ interactions : "lịch sử học"
+  users ||--o{ saved_courses : "đã lưu"
+  users |o--o{ activity_logs : ""
+  users ||--o{ recommendation_runs : "lần gợi ý"
+  recommendation_runs ||--|{ recommendation_items : "Top-K"
+  courses ||--o{ interactions : ""
+  courses ||--o{ saved_courses : ""
+  courses ||--o{ recommendation_items : ""
+  courses |o--o{ activity_logs : ""
+  cip_programs |o--o{ learner_profiles : "ngành"
+  onet_occupations |o--o{ learner_profiles : "nghề"
+  soc_major_groups |o--o{ learner_profiles : "nhóm nghề"
+  learner_profiles ||--o{ learner_profile_extras : "ngành / nghề 2…5"
+  cip_programs |o--o{ learner_profile_extras : ""
+  onet_occupations |o--o{ learner_profile_extras : ""
+  users {
+    int id PK "tự tăng"
+    varchar(255) email UK "email đăng nhập"
+    varchar(100) password_hash "băm bcrypt"
+    varchar(150) full_name
+    varchar(10) role "user | admin"
+    bool is_active "false = khóa tài khoản"
+    bool is_dataset_user "true = người học của bộ dữ liệu"
+    bigint dataset_user_id "userId gốc"
+    timestamp created_at
+    timestamp last_login_at
+  }
+  learner_profiles {
+    int user_id PK, FK "users.id"
+    varchar(7) field_cip_code FK "mã CIP 2020"
+    varchar(255) field_of_study "tên ngành của mã"
+    varchar(255) field_input "chữ đã gõ"
+    varchar(20) field_match "cách ra mã"
+    varchar(10) career_onet_code FK "mã O*NET-SOC"
+    varchar(255) career_goal "tên nghề của mã"
+    varchar(7) career_soc_major FK "nhóm SOC, suy từ mã nghề"
+    varchar(255) career_input "chữ đã gõ"
+    varchar(20) career_match "cách ra mã"
+    varchar(1000) interests "a; b; c"
+    bool onboarding_completed
+    timestamp updated_at
+  }
+  learner_profile_extras {
+    int user_id PK, FK "learner_profiles.user_id"
+    varchar(6) kind PK "field | career"
+    smallint position PK "2..5"
+    varchar(7) cip_code FK "UK cùng user_id"
+    varchar(10) onet_code FK "UK cùng user_id"
+    varchar(255) input_text "chữ đã gõ"
+    varchar(20) match_method "cách ra mã"
+    timestamp created_at
+  }
+  interactions {
+    int id PK "phá hòa thứ tự cùng ngày"
+    int user_id FK "UK cùng course_id"
+    int course_id FK "không cascade"
+    varchar(12) status "completed | not_learned"
+    int rating "0-5, NULL"
+    date interaction_date "ngày học"
+    varchar(10) source "dataset | web"
+    varchar(5) dataset_split "train | val | test | cf | NULL"
+    timestamp created_at
+    timestamp updated_at
+  }
+  saved_courses {
+    int user_id PK, FK
+    int course_id PK, FK
+    timestamp created_at
+  }
+  activity_logs {
+    bigint id PK
+    int user_id FK "NULL được"
+    varchar(30) event_type "login, recommend, complete..."
+    int course_id FK "NULL được"
+    varchar(1000) detail
+    timestamp created_at
+  }
+  recommendation_runs {
+    bigint id PK
+    int user_id FK
+    varchar(30) preset "chế độ: hybrid, markov..."
+    jsonb weights "trọng số thành phần"
+    int n_history "số khóa đã học"
+    int n_candidates "số ứng viên"
+    bool has_profile_vector
+    bool ncf_available
+    float8 latency_ms
+    varchar(60) artifact_version "phiên bản mô hình"
+    timestamp created_at
+  }
+  recommendation_items {
+    bigint run_id PK, FK
+    int rank PK "1..K"
+    int course_id FK
+    float8 score "điểm hybrid"
+    jsonb components "trọng số x z"
+  }
+  courses {
+    int id PK "chi tiết ở Hình 1.3"
+  }
+  cip_programs {
+    varchar(7) code PK "chi tiết ở Hình 1.4"
+  }
+  onet_occupations {
+    varchar(10) code PK "chi tiết ở Hình 1.4"
+  }
+  soc_major_groups {
+    varchar(7) code PK "chi tiết ở Hình 1.4"
+  }
+```
+
+</details>
+
+### 1.3 Khóa học
+
+`courses` có 33 cột, chia theo vai trò:
+
+| Vai trò | Cột |
+|---|---|
+| Định danh | `id`, `course_key`, `vector_index`, `slug` |
+| Văn bản dựng 6 chunk | `title`, `skills_text`, `learning_objectives`, `required_skills_text`, `description`, `content` |
+| Luật chuỗi và tiên quyết | `series`, `series_order`, `prerequisite_*` |
+| Thông tin hiển thị | các cột còn lại |
+
+Kỹ năng và lĩnh vực được tách ra bảng riêng để lọc nhanh.
+
+![Hình 1.3. ERD nhóm khóa học](images/erd_2_khoa_hoc.png)
+
+*Hình 1.3. ERD nhóm khóa học: 4 bảng, đủ cột.*
+
+<details>
+<summary>Mã nguồn sơ đồ (Mermaid)</summary>
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "fontSize": "13px", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "lineColor": "#64748B", "textColor": "#0F172A", "tertiaryColor": "#FFFFFF", "relationLabelBackground": "#FFFFFF", "relationLabelColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "attributeBackgroundColorOdd": "#FFFFFF", "attributeBackgroundColorEven": "#F1F5F9"}, "themeCSS": "& { background-color: #FFFFFF !important; border: 1px solid #CBD5E1; border-radius: 6px; } .labelBkg { background-color: #FFFFFF !important; } .relationshipLabelBox { opacity: 1 !important; }"}}%%
+erDiagram
+  courses ||--o{ course_skills : "kỹ năng"
+  skills ||--o{ course_skills : ""
+  courses ||--o{ course_categories : "lĩnh vực"
+  courses ||--o{ course_chunks : "tối đa 6 chunk"
+  courses ||--o{ interactions : "lượt học"
+  courses {
+    int id PK "tự tăng"
+    varchar(40) course_key UK "courseId gốc"
+    int vector_index UK "hàng trong ma trận mô hình"
+    varchar(200) slug UK "đường dẫn web"
+    varchar(300) title
+    text description "mô tả"
+    text content "giáo trình"
+    int n_modules
+    int n_lessons
+    text learning_objectives "mục tiêu học"
+    text skills_text "kỹ năng đạt được, a; b"
+    text required_skills_text "yêu cầu đầu vào, a; b"
+    text recommended_background
+    text prerequisite_raw "câu tiên quyết gốc"
+    varchar(30) prerequisite_source "nguồn của yêu cầu"
+    varchar(20) level "BEGINNER...ADVANCED, MIXED"
+    varchar(10) language "en"
+    varchar(300) domain "lĩnh vực, a; b"
+    varchar(300) subdomain
+    varchar(300) specialization
+    varchar(300) series "tên chuỗi"
+    int series_order "thứ tự trong chuỗi"
+    varchar(300) partner "trường / đối tác"
+    varchar(1000) instructors
+    float8 duration_hours
+    float8 rating "điểm sao trên nền tảng"
+    int rating_count
+    int review_count
+    int enrollment_count "số đăng ký trên nền tảng"
+    int learners_in_data "số cũ từ CSV, không hiển thị"
+    bool in_specialization
+    bool is_active "false = ẩn khóa"
+    timestamp created_at
+  }
+  skills {
+    int id PK
+    varchar(200) name UK "tên kỹ năng"
+  }
+  course_skills {
+    int course_id PK, FK
+    int skill_id PK, FK
+    varchar(10) kind PK "gained | required"
+  }
+  course_categories {
+    int course_id PK, FK
+    varchar(10) kind PK "domain | subdomain"
+    varchar(150) name PK "tên lĩnh vực"
+  }
+  course_chunks {
+    int id PK "chi tiết ở Hình 1.5"
+    int course_id FK
+  }
+  interactions {
+    int id PK "chi tiết ở Hình 1.2"
+    int course_id FK
+  }
+```
+
+</details>
+
+### 1.4 Danh mục chuẩn
+
+Đây là các danh mục quốc tế, chỉ đọc:
+
+- CIP 2020 (ngành);
+- SOC 2018 (nhóm nghề lớn);
+- O\*NET-SOC 2019 (nghề và chức danh thay thế).
+
+Ngoài ra có một bảng tra `taxonomy_aliases` để đổi chữ người học đã gõ thành mã.
+
+![Hình 1.4. ERD nhóm danh mục chuẩn](images/erd_3_danh_muc.png)
+
+*Hình 1.4. ERD nhóm danh mục chuẩn: 5 bảng, đủ cột.*
+
+<details>
+<summary>Mã nguồn sơ đồ (Mermaid)</summary>
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "fontSize": "13px", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "lineColor": "#64748B", "textColor": "#0F172A", "tertiaryColor": "#FFFFFF", "relationLabelBackground": "#FFFFFF", "relationLabelColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "attributeBackgroundColorOdd": "#FFFFFF", "attributeBackgroundColorEven": "#F1F5F9"}, "themeCSS": "& { background-color: #FFFFFF !important; border: 1px solid #CBD5E1; border-radius: 6px; } .labelBkg { background-color: #FFFFFF !important; } .relationshipLabelBox { opacity: 1 !important; }"}}%%
+erDiagram
+  soc_major_groups ||--o{ onet_occupations : "23 nhóm nghề lớn"
+  onet_occupations ||--o{ onet_alt_titles : "chức danh khác"
+  cip_programs |o--o{ learner_profiles : "field_cip_code"
+  onet_occupations |o--o{ learner_profiles : "career_onet_code"
+  soc_major_groups |o--o{ learner_profiles : "career_soc_major"
+  cip_programs |o--o{ taxonomy_aliases : "cip_code"
+  onet_occupations |o--o{ taxonomy_aliases : "onet_code"
+  soc_major_groups |o--o{ taxonomy_aliases : "soc_major"
+  cip_programs {
+    varchar(7) code PK "11.0701"
+    varchar(255) title "Computer Science"
+    text definition "văn bản chunk field"
+    varchar(5) series_code "11.07"
+    varchar(255) series_title
+    varchar(2) family_code "11"
+    varchar(255) family_title
+    varchar(30) action "New, Moved from..."
+    text cross_references
+    text examples
+    bool selectable "false = không chọn được"
+    vector(1024) vector "BGE-M3, tìm ngành gần nghĩa"
+  }
+  soc_major_groups {
+    varchar(7) code PK "15-0000"
+    varchar(255) name "Computer and Mathematical..."
+  }
+  onet_occupations {
+    varchar(10) code PK "15-2051.00"
+    varchar(255) title "Data Scientists"
+    text description "văn bản chunk career"
+    varchar(7) soc_detailed "15-2051"
+    varchar(7) soc_major FK "15-0000"
+    vector(1024) vector_doc "BGE-M3 tên + mô tả"
+    vector(1024) vector_title "BGE-M3 tên"
+  }
+  onet_alt_titles {
+    int id PK
+    varchar(10) onet_code FK "UK cùng title"
+    varchar(255) title "Analytics Consultant"
+    varchar(255) title_key "chữ đã chuẩn hóa để tra"
+    halfvec(1024) vector "tùy chọn, hiện NULL"
+  }
+  taxonomy_aliases {
+    int id PK
+    varchar(10) kind "field | career, UK cùng key"
+    varchar(255) key "chữ đã chuẩn hóa"
+    varchar(255) raw_example "chữ gốc ví dụ"
+    varchar(7) cip_code FK
+    varchar(10) onet_code FK
+    varchar(7) soc_major FK
+    varchar(20) method "quy_tac | notebook"
+    bool needs_review
+    int n_learners "số người dùng chữ này"
+  }
+  learner_profiles {
+    int user_id PK, FK "chi tiết ở Hình 1.2"
+    varchar(7) field_cip_code FK
+    varchar(10) career_onet_code FK
+    varchar(7) career_soc_major FK
+  }
+```
+
+</details>
+
+### 1.5 Mô hình lai
+
+Có hai trục:
+
+- **văn bản → vector**: `course_chunks` → `course_chunk_embeddings` / `course_chunk_lexical`, và `learner_profile_chunks` → `learner_profile_chunk_embeddings`;
+- **phiên bản mô hình**: `rec_model_versions` sở hữu từ điển BM25, trọng số BM25 của chunk và 108 dòng `fusion_weights`.
+
+`embedding_models` cho biết vector được tạo bằng mô hình nào.
+
+![Hình 1.5. ERD nhóm mô hình lai](images/erd_4_mo_hinh_lai.png)
+
+*Hình 1.5. ERD nhóm mô hình lai: 9 bảng, đủ cột. Giải thích sâu ở mục 5–6.*
+
+<details>
+<summary>Mã nguồn sơ đồ (Mermaid)</summary>
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "fontSize": "13px", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "lineColor": "#64748B", "textColor": "#0F172A", "tertiaryColor": "#FFFFFF", "relationLabelBackground": "#FFFFFF", "relationLabelColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "attributeBackgroundColorOdd": "#FFFFFF", "attributeBackgroundColorEven": "#F1F5F9"}, "themeCSS": "& { background-color: #FFFFFF !important; border: 1px solid #CBD5E1; border-radius: 6px; } .labelBkg { background-color: #FFFFFF !important; } .relationshipLabelBox { opacity: 1 !important; }"}}%%
+erDiagram
+  courses ||--o{ course_chunks : "tối đa 6 chunk"
+  course_chunks ||--o{ course_chunk_embeddings : "1 vector / mô hình"
+  embedding_models ||--o{ course_chunk_embeddings : ""
+  course_chunks ||--o{ course_chunk_lexical : "1 sparsevec / phiên bản"
+  rec_model_versions ||--o{ course_chunk_lexical : ""
+  rec_model_versions ||--o{ lexical_terms : "từ điển BM25"
+  rec_model_versions ||--o{ fusion_weights : "54 ô x 2 họ"
+  embedding_models ||--o{ rec_model_versions : ""
+  users ||--o{ learner_profile_chunks : "tối đa 11 chunk"
+  learner_profile_chunks ||--o{ learner_profile_chunk_embeddings : "1 vector / mô hình"
+  embedding_models ||--o{ learner_profile_chunk_embeddings : ""
+  embedding_models {
+    smallint id PK
+    varchar(100) name UK "BAAI/bge-m3"
+    int dim "1024"
+    varchar(40) text_prefix "rỗng"
+    int max_tokens "2048"
+    bool normalized "true: cosine = tích vô hướng"
+    timestamp created_at
+  }
+  rec_model_versions {
+    int id PK
+    varchar(60) version UK "hybrid-lambda-..."
+    varchar(120) method "Công thức λ"
+    smallint embedding_model_id FK
+    float8 bm25_k1 "0,9"
+    float8 bm25_b "0,75"
+    int vocab_size "210.215"
+    jsonb tokenizer "tham số tách từ"
+    jsonb config "μ, β, λmax, XGBoost, 54 ô..."
+    jsonb metrics "kết quả val / test"
+    varchar(300) artifact_dir "thư mục file mô hình"
+    jsonb artifact_sha256 "kiểm toàn vẹn file"
+    bool is_active "chỉ 1 bản true"
+    timestamp created_at
+  }
+  course_chunks {
+    int id PK
+    int course_id FK "UK cùng chunk_key"
+    varchar(12) chunk_key "title, skills, learn, prereq, description, syllabus"
+    text content "không rỗng"
+    int n_chars
+    varchar(40) content_sha1 "phát hiện văn bản đổi"
+  }
+  course_chunk_embeddings {
+    int chunk_id PK, FK
+    smallint model_id PK, FK
+    vector vector "1024 chiều, trigger kiểm"
+    varchar(40) content_sha1 "sha1 văn bản lúc mã hóa"
+    timestamp created_at
+  }
+  course_chunk_lexical {
+    int chunk_id PK, FK
+    int model_version_id PK, FK
+    sparsevec weights "trọng số BM25 từng thuật ngữ"
+    int n_terms "số thuật ngữ khác 0"
+    float8 doc_len "độ dài chunk (số token)"
+  }
+  lexical_terms {
+    int model_version_id PK, FK
+    int term_id PK "= chiều trong sparsevec"
+    varchar(200) term "UK trong phiên bản"
+  }
+  fusion_weights {
+    int model_version_id PK, FK
+    varchar(10) family PK "lexical | semantic"
+    varchar(8) query_side PK "course | profile"
+    varchar(12) query_chunk PK "chunk phía truy vấn"
+    varchar(12) doc_chunk PK "chunk khóa ứng viên"
+    smallint position "cột f0..f53 của XGBoost"
+    varchar(6) aggregation "tong | max; NULL với ô hồ sơ"
+    float8 coef "độ quan trọng (gain)"
+    float8 fill_value "dự phòng, hiện NULL"
+  }
+  learner_profile_chunks {
+    int user_id PK, FK
+    varchar(12) chunk_key PK "field, career, interests, field_2..5, career_2..5"
+    text content "định nghĩa CIP, mô tả O*NET, sở thích"
+    varchar(40) content_sha1
+    varchar(60) source "bảng.cột nguồn"
+    timestamp updated_at
+  }
+  learner_profile_chunk_embeddings {
+    int user_id PK, FK
+    varchar(12) chunk_key PK, FK
+    smallint model_id PK, FK
+    vector vector "1024 chiều"
+    varchar(40) content_sha1
+    timestamp created_at
+  }
+  courses {
+    int id PK "chi tiết ở Hình 1.3"
+  }
+  users {
+    int id PK "chi tiết ở Hình 1.2"
+  }
+```
+
+</details>
 
 ## 2. Các bảng
 
@@ -61,21 +525,128 @@ Số dòng và dung lượng đo ngày 21/12/2026. Dung lượng gồm chỉ m�
 |---|---:|---:|---|
 | `users` | 78.514 | 25 MB | Tài khoản. 78.512 người học của bộ dữ liệu (`is_dataset_user = true`, `dataset_user_id` = userId gốc), tài khoản đăng ký trên web và admin. `role` ∈ `user`, `admin`; `is_active` để khóa tài khoản |
 | `learner_profiles` | 78.514 | 8,3 MB | Hồ sơ 1–1 với `users`: `field_cip_code` (→ CIP 2020), `career_onet_code` (→ O\*NET-SOC), `career_soc_major`, `interests` (chuỗi `a; b`). `*_input` / `*_match` lưu chữ đã gõ và cách ra mã. Người học bổ sung từ `data_cf_4114` có hồ sơ trống |
+| `learner_profile_extras` | 0 | – | Ngành / mục tiêu nghề **thứ 2…5** của một hồ sơ (từ 23/12/2026). Lựa chọn thứ nhất vẫn ở `learner_profiles` |
 | `interactions` | 359.643 | 59 MB | **Lịch sử học**: đầu vào của gợi ý, ma trận Markov và Knowledge & Skills. Duy nhất theo (user, course) |
 | `saved_courses` | 0 | – | Khóa đã lưu. Không ảnh hưởng điểm gợi ý |
 | `activity_logs` | 1.092 | – | Nhật ký sự kiện (danh sách sự kiện: [FUNCTIONAL_FLOWS.md](FUNCTIONAL_FLOWS.md) §9) |
 | `recommendation_runs` | 492 | – | Mỗi lần gợi ý: chế độ (`preset`), trọng số (JSONB), số khóa lịch sử, số ứng viên, độ trễ, phiên bản mô hình |
 | `recommendation_items` | 4.280 | 1,1 MB | Từng khóa của một lần gợi ý: hạng, điểm, đóng góp từng thành phần (JSONB) |
 
-**Các cột chính của `interactions`**
+#### Chi tiết cột – nhóm người học và hoạt động
 
-| Cột | Giá trị |
-|---|---|
-| `status` | `completed` (đã học) hoặc `not_learned` (chưa học, giữ bản ghi để truy vết và khôi phục). "Đã học" là hằng số `LEARNED_STATUSES` trong `models.py`; mọi truy vấn lịch sử lọc theo hằng số này |
-| `source` | `dataset` (bộ dữ liệu) hoặc `web` (tạo trên giao diện) |
-| `dataset_split` | `train` 56.631 · `val` 20.544 · `test` 20.544 (97.719 lượt của tập đánh giá) · `cf` 261.921 (lượt ngoài giao thức đánh giá, từ `data_cf_4114`) · NULL với lượt tạo trên web |
-| `rating` | 0–5; 0 là lượt của bộ dữ liệu không có đánh giá sao |
-| `interaction_date` | Ngày học; cùng với `id` quyết định thứ tự lịch sử |
+Quy ước cho mọi bảng chi tiết cột ở mục 2:
+
+- Cột **NULL** để trống nghĩa là `NOT NULL`, "có" nghĩa là cho phép NULL.
+- `now()` là `timezone('UTC', now())`.
+- Số đếm đo ngày 23/12/2026.
+
+**`users`**: tài khoản (78.514 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `id` | integer | | PK, tự tăng | Mã tài khoản trong hệ thống |
+| `email` | varchar(255) | | UNIQUE | Email đăng nhập. Người học của bộ dữ liệu có email giả `…@dataset.local` |
+| `password_hash` | varchar(100) | có | | Mật khẩu đã băm bằng bcrypt; không lưu mật khẩu gốc |
+| `full_name` | varchar(150) | | | Tên hiển thị |
+| `role` | varchar(10) | | CHECK `user`, `admin`; mặc định `user`; chỉ mục `ix_users_role` | Quyền: 78.513 `user`, 1 `admin` |
+| `is_active` | boolean | | mặc định true | false = tài khoản bị khóa, không đăng nhập được |
+| `is_dataset_user` | boolean | | mặc định false | true với 78.512 người học của bộ dữ liệu; false với tài khoản đăng ký trên web |
+| `dataset_user_id` | bigint | có | chỉ mục `ix_users_dataset_user_id` | `userId` gốc trong bộ dữ liệu, ví dụ 2064. NULL với tài khoản web |
+| `created_at` | timestamp | | mặc định `now()` | Thời điểm tạo tài khoản (UTC) |
+| `last_login_at` | timestamp | có | | Lần đăng nhập gần nhất |
+
+**`learner_profiles`**: hồ sơ, quan hệ 1–1 với `users` (78.514 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `user_id` | integer | | PK, FK → `users.id` (CASCADE) | Hồ sơ của ai |
+| `field_cip_code` | varchar(7) | có | FK → `cip_programs.code`; CHECK định dạng `^[0-9]{2}\.[0-9]{4}$` | Mã ngành CIP 2020, ví dụ `11.0701` |
+| `field_of_study` | varchar(255) | có | CHECK: có tên thì phải có mã | Tên ngành của mã, ví dụ *Computer Science* |
+| `field_input` | varchar(255) | có | | Chữ người học đã gõ trước khi chọn mã |
+| `field_match` | varchar(20) | có | | Cách ra mã ngành: `rule` (2.129), `dataset_map` (164), `lexical` (1). Giá trị khác có thể có: `code`, `exact_name`, `semantic`, `browse`, `user_pick` |
+| `career_onet_code` | varchar(10) | có | FK → `onet_occupations.code` | Mã nghề O\*NET-SOC 2019, ví dụ `15-1252.00` |
+| `career_goal` | varchar(255) | có | CHECK: có tên thì phải có mã | Tên nghề của mã, ví dụ *Software Developers* |
+| `career_soc_major` | varchar(7) | có | FK → `soc_major_groups.code`; CHECK = 2 số đầu của mã nghề + `-0000` | Nhóm nghề lớn, **suy từ mã nghề**, ví dụ `15-0000` |
+| `career_input` | varchar(255) | có | | Chữ người học đã gõ |
+| `career_match` | varchar(20) | có | | Cách ra mã nghề: `exact_title` (2.185), `dataset_map` (27), `lexical` (1). Có thể có: `alt_title`, `semantic`, `soc_major`, `user_pick` |
+| `interests` | varchar(1000) | có | | Sở thích, cách nhau bằng `; `, ví dụ `Cloud Computing; Networking` |
+| `onboarding_completed` | boolean | | mặc định false | Đã qua bước khai báo ban đầu chưa (78.512 true) |
+| `updated_at` | timestamp | | mặc định `now()`, tự cập nhật | Lần sửa hồ sơ gần nhất |
+
+**`learner_profile_extras`**: ngành / mục tiêu nghề bổ sung (thêm ngày 23/12/2026, `scripts/migrate_profile_multi.py`)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `user_id` | integer | | PK, FK → `learner_profiles.user_id` (CASCADE) | Hồ sơ của ai |
+| `kind` | varchar(6) | | PK; CHECK `field`, `career` | Loại lựa chọn: ngành hay mục tiêu nghề |
+| `position` | smallint | | PK; CHECK 2–5 | Thứ tự người học chọn. Vị trí 1 là ngành / nghề chính ở `learner_profiles` |
+| `cip_code` | varchar(7) | có | FK → `cip_programs.code`; UNIQUE (`user_id`, `cip_code`) | Mã ngành CIP 2020 khi `kind = field`, ví dụ `11.0701` |
+| `onet_code` | varchar(10) | có | FK → `onet_occupations.code`; UNIQUE (`user_id`, `onet_code`) | Mã nghề O\*NET-SOC 2019 khi `kind = career`, ví dụ `15-1252.00` |
+| `input_text` | varchar(255) | có | | Chữ người học đã gõ trước khi chọn (như `field_input` / `career_input`) |
+| `match_method` | varchar(20) | có | | Cách ra mã (như `field_match` / `career_match`), ví dụ `browse`, `lexical` |
+| `created_at` | timestamp | | mặc định `now()` | Lúc thêm lựa chọn |
+
+Ràng buộc `ck_profile_extra_code`: `kind = field` thì chỉ có `cip_code`, `kind = career` thì chỉ có `onet_code`. Trùng mã với lựa chọn chính được chặn ở `taxonomy_service.resolve_choices` (bỏ mã trùng). Bảng chỉ được ghi qua `taxonomy_service.write_choices`: mỗi lần lưu hồ sơ, danh sách gửi lên thay cả danh sách cũ, phần tử đầu vào `learner_profiles`, phần còn lại vào bảng này.
+
+**`interactions`**: lịch sử học (359.643 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `id` | integer | | PK, tự tăng | Cùng với `interaction_date` quyết định thứ tự lịch sử (phá hòa khi cùng ngày) |
+| `user_id` | integer | | FK → `users.id` (CASCADE); UNIQUE (`user_id`, `course_id`) | Người học. Mỗi cặp (người, khóa) chỉ một dòng |
+| `course_id` | integer | | FK → `courses.id` (**không** cascade); chỉ mục `ix_interactions_course` | Khóa đã học. Không xóa được khóa đã có lịch sử |
+| `status` | varchar(12) | | CHECK `completed`, `not_learned` | `completed` = đã học (359.640 dòng), dùng cho gợi ý. `not_learned` = giữ bản ghi nhưng loại khỏi mọi tính toán (3 dòng) |
+| `rating` | integer | có | CHECK 0–5 | Số sao: 5 (286.786), 4 (48.512), 3 (12.712), 2 (5.469), 1 (6.147). 0 = lượt của bộ dữ liệu không có sao (14) |
+| `interaction_date` | date | | | Ngày học (từ 15/12/2013 đến 20/12/2026). Với bộ dữ liệu là ngày viết review |
+| `source` | varchar(10) | | CHECK `dataset`, `web`; mặc định `web` | Nguồn: bộ dữ liệu (359.640) hay tạo trên web |
+| `dataset_split` | varchar(5) | có | CHECK `train`, `val`, `test`, `cf` | Vai trò trong giao thức đánh giá: `train` 56.631 · `val` 20.544 · `test` 20.544 · `cf` 261.921 (lượt bổ sung từ `data_cf_4114`). NULL với lượt tạo trên web |
+| `created_at` | timestamp | | mặc định `now()` | Lúc ghi dòng vào DB |
+| `updated_at` | timestamp | | mặc định `now()`, tự cập nhật | Lúc sửa gần nhất, ví dụ khi chuyển sang `not_learned` |
+
+**`saved_courses`**: khóa đã lưu (0 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `user_id` | integer | | PK, FK → `users.id` (CASCADE) | Người lưu |
+| `course_id` | integer | | PK, FK → `courses.id`; chỉ mục `ix_saved_courses_course` | Khóa được lưu. Không ảnh hưởng điểm gợi ý |
+| `created_at` | timestamp | | mặc định `now()` | Lúc lưu |
+
+**`activity_logs`**: nhật ký sự kiện (1.182 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `id` | bigint | | PK, tự tăng | |
+| `user_id` | integer | có | FK → `users.id` (CASCADE); chỉ mục (`user_id`, `created_at`) | Ai làm. Cột cho phép NULL (hiện không dòng nào NULL) |
+| `event_type` | varchar(30) | | chỉ mục (`event_type`, `created_at`) | Loại sự kiện: `recommend` 537, `login` 421, `view_course` 107, `logout` 30, `profile_update` 22, `complete` 21, `search` 18, `unenroll` 16… ([FUNCTIONAL_FLOWS.md](FUNCTIONAL_FLOWS.md) §9) |
+| `course_id` | integer | có | FK → `courses.id`; chỉ mục `ix_activity_logs_course` | Khóa liên quan, nếu có |
+| `detail` | varchar(1000) | có | | Chi tiết, ví dụ `mode=hybrid; k=10; top=[39, 676, 24, 2612, 428]` |
+| `created_at` | timestamp | | mặc định `now()` | Thời điểm |
+
+**`recommendation_runs`**: mỗi lần gợi ý (537 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `id` | bigint | | PK, tự tăng | |
+| `user_id` | integer | | FK → `users.id` (CASCADE); chỉ mục (`user_id`, `created_at`) | Gợi ý cho ai |
+| `preset` | varchar(30) | | | Chế độ: `hybrid` 324, `lai_tat_ca` 116 (tên cũ của hybrid), `cf` 36 (đã gỡ), `markov` 21, `lexical` 20, `semantic` 19 |
+| `weights` | jsonb | | | Trọng số từng thành phần của lần đó, ví dụ `{"markov": 0.3917, "lexical": 0.3041, "semantic": 0.3041}` (λ = 0,39) |
+| `n_history` | integer | | | Số khóa đã học, ví dụ 9 |
+| `n_candidates` | integer | | | Số khóa ứng viên được chấm, ví dụ 4.105 |
+| `has_profile_vector` | boolean | | | Người học có vector hồ sơ không |
+| `ncf_available` | boolean | | | Engine có nạp NCF không: true ở 267 lần trước 18/12/2026, false từ khi gỡ NCF |
+| `latency_ms` | double precision | | | Thời gian tính, ví dụ 593,8 ms |
+| `artifact_version` | varchar(60) | | | Phiên bản mô hình đã dùng, ví dụ `hybrid-lambda-20261220-213451` |
+| `created_at` | timestamp | | mặc định `now()` | Thời điểm |
+
+**`recommendation_items`**: từng khóa trong một lần gợi ý (4.690 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `run_id` | bigint | | PK, FK → `recommendation_runs.id` (CASCADE) | Thuộc lần gợi ý nào |
+| `rank` | integer | | PK | Hạng hiển thị 1…K |
+| `course_id` | integer | | FK → `courses.id`; chỉ mục `ix_recitems_course` | Khóa được gợi ý |
+| `score` | double precision | | | Điểm hybrid, ví dụ 21,2175 |
+| `components` | jsonb | | | Đóng góp (trọng số × z) của từng thành phần, ví dụ `{"markov": 19.5695, "lexical": 0.9479, "semantic": 0.7002}`. Tổng các phần = `score` |
 
 ### 2.2 Khóa học
 
@@ -85,6 +656,77 @@ Số dòng và dung lượng đo ngày 21/12/2026. Dung lượng gồm chỉ m�
 | `skills` | 2.464 | – | Kỹ năng đã chuẩn hóa |
 | `course_skills` | 71.863 | 6,3 MB | Khóa – kỹ năng, `kind` ∈ `gained`, `required`. Phục vụ bộ lọc |
 | `course_categories` | 12.970 | 1,6 MB | Lĩnh vực / lĩnh vực con của khóa (`kind` ∈ `domain`, `subdomain`). Phục vụ bộ lọc |
+
+#### Chi tiết cột – nhóm khóa học
+
+**`courses`**: danh mục khóa học (4.114 dòng). Ví dụ trong bảng là khóa `id` 49 *The Data Scientist's Toolbox*.
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `id` | integer | | PK, tự tăng | Mã khóa trong hệ thống, ví dụ 49 |
+| `course_key` | varchar(40) | | UNIQUE | `courseId` gốc của nền tảng, ví dụ `iSxVEG07EeW3YxLB1q9I2w` |
+| `vector_index` | integer | | UNIQUE | Hàng của khóa trong mọi ma trận mô hình, ví dụ 48. 0–177 là Coursera của tập đánh giá, 178–277 là Udemy, 278–4.113 là phần mở rộng |
+| `slug` | varchar(200) | | UNIQUE | Đường dẫn trên web, ví dụ `data-scientists-tools` |
+| `title` | varchar(300) | | | Tên khóa. Là chunk `title` |
+| `description` | text | có | | Mô tả. Là chunk `description` (mọi khóa đều có) |
+| `content` | text | có | | Giáo trình theo module. Là chunk `syllabus` |
+| `n_modules`, `n_lessons` | integer | có | | Số module và số bài, ví dụ 4 và 18 |
+| `learning_objectives` | text | có | | Mục tiêu học. Là chunk `learn`. NULL ở 1.831 khóa |
+| `skills_text` | text | có | | Kỹ năng đạt được, cách nhau bằng `; `. Là chunk `skills`. Cũng là nguồn của *Knowledge & Skills* |
+| `required_skills_text` | text | có | | Kỹ năng yêu cầu đầu vào, cách nhau bằng `; `. Là chunk `prereq`, đồng thời dùng cho luật kỹ năng (có ở 2.207 khóa) |
+| `recommended_background` | text | có | | Nền tảng khuyến nghị (văn bản gốc) |
+| `prerequisite_raw` | text | có | | Câu tiên quyết gốc của khóa |
+| `prerequisite_source` | varchar(30) | có | | `required_skills_text` được xác định từ đâu (xem bảng giá trị bên dưới) |
+| `level` | varchar(20) | có | chỉ mục `ix_courses_level` | `BEGINNER` 2.205, `INTERMEDIATE` 1.013, `MIXED` 774, `ADVANCED` 107, NULL 15 |
+| `language` | varchar(10) | có | | Ngôn ngữ: `en` cho cả 4.114 khóa |
+| `domain`, `subdomain` | varchar(300) | có | | Lĩnh vực / lĩnh vực con dạng chuỗi `a; b`, ví dụ `Data Science; Math and Logic`. Bản tách dòng ở `course_categories` |
+| `specialization` | varchar(300) | có | | Tên chương trình (specialization / certificate) chứa khóa |
+| `series` | varchar(300) | có | chỉ mục (`series`, `series_order`) | Tên chuỗi khóa dùng cho luật chuỗi, ví dụ *Data Science: Foundations using R*. Có ở 1.184 khóa, thuộc 280 chuỗi |
+| `series_order` | integer | có | | Thứ tự trong chuỗi, ví dụ 1 |
+| `partner` | varchar(300) | có | | Trường / đối tác, ví dụ *Johns Hopkins University* |
+| `instructors` | varchar(1000) | có | | Giảng viên |
+| `duration_hours` | double precision | có | | Thời lượng (giờ), ví dụ 18,0 |
+| `rating` | double precision | có | | Điểm sao trung bình **trên nền tảng**, ví dụ 4,59 |
+| `rating_count`, `review_count` | integer | có | | Số lượt chấm sao, số review trên nền tảng, ví dụ 34.111 và 7.188 |
+| `enrollment_count` | integer | có | | Số đăng ký trên nền tảng, ví dụ 778.572 |
+| `learners_in_data` | integer | | mặc định 0 | Số người học chụp từ CSV lúc nhập, ví dụ 7.178. **Đã lỗi thời, không hiển thị**: web đếm trực tiếp từ `interactions` |
+| `in_specialization` | boolean | | mặc định false | Khóa thuộc một chương trình (2.469 khóa) |
+| `is_active` | boolean | | mặc định true | false = ẩn khóa khỏi web và gợi ý (hiện cả 4.114 khóa đều true) |
+| `created_at` | timestamp | | mặc định `now()` | Lúc nhập |
+
+Giá trị của `prerequisite_source` (định nghĩa theo `data_Final/README.md`):
+
+| Giá trị | Số khóa | Ý nghĩa |
+|---|---:|---|
+| `beginner_none` | 1.167 | Khóa cơ bản, không nêu tiên quyết, nên xem như không yêu cầu |
+| `text` | 1.117 | Yêu cầu trích từ văn bản tiên quyết / nền tảng khuyến nghị của khóa |
+| `spec_prev` | 1.038 | Tiên quyết là khóa liền trước trong chuỗi; yêu cầu lấy từ kỹ năng của khóa đó |
+| `explicit_none` | 432 | Khóa ghi rõ không cần kiến thức trước |
+| `unknown` | 285 | Không xác định được |
+| `spec_ref` | 75 | Văn bản tiên quyết nhắc tới một khóa cụ thể |
+
+**`skills`**: kỹ năng đã chuẩn hóa (2.464 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `id` | integer | | PK, tự tăng | |
+| `name` | varchar(200) | | UNIQUE | Tên kỹ năng, ví dụ *A/B Testing* |
+
+**`course_skills`**: khóa – kỹ năng (71.863 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `course_id` | integer | | PK, FK → `courses.id` (CASCADE) | |
+| `skill_id` | integer | | PK, FK → `skills.id` (CASCADE); chỉ mục (`skill_id`, `kind`) | |
+| `kind` | varchar(10) | | PK; CHECK `gained`, `required` | `gained` = khóa dạy kỹ năng này (53.915 dòng); `required` = khóa yêu cầu kỹ năng này (17.948 dòng). Dùng cho bộ lọc theo kỹ năng |
+
+**`course_categories`**: khóa – lĩnh vực (12.970 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `course_id` | integer | | PK, FK → `courses.id` (CASCADE) | |
+| `kind` | varchar(10) | | PK; CHECK `domain`, `subdomain`; chỉ mục (`kind`, `name`) | Lĩnh vực (5.985 dòng) hay lĩnh vực con (6.985 dòng) |
+| `name` | varchar(150) | | PK | Tên, ví dụ *Arts and Humanities* |
 
 ### 2.3 Danh mục chuẩn
 
@@ -98,9 +740,70 @@ Chi tiết nguồn và cách tra cứu: [TAXONOMY.md](TAXONOMY.md).
 | `onet_alt_titles` | 58.575 | 12 MB | Chức danh thay thế để tra nghề. Cột `vector` (halfvec) chỉ có khi chạy `migrate_taxonomy --alt-vectors` |
 | `taxonomy_aliases` | 162 | – | Bảng tra tất định "chữ đã chuẩn hóa → mã" |
 
+#### Chi tiết cột – nhóm danh mục chuẩn
+
+**`cip_programs`**: ngành CIP 2020 (2.325 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `code` | varchar(7) | | PK | Mã 6 chữ số, ví dụ `11.0701` |
+| `title` | varchar(255) | | | Tên ngành, ví dụ *Computer Science* |
+| `definition` | text | | | Định nghĩa CIP, ví dụ *"A program that focuses on computer theory, computing problems and solutions…"*. **Đây là văn bản chunk `field`** của hồ sơ |
+| `series_code`, `series_title` | varchar(5), varchar(255) | | | Cấp 4 chữ số, ví dụ `11.07` *Computer Science* |
+| `family_code`, `family_title` | varchar(2), varchar(255) | | | Cấp 2 chữ số, ví dụ `11` *Computer and Information Sciences and Support Services* |
+| `action` | varchar(30) | có | | Thay đổi so với CIP 2010: *No substantive changes* 1.568, *New* 460, *Moved from* 145, *Moved to* 145, *Deleted* 7 |
+| `cross_references` | text | có | | Mã liên quan, ví dụ `14.0901 - Computer Engineering, General.` |
+| `examples` | text | có | | Ví dụ chương trình đào tạo |
+| `selectable` | boolean | | mặc định true | true ở 2.143 mã chọn được; false ở 182 mã *Reserved* / đã dời / đã xóa |
+| `vector` | vector(1024) | có | | Vector BGE-M3 của "tên. Field of study: …" để gợi ý ngành gần nghĩa khi gõ (có ở 2.143 mã) |
+
+**`soc_major_groups`**: nhóm nghề lớn SOC 2018 (23 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `code` | varchar(7) | | PK | Ví dụ `15-0000` |
+| `name` | varchar(255) | | | Ví dụ *Computer and Mathematical Occupations* |
+
+**`onet_occupations`**: nghề O\*NET-SOC 2019 (1.016 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `code` | varchar(10) | | PK | Ví dụ `15-2051.00` |
+| `title` | varchar(255) | | | Ví dụ *Data Scientists* |
+| `description` | text | có | | Mô tả nghề, ví dụ *"Develop and implement a set of techniques or analytics applications…"*. **Đây là văn bản chunk `career`** của hồ sơ |
+| `soc_detailed` | varchar(7) | | | Nghề chi tiết SOC = 7 ký tự đầu của mã, ví dụ `15-2051` |
+| `soc_major` | varchar(7) | | FK → `soc_major_groups.code`; chỉ mục | Nhóm nghề lớn, ví dụ `15-0000` |
+| `vector_doc` | vector(1024) | có | | BGE-M3 của "tên. mô tả", để gợi ý nghề gần nghĩa |
+| `vector_title` | vector(1024) | có | | BGE-M3 của riêng tên nghề |
+
+**`onet_alt_titles`**: chức danh thay thế (58.575 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `id` | integer | | PK, tự tăng | |
+| `onet_code` | varchar(10) | | FK → `onet_occupations.code` (CASCADE); UNIQUE (`onet_code`, `title`) | Thuộc nghề nào, ví dụ `15-2051.00` |
+| `title` | varchar(255) | | | Chức danh khác của nghề, ví dụ *Analytics Consultant* |
+| `title_key` | varchar(255) | | chỉ mục `ix_onet_alt_titles_key` | Chữ đã chuẩn hóa để tra, ví dụ `analytics consultant` |
+| `vector` | halfvec(1024) | có | | Tùy chọn (`migrate_taxonomy --alt-vectors`). Hiện NULL ở mọi dòng |
+
+**`taxonomy_aliases`**: bảng tra "chữ → mã" (162 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `id` | integer | | PK, tự tăng | |
+| `kind` | varchar(10) | | CHECK `field`, `career`; UNIQUE (`kind`, `key`) | Tra ngành (95 dòng) hay nghề (67 dòng) |
+| `key` | varchar(255) | | | Chữ đã chuẩn hóa, ví dụ `computer science` |
+| `raw_example` | varchar(255) | có | | Một chữ gốc ví dụ, ví dụ *Computer Science* |
+| `cip_code` | varchar(7) | có | FK → `cip_programs.code` | Mã ngành ra được, ví dụ `11.0701` |
+| `onet_code` | varchar(10) | có | FK → `onet_occupations.code` | Mã nghề ra được |
+| `soc_major` | varchar(7) | có | FK → `soc_major_groups.code` | Nhóm nghề ra được |
+| `method` | varchar(20) | | | Nguồn của dòng tra: `notebook` (90), `quy_tac` (72) |
+| `needs_review` | boolean | | mặc định false | Cần người xem lại (hiện 0 dòng) |
+| `n_learners` | integer | | mặc định 0 | Số người học của bộ dữ liệu dùng chữ này, ví dụ 304 |
+
 ### 2.4 Mô hình lai
 
-Khái niệm vector, cách lưu và ví dụ: mục 5. Chi tiết cột từng bảng: mục 6.
+Khái niệm vector, cách lưu và ví dụ: mục 5. Đặc tả cột ở cuối mục này; giải thích sâu từng bảng: mục 6.
 
 | Bảng | Dòng | Dung lượng | Vai trò |
 |---|---:|---:|---|
@@ -113,6 +816,114 @@ Khái niệm vector, cách lưu và ví dụ: mục 5. Chi tiết cột từng b
 | `fusion_weights` | 108 | – | 54 ô × 2 họ: vị trí trong vector đặc trưng XGBoost, cách gộp, độ quan trọng |
 | `learner_profile_chunks` | 17.951 | 5 MB | Văn bản chunk hồ sơ của 14.216 người có hồ sơ (`field` 2.294, `career` 2.213, `interests` 13.444) |
 | `learner_profile_chunk_embeddings` | 17.951 | 98 MB | Vector BGE-M3 của chunk hồ sơ |
+
+#### Chi tiết cột – nhóm mô hình lai
+
+Giải thích cách dùng từng bảng và ví dụ đầy đủ ở mục 5–6. Bảng dưới là đặc tả cột.
+
+**`embedding_models`** (1 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `id` | smallint | | PK, tự tăng | Hiện là 2 |
+| `name` | varchar(100) | | UNIQUE | `BAAI/bge-m3` |
+| `dim` | integer | | | 1024. Trigger buộc mọi vector của mô hình đúng số chiều này |
+| `text_prefix` | varchar(40) | | mặc định `''` | Tiền tố thêm trước văn bản khi mã hóa; BGE-M3 không dùng |
+| `max_tokens` | integer | | | 2048 |
+| `normalized` | boolean | | mặc định true | Vector chuẩn hóa L2, nên cosine = tích vô hướng |
+| `created_at` | timestamp | | mặc định `now()` | |
+
+**`rec_model_versions`** (1 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `id` | integer | | PK, tự tăng | Hiện là 16 |
+| `version` | varchar(60) | | UNIQUE | `hybrid-lambda-20261220-213451` |
+| `method` | varchar(120) | | | `Công thức λ (mục 3b)` |
+| `embedding_model_id` | smallint | | FK → `embedding_models.id` | Mô hình mã hóa của phiên bản |
+| `bm25_k1`, `bm25_b` | double precision | | | 0,9 và 0,75 |
+| `vocab_size` | integer | | | 210.215 thuật ngữ = số chiều của `sparsevec` |
+| `tokenizer` | jsonb | | | Tham số tách từ: `{"stop_words": "english", "ngram_range": [1, 2], "min_df": 2, "max_df": 0.5}` |
+| `config` | jsonb | | | 17 khóa, trong đó có `formula` (μ, β, λmax), `content` (2 XGBoost, 54 ô), `pair_fill`, `markov`, `catalog`, `course_chunks`, `profile_chunks`… |
+| `metrics` | jsonb | | | 9 khóa, gồm `methods` (val / test từng phương pháp), `paired` (so cặp, KTC 95%), `groups`, `protocol`, `cf_4114`… |
+| `artifact_dir` | varchar(300) | | | Thư mục file mô hình, ví dụ `hybrid\hybrid-lambda-20261220-213451` |
+| `artifact_sha256` | jsonb | | | sha256 của từng file artifact. Engine kiểm trước khi nạp |
+| `is_active` | boolean | | mặc định false; chỉ mục duy nhất `WHERE is_active` | Chỉ một phiên bản phục vụ tại một thời điểm |
+| `created_at` | timestamp | | mặc định `now()` | |
+
+**`course_chunks`** (20.931 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `id` | integer | | PK, tự tăng | |
+| `course_id` | integer | | FK → `courses.id` (CASCADE); UNIQUE (`course_id`, `chunk_key`) | |
+| `chunk_key` | varchar(12) | | CHECK 6 giá trị; chỉ mục | `title` 4.114, `description` 4.114, `syllabus` 4.113, `skills` 4.100, `learn` 2.283, `prereq` 2.207 |
+| `content` | text | | CHECK độ dài > 0 | Văn bản chunk. Chỉ lưu chunk khác rỗng |
+| `n_chars` | integer | | | Số ký tự (trung bình 924, lớn nhất 36.888) |
+| `content_sha1` | varchar(40) | | | sha1 của văn bản, để phát hiện vector cũ khi văn bản đổi |
+
+**`course_chunk_embeddings`** (20.931 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `chunk_id` | integer | | PK, FK → `course_chunks.id` (CASCADE) | |
+| `model_id` | smallint | | PK, FK → `embedding_models.id`; chỉ mục | |
+| `vector` | vector | | trigger `trg_cce_dim` kiểm số chiều | 1.024 số thực, ví dụ `[-0.0166, -0.0143, -0.0189, …]` |
+| `content_sha1` | varchar(40) | | | sha1 của văn bản lúc mã hóa. Khác `course_chunks.content_sha1` nghĩa là vector đã cũ |
+| `created_at` | timestamp | | mặc định `now()` | |
+
+**`course_chunk_lexical`** (20.931 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `chunk_id` | integer | | PK, FK → `course_chunks.id` (CASCADE) | |
+| `model_version_id` | integer | | PK, FK → `rec_model_versions.id` (CASCADE); chỉ mục | Trọng số thuộc từ điển của phiên bản nào |
+| `weights` | sparsevec | | trigger `trg_ccl_dim` kiểm kích thước = `vocab_size` | Trọng số BM25 của từng thuật ngữ có trong chunk (chiều = `term_id`) |
+| `n_terms` | integer | | | Số thuật ngữ khác 0, ví dụ 7 |
+| `doc_len` | double precision | | | Độ dài chunk tính theo số thuật ngữ (dl trong công thức BM25), ví dụ 7 |
+
+**`lexical_terms`** (210.215 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `model_version_id` | integer | | PK, FK → `rec_model_versions.id` (CASCADE) | |
+| `term_id` | integer | | PK | Chỉ số chiều trong `sparsevec`, ví dụ 0, 1 |
+| `term` | varchar(200) | | UNIQUE (`model_version_id`, `term`) | Từ đơn hoặc cụm 2 từ, ví dụ `00`, `00 addition` |
+
+**`fusion_weights`** (108 dòng = 54 ô × 2 họ)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `model_version_id` | integer | | PK, FK → `rec_model_versions.id` (CASCADE) | |
+| `family` | varchar(10) | | PK; CHECK `lexical`, `semantic` | BM25 hay BGE-M3 |
+| `query_side` | varchar(8) | | PK; CHECK `course`, `profile` | Ô lịch sử (36 ô / họ) hay ô hồ sơ (18 ô / họ) |
+| `query_chunk` | varchar(12) | | PK | Chunk phía truy vấn: chunk khóa đã học hoặc `field` / `career` / `interests` |
+| `doc_chunk` | varchar(12) | | PK; CHECK 6 giá trị | Chunk của khóa ứng viên |
+| `position` | smallint | | | Cột của ô trong vector đặc trưng XGBoost (`f0` … `f53`) |
+| `aggregation` | varchar(6) | có | CHECK: có giá trị khi và chỉ khi `query_side = 'course'` | Cách gộp nhiều khóa đã học: `tong` (67 ô) hoặc `max` (5 ô). NULL ở 36 ô hồ sơ |
+| `coef` | double precision | | | Độ quan trọng (total gain) của ô trong XGBoost, tổng một họ = 1, ví dụ 0,0203 |
+| `fill_value` | double precision | có | | Dự phòng; hiện NULL ở mọi dòng. Giá trị thay cho ô thiếu chunk nằm trong `rec_model_versions.config.pair_fill` |
+
+**`learner_profile_chunks`** (17.951 dòng của 14.216 người)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `user_id` | integer | | PK, FK → `users.id` (CASCADE) | |
+| `chunk_key` | varchar(12) | | PK; CHECK `field`, `career`, `interests`, `field_2`…`field_5`, `career_2`…`career_5` | `interests` 13.444, `field` 2.294, `career` 2.213. `field_k` / `career_k` là ngành / nghề thứ k (`learner_profile_extras`) |
+| `content` | text | | CHECK độ dài > 0 | Văn bản chunk, ví dụ `Algorithms, Machine Learning` |
+| `content_sha1` | varchar(40) | | | Lưu hồ sơ chỉ mã hóa lại chunk có sha1 đổi |
+| `source` | varchar(60) | | | Văn bản lấy từ đâu: `learner_profiles.interests`, `cip_programs.definition`, `onet_occupations.description` |
+| `updated_at` | timestamp | | mặc định `now()`, tự cập nhật | |
+
+**`learner_profile_chunk_embeddings`** (17.951 dòng)
+
+| Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
+|---|---|---|---|---|
+| `user_id`, `chunk_key` | integer, varchar(12) | | PK; FK ghép → `learner_profile_chunks` (CASCADE) | Vector của chunk nào |
+| `model_id` | smallint | | PK, FK → `embedding_models.id`; chỉ mục | |
+| `vector` | vector | | trigger `trg_lpce_dim` kiểm số chiều | 1.024 số thực |
+| `content_sha1` | varchar(40) | | | sha1 văn bản lúc mã hóa |
+| `created_at` | timestamp | | mặc định `now()` | |
 
 ### 2.5 Dữ liệu tính khi đọc (không lưu)
 
@@ -129,7 +940,7 @@ Khái niệm vector, cách lưu và ví dụ: mục 5. Chi tiết cột từng b
 |---|---|
 | Khóa ngoại | Mọi quan hệ ở mục 1. Bảng con của `users`, `courses` (chunk, kỹ năng, lĩnh vực) và `rec_model_versions` dùng `ON DELETE CASCADE`. Riêng `interactions.course_id` không cascade: không xóa được khóa đã có lịch sử |
 | Duy nhất | `users.email`; `courses.course_key`, `slug`, `vector_index`; (user, course) của `interactions`; (course, chunk_key) của `course_chunks`; (phiên bản, term) của `lexical_terms`; một phiên bản `is_active` (chỉ mục duy nhất có điều kiện `WHERE is_active`) |
-| CHECK – giá trị liệt kê | `interactions`: `status`, `source`, `dataset_split`, `rating` 0–5; `users.role`; `course_skills.kind`; `course_categories.kind`; `taxonomy_aliases.kind`; `course_chunks.chunk_key` (6 giá trị); `learner_profile_chunks.chunk_key` ∈ `field`, `career`, `interests`; `fusion_weights` (họ, phía truy vấn, chunk, cách gộp) |
+| CHECK – giá trị liệt kê | `interactions`: `status`, `source`, `dataset_split`, `rating` 0–5; `users.role`; `course_skills.kind`; `course_categories.kind`; `taxonomy_aliases.kind`; `course_chunks.chunk_key` (6 giá trị); `learner_profile_chunks.chunk_key` ∈ `field`, `career`, `interests`, `field_2…5`, `career_2…5`; `learner_profile_extras.kind`, `.position` 2–5; `fusion_weights` (họ, phía truy vấn, chunk, cách gộp) |
 | CHECK – hồ sơ | Mã CIP đúng định dạng; tên ngành / nghề luôn đi kèm mã; nhóm SOC khớp mã nghề (5 ràng buộc `ck_profile_*`) |
 | CHECK – nội dung | Chunk khóa / hồ sơ không rỗng |
 | Trigger | `trg_cce_dim`, `trg_lpce_dim`: vector phải đúng số chiều của mô hình (`embedding_models.dim`). `trg_ccl_dim`: sparsevec phải đúng kích thước từ điển của phiên bản. Định nghĩa ở `app/db/ddl_extras.py` |
@@ -543,6 +1354,8 @@ Khóa 48 đứng #1 nhờ tín hiệu Markov rất mạnh, đồng thời nội 
 
 Mô hình lai chia khóa học và hồ sơ thành **chunk** (mỗi trường một đoạn văn bản) thay vì một vector cho cả khóa. Lý do: mỗi chunk đủ ngắn để BGE-M3 đọc hết, và XGBoost học được trường nào của hồ sơ / khóa đã học nên so với trường nào của khóa ứng viên (54 ô). Thuật toán: [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md).
 
+Sơ đồ dưới chỉ vẽ quan hệ; bản đủ cột là Hình 1.5 ở [mục 1.5](#15-mô-hình-lai), đặc tả cột ở cuối mục 2.4.
+
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "fontSize": "13px", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "lineColor": "#64748B", "textColor": "#0F172A", "tertiaryColor": "#FFFFFF", "relationLabelBackground": "#FFFFFF", "relationLabelColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "attributeBackgroundColorOdd": "#FFFFFF", "attributeBackgroundColorEven": "#F1F5F9"}, "themeCSS": "& { background-color: #FFFFFF !important; border: 1px solid #CBD5E1; border-radius: 6px; } .labelBkg { background-color: #FFFFFF !important; } .relationshipLabelBox { opacity: 1 !important; }"}}%%
 erDiagram
@@ -767,7 +1580,7 @@ So với vector BGE-M3 (luôn khoảng 4,1 KB), vector BM25 nhỏ hơn nhiều v
 
 ### 6.5 Embedding người học: `learner_profile_chunks` và `learner_profile_chunk_embeddings`
 
-Hai bảng này lưu **văn bản** và **vector BGE-M3** của tối đa 3 chunk hồ sơ mỗi người. Khác với khóa học, chúng được **web ghi trực tiếp** mỗi khi người học lưu hồ sơ. Hồ sơ không có vector BM25 lưu sẵn: văn bản được tách từ ngay lúc gợi ý (5.9).
+Hai bảng này lưu **văn bản** và **vector BGE-M3** của tối đa 3 loại chunk hồ sơ mỗi người (ngành, mục tiêu nghề, sở thích). Người chọn nhiều ngành / nghề có thêm chunk `field_2…field_5`, `career_2…career_5`, tức tối đa 11 chunk. Khác với khóa học, chúng được **web ghi trực tiếp** mỗi khi người học lưu hồ sơ. Hồ sơ không có vector BM25 lưu sẵn: văn bản được tách từ ngay lúc gợi ý (5.9).
 
 Lịch sử học không có vector (5.7).
 
@@ -781,7 +1594,7 @@ Lịch sử học không có vector (5.7).
 | Cột | Kiểu | Null | Ý nghĩa | Ví dụ (người 1068) |
 |---|---|:---:|---|---|
 | `user_id` | `integer` | không | Khóa chính (1/2). Khóa ngoại → `users.id`, `ON DELETE CASCADE` | 1068 |
-| `chunk_key` | `varchar(12)` | không | Khóa chính (2/2): `field`, `career` hoặc `interests` | `career` |
+| `chunk_key` | `varchar(12)` | không | Khóa chính (2/2): `field`, `career`, `interests`; ngành / nghề thứ k là `field_k` / `career_k` (k = 2…5) | `career` |
 | `content` | `text` | không | Văn bản đưa vào mô hình, **không phải** chữ người học gõ (xem bảng dưới) | Develop and implement a set of techniques or analytics applications… |
 | `content_sha1` | `varchar(40)` | không | sha1 của `content` | `1876cffc1e…` |
 | `source` | `varchar(60)` | không | Văn bản lấy từ đâu, để truy vết | `onet_occupations.description` |
@@ -794,11 +1607,14 @@ Văn bản của từng loại chunk (`hybrid_service._chunks_of`, biến thể 
 | `field` | Định nghĩa CIP 2020 của `learner_profiles.field_cip_code` | `cip_programs.definition` (không có định nghĩa thì `cip_programs.title`) | Chưa chọn ngành, hoặc ngành chưa có mã → không có dòng |
 | `career` | Mô tả nghề O\*NET của `learner_profiles.career_onet_code` | `onet_occupations.description` (không có mô tả thì `.title`) | Chưa chọn nghề → không có dòng |
 | `interests` | `learner_profiles.interests`, `a; b` → `a, b` | `learner_profiles.interests` | Chưa có sở thích → không có dòng |
+| `field_k`, `career_k` (k = 2…5) | Định nghĩa CIP / mô tả nghề O\*NET của lựa chọn thứ k trong `learner_profile_extras` | như `field` / `career` | Không chọn thêm ngành / nghề → không có dòng |
+
+Mô hình (XGBoost 54 ô) học với một ngành và một nghề mỗi người. Khi có nhiều lựa chọn, mỗi ô hồ sơ của ngành (hoặc nghề) lấy **giá trị lớn nhất theo từng khóa** trên các lựa chọn, rồi mới điền trung tính và chuẩn hóa z như cũ. Chỉ một lựa chọn thì phép tính giữ nguyên ([HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) §6).
 
 | Ràng buộc | Định nghĩa | Tác dụng |
 |---|---|---|
 | `learner_profile_chunks_pkey` | `PRIMARY KEY (user_id, chunk_key)` | Mỗi người tối đa một chunk mỗi loại. Khóa tự nhiên, không cần cột `id` |
-| `ck_profile_chunk_key` | `CHECK (chunk_key IN ('field','career','interests'))` | |
+| `ck_profile_chunk_key` | `CHECK (chunk_key IN ('field','career','interests','field_2',…,'field_5','career_2',…,'career_5'))` | |
 | `ck_profile_chunk_nonempty` | `CHECK (length(content) > 0)` | Trường bỏ trống thì **xóa** dòng, không lưu chuỗi rỗng |
 | `learner_profile_chunks_user_id_fkey` | `FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE` | Xóa tài khoản thì xóa chunk, rồi xóa tiếp vector |
 
@@ -1004,3 +1820,4 @@ Các script migration chạy một lần đã được xóa khỏi `scripts/` sa
 | 20/12/2026 | Bỏ trạng thái `in_progress`: 35.868 lượt gộp vào `completed`; `ck_interaction_status` chỉ còn `completed`, `not_learned` (`migrate_drop_in_progress`) | – |
 | 20/12/2026 | Nạp đủ `data_cf_4114`: +57.968 người học (hồ sơ trống), +240.508 lượt `cf` (`migrate_cf_users`, một giao dịch, COPY). Gỡ: `migrate_cf_users rollback` | – |
 | 20/12/2026 | Xuất bản `hybrid-lambda-20261220-213451` (thêm trần λmax = 0,4); `prune --keep 0` xóa bản `20261213-125022`; `VACUUM FULL` (610 → 439 MB) | – |
+| 23/12/2026 | **Chọn nhiều ngành / mục tiêu nghề** (`migrate_profile_multi apply`): thêm bảng `learner_profile_extras` (25 → 26 bảng), nới `ck_profile_chunk_key` cho chunk `field_2…5`, `career_2…5`. Không chuyển dữ liệu cũ. Gỡ: `migrate_profile_multi rollback` | – |

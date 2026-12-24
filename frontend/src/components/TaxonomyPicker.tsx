@@ -7,13 +7,16 @@ import type { CipProgram, OnetOccupation, SocMajor, TaxonomyMatch } from '@/type
 
 /**
  * Ô chọn có ràng buộc danh mục (docs/TAXONOMY.md):
- * - Ngành học → 1 ngành CIP 2020; Mục tiêu nghề → 1 trong 1.016 nghề O*NET-SOC 2019 (duyệt theo 23 nhóm nghề SOC).
+ * - Ngành học → ngành CIP 2020; Mục tiêu nghề → nghề trong 1.016 nghề O*NET-SOC 2019 (duyệt theo 23 nhóm nghề SOC).
+ * - Chọn được NHIỀU (tối đa `max`, mặc định 5): các lựa chọn xếp chồng thành thẻ, khung tìm kiếm + gợi ý phổ biến +
+ *   duyệt danh mục luôn hiện bên dưới để thêm lựa chọn tiếp theo. Thẻ đầu tiên là ngành / nghề chính.
  * Người học gõ tự do để TÌM, nhưng chỉ lưu được giá trị đã CHỌN trong danh sách (máy chủ từ chối chữ ngoài danh mục).
  * Giao diện không hiển thị mã danh mục – chỉ tên ngành / nghề và nhóm của nó.
  */
 
-export interface FieldValue { field: CipProgram; input: string | null; match: TaxonomyMatch | null }
-export interface CareerValue { onet: OnetOccupation; major: SocMajor; input: string | null; match: TaxonomyMatch | null }
+/** fresh = chọn trong phiên này (gửi kèm chữ đã gõ + cách ra mã); lựa chọn nạp từ hồ sơ giữ nguyên thông tin cũ. */
+export interface FieldValue { field: CipProgram; input: string | null; match: TaxonomyMatch | null; fresh?: boolean }
+export interface CareerValue { onet: OnetOccupation; major: SocMajor; input: string | null; match: TaxonomyMatch | null; fresh?: boolean }
 
 type Tone = 'brand' | 'violet'
 const TONE: Record<Tone, { tile: string; ring: string; chip: string }> = {
@@ -51,7 +54,7 @@ function Selected({ icon, tone, title, group, onClear, onEdit }: {
   )
 }
 
-interface Opt { key: string; title: string; sub: ReactNode; via?: string | null; ai?: boolean; pick: () => void }
+interface Opt { key: string; title: string; sub: ReactNode; via?: string | null; ai?: boolean; added?: boolean; pick: () => void }
 
 /** Ô tìm kiếm + danh sách gợi ý, điều khiển bằng bàn phím. */
 function SearchBox({ placeholder, initial, loading, options, onQuery, onCancel, empty, icon, tone, children }: {
@@ -72,7 +75,7 @@ function SearchBox({ placeholder, initial, loading, options, onQuery, onCancel, 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setHi((h) => Math.min(h + 1, options.length - 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)) }
-    else if (e.key === 'Enter') { e.preventDefault(); options[hi]?.pick() }
+    else if (e.key === 'Enter') { e.preventDefault(); if (!options[hi]?.added) options[hi]?.pick() }
     else if (e.key === 'Escape') { setOpen(false); onCancel?.() }
   }
   return (
@@ -90,13 +93,14 @@ function SearchBox({ placeholder, initial, loading, options, onQuery, onCancel, 
         <div id={id} role="listbox" className="absolute z-30 mt-1.5 max-h-[340px] w-full overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
           {options.length === 0 && !loading && <div className="px-3 py-4 text-center text-[13px] text-slate-500">{empty}</div>}
           {options.map((o, i) => (
-            <button type="button" key={o.key} role="option" aria-selected={i === hi} onMouseEnter={() => setHi(i)} onMouseDown={(e) => e.preventDefault()} onClick={o.pick}
-              className={clsx('flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors', i === hi ? 'bg-slate-100' : 'hover:bg-slate-50')}>
+            <button type="button" key={o.key} role="option" aria-selected={i === hi} aria-disabled={o.added} onMouseEnter={() => setHi(i)} onMouseDown={(e) => e.preventDefault()} onClick={o.added ? undefined : o.pick}
+              className={clsx('flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors', o.added ? 'cursor-default opacity-60' : i === hi ? 'bg-slate-100' : 'hover:bg-slate-50')}>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-medium text-slate-800">{o.title}</span>
                 <span className="block truncate text-xs text-slate-400">{o.via ? <>Matched “{o.via}” · </> : null}{o.sub}</span>
               </span>
-              {o.ai && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-2xs font-medium text-violet-600"><Sparkles className="h-3 w-3" />Similar</span>}
+              {o.added ? <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-2xs font-medium text-emerald-700"><Check className="h-3 w-3" />Added</span>
+                : o.ai && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-2xs font-medium text-violet-600"><Sparkles className="h-3 w-3" />Similar</span>}
             </button>
           ))}
         </div>
@@ -181,14 +185,36 @@ function Browser<G extends { key: string; title: string }, I extends { key: stri
   )
 }
 
-// ---------------------------------------------------------------- Ngành học → CIP 2020
-export function FieldOfStudyPicker({ value, onChange, popular }: {
-  value: FieldValue | null; onChange: (v: FieldValue | null) => void
-  popular?: (CipProgram & { count: number })[]
+/** Đã đủ số lựa chọn: khung tìm kiếm ẩn đi, nhắc gỡ bớt một thẻ để thêm. */
+function MaxNote({ max, noun }: { max: number; noun: string }) {
+  return (
+    <p className="flex items-center gap-1.5 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-xs text-slate-500">
+      <Info className="h-3.5 w-3.5 shrink-0" />You’ve added the maximum of {max} {noun}. Remove one to add another.
+    </p>
+  )
+}
+
+/** Thoát chế độ đổi thẻ, giữ nguyên lựa chọn cũ. */
+function CancelEdit({ onClick }: { onClick: () => void }) {
+  return <button type="button" onClick={onClick} className="mt-1.5 text-xs font-semibold text-slate-500 hover:text-ink">Cancel change</button>
+}
+
+/** Cập nhật danh sách khi chọn: thay thẻ đang sửa hoặc thêm vào cuối; bỏ qua mã đã có ở thẻ khác. */
+function placeChoice<T>(list: T[], item: T, editing: number | null, keyOf: (x: T) => string, max: number): T[] | null {
+  const k = keyOf(item)
+  if (list.some((x, i) => keyOf(x) === k && i !== editing)) return null
+  if (editing !== null) return list.map((x, i) => (i === editing ? item : x))
+  return list.length >= max ? null : [...list, item]
+}
+
+// ---------------------------------------------------------------- Ngành học → CIP 2020 (nhiều ngành)
+export function FieldOfStudyPicker({ value, onChange, popular, max = 5 }: {
+  value: FieldValue[]; onChange: (v: FieldValue[]) => void
+  popular?: (CipProgram & { count: number })[]; max?: number
 }) {
-  // editing chỉ bật khi bấm Change; KHÔNG khởi tạo từ value: hồ sơ nạp sau lần render đầu (value lúc đó còn null),
-  // nếu khởi tạo editing = !value thì ô đã chọn không bao giờ hiện lại → luôn thấy khung tìm kiếm.
-  const [editing, setEditing] = useState(false)
+  // editing = chỉ số thẻ đang đổi (khung tìm hiện tại chỗ thẻ đó); null = khung tìm ở cuối dùng để THÊM ngành
+  const [editing, setEditing] = useState<number | null>(null)
+  const [nonce, setNonce] = useState(0)        // đổi key → khung tìm mới, ô nhập trống sau mỗi lần chọn
   const [q, setQ] = useState('')
   const dq = useDebounced(q.trim())
   const res = useQuery({ queryKey: ['cip-search', dq], queryFn: () => api.cipSearch(dq), enabled: dq.length > 0, staleTime: 300_000 })
@@ -196,43 +222,57 @@ export function FieldOfStudyPicker({ value, onChange, popular }: {
   const [family, setFamily] = useState('')
   const families = useQuery({ queryKey: ['cip-families'], queryFn: api.cipFamilies, staleTime: Infinity, enabled: browse })
   const programs = useQuery({ queryKey: ['cip-family', family], queryFn: () => api.cipByFamily(family), staleTime: Infinity, enabled: !!family })
-  const pick = (field: CipProgram, match: TaxonomyMatch) => { onChange({ field, input: q.trim() || null, match }); setEditing(false); setBrowse(false) }
-
-  if (value && !editing)
-    return (
-      <Selected icon={<BookOpen />} tone="brand" title={value.field.title}
-        group={value.field.series_title && value.field.series_title !== value.field.title ? `${value.field.family_title} · ${value.field.series_title}` : value.field.family_title}
-        onEdit={() => { setQ(value.input ?? ''); setEditing(true) }} onClear={() => { onChange(null); setQ(''); setEditing(true) }} />
-    )
+  const taken = (code: string) => value.some((v, i) => v.field.code === code && i !== editing)
+  const reset = () => { setEditing(null); setBrowse(false); setQ(''); setNonce((n) => n + 1) }
+  const pick = (field: CipProgram, match: TaxonomyMatch) => {
+    const next = placeChoice(value, { field, input: q.trim() || null, match, fresh: true }, editing, (x) => x.field.code, max)
+    if (next) onChange(next)
+    reset()
+  }
+  const remove = (i: number) => {
+    onChange(value.filter((_, j) => j !== i))
+    if (editing !== null && i < editing) setEditing(editing - 1)
+  }
 
   const options: Opt[] = (res.data?.items ?? []).map((c) => ({
-    key: c.code, title: c.title, sub: c.family_title, ai: c.match === 'semantic',
+    key: c.code, title: c.title, sub: c.family_title, ai: c.match === 'semantic', added: taken(c.code),
     via: c.match === 'dataset_map' ? c.via : null, pick: () => pick(c, c.match),
   }))
-  return (
-    <div>
-      <SearchBox icon={<BookOpen />} tone="brand" placeholder="Search your field, e.g. Computer Science, MBA" initial={q} loading={res.isFetching}
-        options={options} onQuery={setQ} onCancel={value ? () => setEditing(false) : undefined}
-        empty={<>No matching field. Try another keyword or <button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => setBrowse(true)}>browse by category</button>.</>}>
+  const editor = (initial: string, onCancel?: () => void) => (
+    <SearchBox key={`${editing ?? 'add'}-${nonce}`} icon={<BookOpen />} tone="brand" initial={initial} loading={res.isFetching}
+      placeholder={value.length && editing === null ? 'Add another field, e.g. Data Science, Finance' : 'Search your field, e.g. Computer Science, MBA'}
+      options={options} onQuery={setQ} onCancel={onCancel}
+      empty={<>No matching field. Try another keyword or <button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => setBrowse(true)}>browse by category</button>.</>}>
       <Quick tone="brand" browse={browse} onBrowse={() => setBrowse(!browse)} label="Browse by category"
-        items={q ? [] : (popular ?? []).slice(0, 6).map((p) => ({ key: p.code, title: p.title, pick: () => pick(p, 'browse') }))} />
+        items={q ? [] : (popular ?? []).filter((p) => !taken(p.code)).slice(0, 6).map((p) => ({ key: p.code, title: p.title, pick: () => pick(p, 'browse') }))} />
       {browse && (
         <Browser tone="brand" group={family} onGroup={setFamily} loading={programs.isFetching}
           groups={(families.data ?? []).map((f) => ({ key: f.code, title: f.title }))}
-          items={(programs.data ?? []).map((x) => ({ key: x.code, title: x.title, group: x.series_title, data: x }))}
+          items={(programs.data ?? []).filter((x) => !taken(x.code)).map((x) => ({ key: x.code, title: x.title, group: x.series_title, data: x }))}
           onPick={(i) => pick(i.data, 'browse')} />
       )}
-      </SearchBox>
+    </SearchBox>
+  )
+
+  return (
+    <div className="space-y-2">
+      {value.map((v, i) => editing === i ? <div key={v.field.code}>{editor(v.input ?? '', reset)}<CancelEdit onClick={reset} /></div> : (
+        <Selected key={v.field.code} icon={<BookOpen />} tone="brand" title={v.field.title}
+          group={v.field.series_title && v.field.series_title !== v.field.title ? `${v.field.family_title} · ${v.field.series_title}` : v.field.family_title}
+          onEdit={() => { setQ(v.input ?? ''); setBrowse(false); setEditing(i); setNonce((n) => n + 1) }} onClear={() => remove(i)} />
+      ))}
+      {editing === null && (value.length >= max ? <MaxNote max={max} noun="fields" /> : editor(''))}
     </div>
   )
 }
 
-// ---------------------------------------------------------------- Mục tiêu nghề → 1 trong 1.016 nghề O*NET-SOC 2019
-export function CareerGoalPicker({ value, onChange, popular }: {
-  value: CareerValue | null; onChange: (v: CareerValue | null) => void
-  popular?: { code: string; title: string; soc_major: string; count: number }[]
+// ---------------------------------------------------------------- Mục tiêu nghề → nghề O*NET-SOC 2019 (nhiều nghề)
+export function CareerGoalPicker({ value, onChange, popular, max = 5 }: {
+  value: CareerValue[]; onChange: (v: CareerValue[]) => void
+  popular?: { code: string; title: string; soc_major: string; count: number }[]; max?: number
 }) {
-  const [editing, setEditing] = useState(false)   // như FieldOfStudyPicker: không khởi tạo từ value
+  const [editing, setEditing] = useState<number | null>(null)   // như FieldOfStudyPicker
+  const [nonce, setNonce] = useState(0)
   const [q, setQ] = useState('')
   const dq = useDebounced(q.trim())
   const res = useQuery({ queryKey: ['onet-search', dq], queryFn: () => api.onetSearch(dq), enabled: dq.length > 0, staleTime: 300_000 })
@@ -241,34 +281,49 @@ export function CareerGoalPicker({ value, onChange, popular }: {
   const [major, setMajor] = useState('')
   const occs = useQuery({ queryKey: ['onet-major', major], queryFn: () => api.onetByMajor(major), staleTime: Infinity, enabled: !!major })
   const majorName = (c: string) => majors.data?.find((m) => m.code === c)?.name ?? ''
-  const pickOcc = (o: OnetOccupation, match: TaxonomyMatch) => { onChange({ onet: o, major: { code: o.soc_major, name: o.soc_major_name ?? majorName(o.soc_major) }, input: q.trim() || null, match }); setEditing(false); setBrowse(false) }
-
-  if (value && !editing)
-    return (
-      <Selected icon={<Briefcase />} tone="violet" title={value.onet.title} group={value.major.name}
-        onEdit={() => { setQ(value.input ?? ''); setEditing(true) }} onClear={() => { onChange(null); setQ(''); setEditing(true) }} />
-    )
+  const taken = (code: string) => value.some((v, i) => v.onet.code === code && i !== editing)
+  const reset = () => { setEditing(null); setBrowse(false); setQ(''); setNonce((n) => n + 1) }
+  const pickOcc = (o: OnetOccupation, match: TaxonomyMatch) => {
+    const item = { onet: o, major: { code: o.soc_major, name: o.soc_major_name ?? majorName(o.soc_major) }, input: q.trim() || null, match, fresh: true }
+    const next = placeChoice(value, item, editing, (x) => x.onet.code, max)
+    if (next) onChange(next)
+    reset()
+  }
+  const remove = (i: number) => {
+    onChange(value.filter((_, j) => j !== i))
+    if (editing !== null && i < editing) setEditing(editing - 1)
+  }
 
   const options: Opt[] = (res.data?.items ?? []).map((c) => ({
-    key: c.code, title: c.title, sub: c.soc_major_name, ai: c.match === 'semantic', via: c.via, pick: () => pickOcc(c, c.match),
+    key: c.code, title: c.title, sub: c.soc_major_name, ai: c.match === 'semantic', via: c.via, added: taken(c.code),
+    pick: () => pickOcc(c, c.match),
   }))
-  return (
-    <div>
-      <SearchBox icon={<Briefcase />} tone="violet" placeholder="Search a job title, e.g. Software Engineer" initial={q} loading={res.isFetching}
-        options={options} onQuery={setQ} onCancel={value ? () => setEditing(false) : undefined}
-        empty={<>No matching occupation. Try another keyword or <button type="button" className="font-semibold text-violet-700 hover:underline" onClick={() => setBrowse(true)}>browse by category</button>.</>}>
+  const editor = (initial: string, onCancel?: () => void) => (
+    <SearchBox key={`${editing ?? 'add'}-${nonce}`} icon={<Briefcase />} tone="violet" initial={initial} loading={res.isFetching}
+      placeholder={value.length && editing === null ? 'Add another career goal, e.g. Data Analyst' : 'Search a job title, e.g. Software Engineer'}
+      options={options} onQuery={setQ} onCancel={onCancel}
+      empty={<>No matching occupation. Try another keyword or <button type="button" className="font-semibold text-violet-700 hover:underline" onClick={() => setBrowse(true)}>browse by category</button>.</>}>
       <Quick tone="violet" browse={browse} onBrowse={() => setBrowse(!browse)} label="Browse by category"
-        items={q ? [] : (popular ?? []).slice(0, 6).map((p) => ({
+        items={q ? [] : (popular ?? []).filter((p) => !taken(p.code)).slice(0, 6).map((p) => ({
           key: p.code, title: p.title,
           pick: () => pickOcc({ code: p.code, title: p.title, soc_major: p.soc_major, soc_major_name: majorName(p.soc_major) || null, description: null }, 'browse'),
         }))} />
       {browse && (
         <Browser tone="violet" group={major} onGroup={setMajor} loading={occs.isFetching}
           groups={(majors.data ?? []).map((m) => ({ key: m.code, title: m.name }))}
-          items={(occs.data ?? []).map((o) => ({ key: o.code, title: o.title, data: o }))}
+          items={(occs.data ?? []).filter((o) => !taken(o.code)).map((o) => ({ key: o.code, title: o.title, data: o }))}
           onPick={(i) => pickOcc(i.data, 'browse')} />
       )}
-      </SearchBox>
+    </SearchBox>
+  )
+
+  return (
+    <div className="space-y-2">
+      {value.map((v, i) => editing === i ? <div key={v.onet.code}>{editor(v.input ?? '', reset)}<CancelEdit onClick={reset} /></div> : (
+        <Selected key={v.onet.code} icon={<Briefcase />} tone="violet" title={v.onet.title} group={v.major.name}
+          onEdit={() => { setQ(v.input ?? ''); setBrowse(false); setEditing(i); setNonce((n) => n + 1) }} onClear={() => remove(i)} />
+      ))}
+      {editing === null && (value.length >= max ? <MaxNote max={max} noun="career goals" /> : editor(''))}
     </div>
   )
 }

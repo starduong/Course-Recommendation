@@ -13,7 +13,7 @@ import { TagInput } from '@/components/TagInput'
 import { CareerGoalPicker, FieldOfStudyPicker, type CareerValue, type FieldValue } from '@/components/TaxonomyPicker'
 import type { InteractionStatus, Knowledge, KnowledgeSkill, Profile as ProfileT, ProfileInput } from '@/types'
 
-const empty: ProfileInput = { field_of_study: '', interests: [], career_goal: '' }
+const empty: ProfileInput = { interests: [] }
 
 export const STATUS_LABEL: Record<InteractionStatus, string> = { completed: 'Completed', not_learned: 'Not Learned' }
 export const STATUS_TONE: Record<InteractionStatus, 'green' | 'slate'> = { completed: 'green', not_learned: 'slate' }
@@ -31,22 +31,19 @@ export default function Profile() {
   const opts = useQuery({ queryKey: ['profile-options'], queryFn: api.profileOptions, staleTime: 600_000 })
   const [f, setF] = useState<ProfileInput>(empty)
   const [name, setName] = useState(user?.full_name ?? '')
-  // Ngành / mục tiêu đã chọn trong danh mục; *Touched = người học đã chọn lại trong phiên này
-  const [fieldSel, setFieldSel] = useState<FieldValue | null>(null)
-  const [careerSel, setCareerSel] = useState<CareerValue | null>(null)
-  const [fieldTouched, setFieldTouched] = useState(false)
-  const [careerTouched, setCareerTouched] = useState(false)
+  // Ngành / mục tiêu đã chọn trong danh mục (nhiều lựa chọn, theo thứ tự; phần tử đầu = ngành / nghề chính)
+  const [fieldSel, setFieldSel] = useState<FieldValue[]>([])
+  const [careerSel, setCareerSel] = useState<CareerValue[]>([])
   const [baseline, setBaseline] = useState('')
 
-  const snapshot = (n: string, x: ProfileInput, fs: FieldValue | null, cs: CareerValue | null) =>
-    JSON.stringify([n.trim(), x.field_of_study, x.career_goal, x.interests, fs?.field.code ?? null, cs?.onet.code ?? null])
+  const snapshot = (n: string, x: ProfileInput, fs: FieldValue[], cs: CareerValue[]) =>
+    JSON.stringify([n.trim(), x.interests, fs.map((v) => v.field.code), cs.map((v) => v.onet.code)])
 
   useEffect(() => {
     if (prof.data) {
-      const { field_of_study, interests, career_goal } = prof.data
-      const next = { field_of_study: field_of_study ?? '', interests, career_goal: career_goal ?? '' }
+      const next = { interests: prof.data.interests }
       const [fs, cs] = selectionsOf(prof.data)
-      setF(next); setFieldSel(fs); setCareerSel(cs); setFieldTouched(false); setCareerTouched(false)
+      setF(next); setFieldSel(fs); setCareerSel(cs)
       setBaseline(snapshot(user?.full_name ?? '', next, fs, cs))
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -57,14 +54,10 @@ export default function Profile() {
       if (name.trim() && name.trim() !== user?.full_name) setUser(await api.updateMe(name.trim()))
       return api.saveProfile({
         ...f,
-        // gửi mã; máy chủ đặt field_of_study / career_goal = tên chuẩn của mã
-        field_cip_code: fieldSel?.field.code ?? null,
-        field_input: fieldTouched ? fieldSel?.input ?? null : null,
-        field_match: fieldTouched ? fieldSel?.match ?? null : null,
-        career_onet_code: careerSel?.onet.code ?? null,
-        career_soc_major: careerSel?.major.code ?? null,
-        career_input: careerTouched ? careerSel?.input ?? null : null,
-        career_match: careerTouched ? careerSel?.match ?? null : null,
+        // gửi DANH SÁCH mã theo thứ tự; máy chủ đặt tên chuẩn của mã. Chữ đã gõ / cách ra mã chỉ gửi cho lựa chọn mới
+        // trong phiên này (lựa chọn cũ giữ nguyên thông tin đã lưu)
+        fields: fieldSel.map((v) => ({ code: v.field.code, input: v.fresh ? v.input : null, match: v.fresh ? v.match : null })),
+        careers: careerSel.map((v) => ({ code: v.onet.code, input: v.fresh ? v.input : null, match: v.fresh ? v.match : null })),
         onboarding_completed: finish || prof.data?.onboarding_completed,
       })
     },
@@ -85,12 +78,13 @@ export default function Profile() {
   const o = opts.data
   const set = <K extends keyof ProfileInput>(k: K, v: ProfileInput[K]) => setF((x) => ({ ...x, [k]: v }))
   const dirty = baseline !== '' && snapshot(name, f, fieldSel, careerSel) !== baseline
+  const maxChoices = p.taxonomy?.max_choices ?? 5
 
   // done = đã LƯU trên server (khớp % hoàn thiện); pending = đã chọn trên form nhưng chưa bấm Save
   const checklist = [
     { label: 'Full name', done: !!user?.full_name?.trim(), filled: !!name.trim(), target: 'personal' },
-    { label: 'Field of Study', done: !!p.field_of_study, filled: !!f.field_of_study, target: 'career' },
-    { label: 'Career Goal', done: !!p.career_goal, filled: !!f.career_goal, target: 'career' },
+    { label: 'Field of Study', done: p.fields_of_study.length > 0, filled: fieldSel.length > 0, target: 'career' },
+    { label: 'Career Goal', done: p.career_goals.length > 0, filled: careerSel.length > 0, target: 'career' },
     { label: 'Interests', done: p.interests.length > 0, filled: f.interests.length > 0, target: 'interests' },
     { label: 'Learning history', done: p.n_history > 0 || p.knowledge.n_learned_courses > 0,
       filled: p.n_history > 0 || p.knowledge.n_learned_courses > 0, target: 'history' },
@@ -107,13 +101,11 @@ export default function Profile() {
               <Field label="Email"><input className={inputCls} value={user?.email ?? ''} disabled /></Field>
             </div>
             <div id="career" className="mt-5 grid scroll-mt-32 gap-x-5 gap-y-4 border-t border-slate-100 pt-5 md:grid-cols-2">
-              <TaxonomyField label="Field of Study" source={{ label: "CIP 2020 (Classification of Instructional Programs)", href: "https://en.wikipedia.org/wiki/Classification_of_Instructional_Programs" }}>
-                <FieldOfStudyPicker value={fieldSel} popular={o?.popular_fields}
-                  onChange={(v) => { setFieldSel(v); setFieldTouched(true); set('field_of_study', v?.field.title ?? '') }} />
+              <TaxonomyField label="Field of Study" count={fieldSel.length} max={maxChoices} source={{ label: "CIP 2020 (Classification of Instructional Programs)", href: "https://en.wikipedia.org/wiki/Classification_of_Instructional_Programs" }}>
+                <FieldOfStudyPicker value={fieldSel} popular={o?.popular_fields} max={maxChoices} onChange={setFieldSel} />
               </TaxonomyField>
-              <TaxonomyField label="Career Goal" source={{ label: "O*NET 2019 (Occupational Information Network)", href: "https://www.onetcenter.org/taxonomy/2019/list.html" }}>
-                <CareerGoalPicker value={careerSel} popular={o?.popular_careers}
-                  onChange={(v) => { setCareerSel(v); setCareerTouched(true); set('career_goal', v?.onet.title ?? '') }} />
+              <TaxonomyField label="Career Goal" count={careerSel.length} max={maxChoices} source={{ label: "O*NET 2019 (Occupational Information Network)", href: "https://www.onetcenter.org/taxonomy/2019/list.html" }}>
+                <CareerGoalPicker value={careerSel} popular={o?.popular_careers} max={maxChoices} onChange={setCareerSel} />
               </TaxonomyField>
             </div>
             <div id="interests" className="mt-5 scroll-mt-32 border-t border-slate-100 pt-5">
@@ -183,20 +175,25 @@ function Section({ id, icon, title, children }: { id: string; icon: ReactNode; t
   )
 }
 
-/** Lựa chọn danh mục hiện có của hồ sơ (từ API profile.taxonomy). */
-function selectionsOf(p: ProfileT): [FieldValue | null, CareerValue | null] {
+/** Các lựa chọn danh mục hiện có của hồ sơ, theo thứ tự (từ API profile.taxonomy.fields / careers). */
+function selectionsOf(p: ProfileT): [FieldValue[], CareerValue[]] {
   const t = p.taxonomy
-  const fs = t?.field_cip ? { field: t.field_cip, input: t.field_input ?? null, match: t.field_match ?? null } : null
-  const cs = t?.career_onet && t.career_soc_major ? { onet: t.career_onet, major: t.career_soc_major, input: t.career_input ?? null, match: t.career_match ?? null } : null
+  const fs = (t?.fields ?? []).map((x) => ({ field: x.field, input: x.input, match: x.match }))
+  const cs = (t?.careers ?? []).filter((x) => x.major).map((x) => ({ onet: x.onet, major: x.major, input: x.input, match: x.match }))
   return [fs, cs]
 }
 
 /** Nhãn + thông tin cho ô chọn danh mục (không bọc <label> để click trong danh sách không bị chuyển focus). */
-function TaxonomyField({ label, source, children }: { label: string; source: { label: string; href: string }; children: ReactNode }) {
+function TaxonomyField({ label, source, count, max, children }: {
+  label: string; source: { label: string; href: string }; count: number; max: number; children: ReactNode
+}) {
   return (
     <div>
       <span className="mb-2 flex flex-col gap-0.5">
-        <span className="text-[13px] font-medium text-slate-700">{label}</span>
+        <span className="flex items-baseline justify-between gap-2">
+          <span className="text-[13px] font-medium text-slate-700">{label}</span>
+          <span className="text-xs tnum text-slate-400" title={`You can choose up to ${max}`}>{count}/{max} selected</span>
+        </span>
         <a href={source.href} target="_blank" rel="noopener noreferrer" title="Open the official list"
           className="inline-flex w-fit items-center gap-1 text-xs text-slate-400 transition-colors hover:text-brand-700 hover:underline">
           {source.label}<ExternalLink className="h-3 w-3 shrink-0" />

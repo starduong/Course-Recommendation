@@ -25,6 +25,12 @@ COMPLETENESS_FIELDS = (
 )
 
 
+def summary_text(db: Session, p: M.LearnerProfile) -> str:
+    """Câu tóm tắt hồ sơ: mọi ngành / mục tiêu nghề đã chọn, nối bằng '; ' (một lựa chọn → như trước)."""
+    fields, careers = taxonomy_service.choice_titles(p, db)
+    return profile_text("; ".join(fields) or None, p.interests, "; ".join(careers) or None)
+
+
 def get_or_create(db: Session, user: M.User) -> M.LearnerProfile:
     p = db.get(M.LearnerProfile, user.id)
     if p is None:
@@ -97,15 +103,18 @@ def serialize(db: Session, user: M.User) -> dict:
     p = get_or_create(db, user)
     know = knowledge_skills(db, user.id)
     n_hist = know["n_learned_courses"]
+    fields, careers = taxonomy_service.choice_titles(p, db)
     filled = {
-        "field_of_study": bool(p.field_of_study), "interests": bool(p.interests), "career_goal": bool(p.career_goal),
+        "field_of_study": bool(fields), "interests": bool(p.interests), "career_goal": bool(careers),
         "history": n_hist > 0,
     }
     return {
-        "field_of_study": p.field_of_study, "interests": split_list(p.interests), "career_goal": p.career_goal,
+        "field_of_study": p.field_of_study, "fields_of_study": fields,
+        "interests": split_list(p.interests),
+        "career_goal": p.career_goal, "career_goals": careers,
         "taxonomy": taxonomy_service.profile_view(db, p),
         "knowledge": know,
-        "onboarding_completed": p.onboarding_completed, "profile_text": profile_text(p.field_of_study, p.interests, p.career_goal) or None,
+        "onboarding_completed": p.onboarding_completed, "profile_text": summary_text(db, p) or None,
         **_chunk_status(db, user.id),
         "completeness": round(100 * sum(filled.values()) / len(filled)),
         "missing_fields": [lab for key, lab in COMPLETENESS_FIELDS if not filled[key]],
@@ -115,10 +124,26 @@ def serialize(db: Session, user: M.User) -> dict:
 
 def update(db: Session, user: M.User, data: ProfileIn) -> dict:
     p = get_or_create(db, user)
-    # Ngành → CIP 2020, mục tiêu → O*NET-SOC 2019: lỗi 422 nếu không thuộc danh mục (không ghi gì)
-    taxonomy_service.apply_field(db, p, data.field_cip_code, data.field_of_study, data.field_input, data.field_match)
-    taxonomy_service.apply_career(db, p, data.career_onet_code, data.career_soc_major, data.career_goal,
-                                  data.career_input, data.career_match)
+    # Ngành → CIP 2020, mục tiêu → O*NET-SOC 2019 (mỗi loại 1…5 lựa chọn): kiểm HẾT trước, lỗi 422 nếu một lựa chọn
+    # không thuộc danh mục → không ghi gì
+    T = taxonomy_service
+    if data.fields is not None:
+        f_items = [x.model_dump() for x in data.fields]
+        f_err = lambda n, w: f"fields[{n}]"  # noqa: E731
+    else:                                    # API cũ: một ngành
+        f_items = T.legacy_field_items(data.field_cip_code, data.field_of_study, data.field_input, data.field_match)
+        f_err = lambda n, w: "field_cip_code" if w == "code" else "field_of_study"  # noqa: E731
+    if data.careers is not None:
+        c_items = [x.model_dump() for x in data.careers]
+        c_err = lambda n, w: f"careers[{n}]"  # noqa: E731
+    else:                                    # API cũ: một nghề
+        c_items = T.legacy_career_items(db, data.career_onet_code, data.career_soc_major, data.career_goal,
+                                        data.career_input, data.career_match)
+        c_err = lambda n, w: "career_onet_code" if w == "code" else "career_goal"  # noqa: E731
+    fields = T.resolve_choices(db, p, "field", f_items, f_err)
+    careers = T.resolve_choices(db, p, "career", c_items, c_err)
+    T.write_choices(db, p, "field", fields)
+    T.write_choices(db, p, "career", careers)
     p.interests = "; ".join(data.interests) or None
     if data.onboarding_completed is not None:
         p.onboarding_completed = data.onboarding_completed
@@ -130,7 +155,7 @@ def update(db: Session, user: M.User, data: ProfileIn) -> dict:
     except AppError as e:
         db.rollback()
         log.warning("Chưa mã hóa được chunk hồ sơ của user %s: %s", user.id, e.message)
-    log_event(db, user.id, "profile_update", detail=profile_text(p.field_of_study, p.interests, p.career_goal) or None)
+    log_event(db, user.id, "profile_update", detail=summary_text(db, p) or None)
     return serialize(db, user)
 
 
@@ -153,8 +178,8 @@ def representation(db: Session, user: M.User) -> dict:
     from recsys.hybrid import config as HC
     from recsys.hybrid.engine import HybridContext
     texts, vecs = hybrid_service.sync_profile_chunks(db, user.id)
-    base = {"model": HC.SEM_MODEL, "instruction": HC.SEM_PREFIX, "profile_text": profile_text(
-        *(lambda p: (p.field_of_study, p.interests, p.career_goal))(get_or_create(db, user))) or None}
+    base = {"model": HC.SEM_MODEL, "instruction": HC.SEM_PREFIX,
+            "profile_text": summary_text(db, get_or_create(db, user)) or None}
     if not vecs:
         return {**base, "has_vector": False, "dim": 0, "norm": 0.0, "preview": [], "nearest": [], "chunks": []}
     eng = hybrid_service.hybrid_runtime.engine(db)
@@ -167,6 +192,7 @@ def representation(db: Session, user: M.User) -> dict:
     return {**base, "has_vector": True, "dim": int(first.shape[0]), "norm": float(np.linalg.norm(first)),
             "preview": [float(x) for x in first[:32]], "updated_at": _chunk_status(db, user.id)["vector_updated_at"],
             "chunks": [{"key": k, "label": HC.LABEL[k], "text": texts[k], "dim": int(vecs[k].shape[0]),
-                        "preview": [float(x) for x in vecs[k][:16]]} for k in HC.PROFILE_KEYS if k in vecs],
+                        "preview": [float(x) for x in vecs[k][:16]]}
+                       for k in HC.PROFILE_KEYS + HC.PROFILE_VARIANT_KEYS if k in vecs],
             "nearest": [{"id": by_idx[int(i)].id, "title": by_idx[int(i)].title, "level": by_idx[int(i)].level,
                          "cosine": float(sem[i])} for i in top]}
