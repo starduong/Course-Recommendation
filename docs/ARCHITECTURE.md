@@ -15,8 +15,10 @@ CourseRec AI gợi ý khóa học cho người học dựa trên ba nguồn tín
 Ba điểm thành phần được chuẩn hóa z rồi trộn theo **công thức λ**:
 
 ```
-score(u, i) = λ_u · z_Markov + (1 − λ_u) · [β · z_BGE-M3 + (1 − β) · z_BM25],   λ_u = λmax · n_u / (n_u + μ)
+score(u, i) = λ_u · z_Markov + (1 − λ_u) · [β · z_BGE-M3 + (1 − β) · z_BM25],   λ_u = n_u / (n_u + μ)
 ```
+
+Nhánh `catalog-278` dùng đúng tham số notebook mục 3b: μ = 50, β = 0,5, **không trần** (nhánh `main`, 4.114 khóa, thêm trần λmax = 0,4). Chuyển giữa hai bản: [CATALOG_278.md](CATALOG_278.md).
 
 Sau đó hệ thống lọc khóa không đủ điều kiện (đã học, bị ẩn, chưa học khóa trước trong chuỗi, thiếu kỹ năng đầu vào, trùng tên) và giải thích từng khóa được gợi ý bằng bằng chứng lấy từ chính phép tính. Chi tiết: [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md).
 
@@ -24,9 +26,9 @@ Sau đó hệ thống lọc khóa không đủ điều kiện (đã học, bị 
 
 | Đối tượng | Số lượng |
 |---|---:|
-| Khóa học trong danh mục | 4.114 (278 khóa có lượt học trong tập đánh giá) |
-| Người học của bộ dữ liệu | 78.512 |
-| Lượt học | 359.642 |
+| Khóa học trong danh mục | 278 (178 Coursera + 100 Udemy, đúng `data_Final_can_bang`) |
+| Người học của bộ dữ liệu | 20.544 |
+| Lượt học | 97.719 (train / val / test) |
 | Ngành CIP 2020 / nghề O\*NET | 2.325 / 1.016 |
 
 ## 2. Sơ đồ thành phần
@@ -143,8 +145,9 @@ Chạy bằng `python -m scripts.<tên>` trong `backend/`. Không chạy khi ph�
 | Nhóm | Script |
 |---|---|
 | Khởi tạo | `init_db` (tạo DB, extension, bảng), `import_data` (nạp khóa học, người học, lượt học, tài khoản admin), `migrate_taxonomy` (CIP 2020, O\*NET) |
-| Mô hình lai | `migrate_hybrid` (bảng chunk / vector), `encode_bge_m3_chunks`, `build_hybrid` (học và đánh giá), `extend_hybrid_catalog` (xuất bản trên 4.114 khóa), `backfill_profile_chunks`, `publish_cf_kaggle` |
-| Dữ liệu bổ sung | `migrate_cf_history`, `migrate_cf_users` (nạp đủ `data_cf_4114`) |
+| Mô hình lai | `migrate_hybrid` (bảng chunk / vector), `encode_bge_m3_chunks`, `build_hybrid` (học và đánh giá; `--notebook-grid` cho lưới mục 3b), `extend_hybrid_catalog` (xuất bản trên danh mục trong CSDL), `backfill_profile_chunks`, `publish_cf_kaggle` |
+| Dữ liệu bổ sung | `migrate_cf_history`, `migrate_cf_users` (nạp đủ `data_cf_4114`, chỉ dùng ở bản 4.114 khóa) |
+| Chuyển bản | `migrate_catalog_278` (`status`, `apply`, `rollback`): thu CSDL về 278 khóa của notebook, sao lưu và khôi phục bản 4.114 |
 | Bảo trì | `migrate_db_optimize` (`status`, `apply`, `prune`), `migrate_drop_in_progress` |
 | Đánh giá / kiểm thử | `eval_catalog`, `manual_rec_test` |
 
@@ -157,7 +160,7 @@ Thứ tự chạy đầy đủ nằm trong [README](../README.md#xây-dựng-d�
 flowchart LR
   subgraph BG2[" "]
     direction LR
-    A["data_Final_can_bang<br/>20.544 người · 278 khóa"] -->|build_hybrid| B["Chọn k1/b BM25, cách gộp ô,<br/>XGBoost, μ · β · λmax trên val<br/>đo trên test"]
+    A["data_Final_can_bang<br/>20.544 người · 278 khóa"] -->|build_hybrid| B["Chọn k1/b BM25, cách gộp ô,<br/>XGBoost, μ · β trên val<br/>(lưới notebook, không trần)<br/>đo trên test"]
     B -->|"logs/hybrid_eval_&lt;ts&gt;.pkl"| C["extend_hybrid_catalog"]
     C -->|"một giao dịch"| D[("rec_model_versions (is_active)<br/>chunk · vector · BM25 · 54 ô")]
     C --> E[["artifacts/hybrid/&lt;version&gt;"]]
@@ -169,7 +172,7 @@ flowchart LR
 ```
 
 - **Huấn luyện** (`build_hybrid`) dùng giao thức leave-last-out trên tập đánh giá. Mọi tham số chọn trên tập val, số liệu báo cáo trên tập test.
-- **Xuất bản** (`extend_hybrid_catalog`) giữ nguyên tham số đã học, tính lại BM25 và vector cho 4.114 khóa, ghi một phiên bản mới và đặt `is_active` trong cùng một giao dịch.
+- **Xuất bản** (`extend_hybrid_catalog`) giữ nguyên tham số đã học, tính lại BM25 và vector cho các khóa đang có trong CSDL (278 khóa: từ điển BM25 trùng đúng lúc build), ghi một phiên bản mới và đặt `is_active` trong cùng một giao dịch.
 - **Phục vụ:** `HybridRuntime.engine()` kiểm tra mỗi request:
   - phiên bản `is_active` đổi thì nạp lại toàn bộ mô hình;
   - dấu thời gian của bảng `interactions` đổi thì chỉ đếm lại Markov và độ phổ biến (`set_online`).

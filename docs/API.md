@@ -1,5 +1,9 @@
 # Tài liệu API
 
+> **Nhánh `catalog-278`:** các ví dụ số và số đo trong tài liệu này được đo trên bản **4.114 khóa** (nhánh `main`,
+> công thức λ có trần λmax = 0,4). Cách tính không đổi; trên bản 278 khóa (công thức notebook, không trần) các con số
+> khác. Số liệu của bản 278 khóa: [CATALOG_278.md](CATALOG_278.md) và [DEMO.md](DEMO.md).
+
 | Mục | Giá trị |
 |---|---|
 | Địa chỉ gốc | `http://127.0.0.1:8000` (frontend gọi qua proxy `/api` của Vite) |

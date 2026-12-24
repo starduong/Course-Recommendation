@@ -490,7 +490,7 @@ def test_display_value_decreases_with_rank_in_every_mode(eng, mode):
 # ====================================================================== nhiều ngành / nhiều mục tiêu nghề (23/12/2026)
 def _two_profiles(eng):
     js = np.flatnonzero(eng.B.HAS["description"])
-    a, b = int(js[3]), int(js[400])
+    a, b = int(js[3]), int(js[len(js) * 2 // 3])      # hai khóa xa nhau, đúng cho mọi cỡ catalog (278 / 4.114)
     return [(eng.B.chunk_text["description"][j], eng.B.E["description"][j].copy()) for j in (a, b)]
 
 

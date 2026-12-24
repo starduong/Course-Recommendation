@@ -51,6 +51,10 @@ MU_GRID = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)   # notebook: tới 50 – 
 LMAX_GRID = tuple(np.round(np.arange(.2, 1.01, .1), 1).tolist())   # trần λ; 1,0 = công thức gốc (không trần)
 BETA_GRID = tuple(np.round(np.arange(0, 1.01, .1), 1).tolist())
 FIXED_A = tuple(np.round(np.arange(.1, .91, .1), 1).tolist())
+# --notebook-grid: đúng lưới ô 25 (mục 3b) của notebook – MU = (1, 2, 5, 10, 20, 50), β 0..1 bước 0,1, KHÔNG trần
+# (λ = n/(n+μ)). Dùng cho bản 278 khóa (nhánh catalog-278), nơi mọi tham số phải chuẩn theo notebook.
+NOTEBOOK_MU_GRID = (1, 2, 5, 10, 20, 50)
+NOTEBOOK_LMAX_GRID = (1.0,)
 CHUNK_USERS = 1500
 
 
@@ -350,7 +354,13 @@ def save_state(X: Experiment, path: Path) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=str(DEFAULT_DATA))
+    ap.add_argument("--notebook-grid", action="store_true",
+                    help="chọn μ, β trên đúng lưới mục 3b của notebook (μ ≤ 50, không trần λmax)")
     a = ap.parse_args()
+    if a.notebook_grid:
+        global MU_GRID, LMAX_GRID
+        MU_GRID, LMAX_GRID = NOTEBOOK_MU_GRID, NOTEBOOK_LMAX_GRID
+        say(f"Lưới notebook mục 3b: μ ∈ {MU_GRID}, β ∈ {BETA_GRID}, λmax = 1 (không trần)")
     torch.set_num_threads(max(1, torch.get_num_threads()))
     t0 = time.time()
     data_dir = Path(a.data).resolve()

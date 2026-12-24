@@ -1,5 +1,9 @@
 # Hiệu năng và tốc độ xử lý
 
+> **Nhánh `catalog-278`:** các ví dụ số và số đo trong tài liệu này được đo trên bản **4.114 khóa** (nhánh `main`,
+> công thức λ có trần λmax = 0,4). Cách tính không đổi; trên bản 278 khóa (công thức notebook, không trần) các con số
+> khác. Số liệu của bản 278 khóa: [CATALOG_278.md](CATALOG_278.md) và [DEMO.md](DEMO.md).
+
 Tài liệu này trình bày **số đo thật** về tốc độ xử lý của CourseRec AI: khởi động, mã hóa BGE-M3, BM25, một lần gợi
 ý, truy vấn PostgreSQL + pgvector, API qua HTTP và tải đồng thời. Mỗi chỉ số đều kèm ý nghĩa và cách đọc.
 

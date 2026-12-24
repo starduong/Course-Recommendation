@@ -9,6 +9,10 @@
 > - Huấn luyện / xuất bản: `scripts/build_hybrid.py` → `scripts/extend_hybrid_catalog.py` →
 >   `scripts/backfill_profile_chunks.py`.
 > - Giao diện: `frontend/src/pages/Recommendations.tsx` (tab Compare có bảng λ formula · z-score blend).
+> > **Nhánh `catalog-278` (24/12/2026):** bản phục vụ dùng đúng công thức notebook, **λ_u = n_u/(n_u + μ), μ = 50, β = 0,5,
+> không trần**, trên đúng 278 khóa / 20.544 người của `data_Final_can_bang` (phiên bản `hybrid-lambda-20261224-234649`,
+> test nDCG@10 0,5507). Trần λmax = 0,4 ở mục 5.1 là của nhánh `main` (4.114 khóa), giữ lại làm tham chiếu.
+> Chi tiết và cách chuyển bản: [CATALOG_278.md](CATALOG_278.md).
 > **Lưu trữ chunk, vector, BM25 và phiên bản mô hình:** [DATABASE.md](DATABASE.md) §5 (ví dụ cụ thể) và §6 (chi tiết từng bảng). Luồng một request: [FUNCTIONAL_FLOWS.md](FUNCTIONAL_FLOWS.md) §5.
 
 ## 1. Công thức
@@ -16,15 +20,18 @@
 ```
 điểm(u, i) = λ_u · z_Markov(u, i) + (1 − λ_u) · [ β · z_BGE-M3(u, i) + (1 − β) · z_BM25(u, i) ]
 
-λ_u = λmax · n_u / (n_u + μ)        n_u = Σ_j w_j · t_j        w_j = 0,5^k  (k = 0 cho khóa học gần nhất)
+λ_u = λmax · n_u / (n_u + μ)        n_u = Σ_j w_j · t_j        (nhánh catalog-278: λmax = 1)        w_j = 0,5^k  (k = 0 cho khóa học gần nhất)
 ```
 
 - `t_j` là tổng số lượt chuyển đi từ khóa `j` trong ma trận Markov. `n_u` đo **lượng bằng chứng chuỗi** đứng sau lịch
   sử của người học. Lịch sử toàn khóa ít người đi tiếp, hoặc người mới chưa học gì, cho n_u nhỏ, nên λ_u → 0 và điểm dựa
   vào nội dung. Lịch sử có nhiều lượt chuyển cho λ_u tăng dần nhưng **không vượt λmax**, nên nội dung (BGE‑M3 + BM25)
   luôn giữ ít nhất 1 − λmax của điểm.
-- **μ = 50, β = 0,5, λmax = 0,4**, chọn trên 5.000 người val (`uw`), lấy trung bình qua 6 mức thưa dữ liệu Markov
-  (lưới μ ∈ {1 … 1000} × β ∈ {0 … 1} × λmax ∈ {0,2 … 1}). λmax = 1 là dạng gốc của notebook; lý do thêm trần ở mục 5.1.
+- **Nhánh `catalog-278`: μ = 50, β = 0,5, λmax = 1 (không trần)**, chọn trên 5.000 người val (`uw`), lấy trung bình qua
+  6 mức thưa dữ liệu Markov, trên đúng lưới ô 25 của notebook: μ ∈ {1, 2, 5, 10, 20, 50} × β ∈ {0 … 1}
+  (`build_hybrid --notebook-grid`).
+- Nhánh `main`: μ = 50, β = 0,5, λmax = 0,4, trên lưới mở rộng μ ∈ {1 … 1000} × β × λmax ∈ {0,2 … 1}; lý do thêm trần ở
+  mục 5.1.
   App học lại theo đúng quy trình, không chép số.
 - `z` dùng `ztk`: z-score trên các khóa chưa học, không kẹp, nên thang đo của ba thành phần so được với nhau.
 
@@ -92,23 +99,37 @@ phiên bản (có kiểm sha256) để tham chiếu, nhưng engine không nạp.
 
 ## 5. Kết quả đánh giá
 
-**Thiết lập** (`build_hybrid.py`, báo cáo `logs/hybrid_eval_20261220_213352.json`, phiên bản `hybrid-lambda-20261220-213451`):
+**Thiết lập** (`build_hybrid.py`). Nhánh `catalog-278`: `build_hybrid --notebook-grid`, báo cáo `logs/hybrid_eval_20261224_234504.json`, phiên bản `hybrid-lambda-20261224-234649`. Các dòng có trần / μ = 200 lấy từ báo cáo `logs/hybrid_eval_20261220_213352.json` của nhánh `main` (cùng dữ liệu, cùng giao thức):
 - Dữ liệu `data_Final_can_bang`: 20.544 người học, 278 khóa (178 Coursera + 100 Udemy), 97.719 lượt.
 - Khóa cuối của mỗi người là đáp án test, khóa kế cuối là đáp án val. Xếp hạng mọi khóa chưa học.
 - Test gồm **toàn bộ 20.544 người**. Markov và độ phổ biến được tính sạch theo thời gian, chia theo 46 quý.
 
 | Phương pháp | val nDCG@10 (uw) | **test nDCG@10** | HR@10 | MRR | Notebook test nDCG@10 |
 |---|---:|---:|---:|---:|---:|
-| **Hybrid λ có trần** (μ = 50, β = 0,5, λmax = 0,4) | 0,5556 | **0,5548** | 0,6942 | 0,5200 | – |
-| Hybrid λ không trần, tốt nhất trên val (μ = 200, β = 0,5) | 0,5530 | 0,5534 | 0,7017 | 0,5159 | – |
-| Hybrid λ không trần, bản cũ `125022` (μ = 50, β = 0,5) | 0,5512 | 0,5507 | 0,7004 | 0,5130 | – |
+| **Hybrid λ, bản phục vụ nhánh `catalog-278`** (μ = 50, β = 0,5, không trần = notebook) | 0,5512 | **0,5507** | 0,7004 | 0,5130 | – |
+| Hybrid λ có trần, nhánh `main` (μ = 50, β = 0,5, λmax = 0,4) | 0,5556 | 0,5548 | 0,6942 | 0,5200 | – |
+| Hybrid λ không trần, lưới mở rộng (μ = 200, β = 0,5) | 0,5530 | 0,5534 | 0,7017 | 0,5159 | – |
 | Trọng số cố định (nội dung 0,9, β = 0,5) | 0,5501 | 0,5457 | 0,6765 | 0,5136 | – |
 | Markov bậc 1 | 0,5321 | 0,5392 | 0,6877 | 0,5012 | – |
 | BM25 · 54 ô · XGBoost | 0,5223 | 0,5007 | 0,6319 | 0,4692 | 0,4980 |
 | BGE‑M3 · 54 ô · XGBoost | 0,5209 | 0,5010 | 0,6368 | 0,4683 | 0,5052 |
 | MostPop | 0,0967 | 0,0875 | 0,1703 | 0,0815 | – |
 
-**So cặp trên cùng người** (test, khoảng tin cậy 95% bootstrap):
+**So cặp trên cùng người, bản phục vụ nhánh `catalog-278`** (test, KTC 95% bootstrap):
+
+| So sánh | Chênh | KTC 95% |
+|---|---:|---|
+| Hybrid λ (notebook) − Markov | +0,0114 | [+0,0102; +0,0128] |
+| Hybrid λ (notebook) − trọng số cố định | +0,0050 | [+0,0027; +0,0074] |
+| Hybrid λ (notebook) − BGE‑M3 | +0,0497 | [+0,0460; +0,0533] |
+| Hybrid λ (notebook) − BM25 | +0,0500 | [+0,0462; +0,0535] |
+| BGE‑M3 − BM25 | +0,0003 | [−0,0026; +0,0033] |
+
+Theo mức thưa dữ liệu Markov, bản notebook (μ = 50, không trần) đạt 0,5135 / 0,5144 / 0,5172 / 0,5300 / 0,5403 / 0,5507 ở
+mức 0 / 0,1 / 1 / 5 / 25 / 100%; so với trọng số cố định: hơn ở 0,1%, 1%, 100%, thua ở 5% (−0,0029 [−0,0045; −0,0015]),
+ngang ở 25%.
+
+**So cặp, phiên bản có trần của nhánh `main`** (tham chiếu, test, KTC 95% bootstrap):
 
 | So sánh | Chênh | KTC 95% |
 |---|---:|---|
@@ -213,12 +234,12 @@ lập đã được chạy (khi đó ứng dụng còn chế độ CF, nên có 
 
 | Điểm | Notebook | Ứng dụng |
 |---|---|---|
-| Tham số học được | Học trên Colab (GPU) | **Học lại** bằng cùng quy trình trên CPU (không chép số). μ và β trùng (50; 0,5); thêm trần λmax = 0,4 (chọn trên val, mục 5.1); BM25 cao hơn 0,0027, BGE‑M3 thấp hơn 0,0042 |
+| Tham số học được | Học trên Colab (GPU) | **Học lại** bằng cùng quy trình trên CPU (không chép số). μ và β trùng (50; 0,5). Nhánh `catalog-278`: cùng lưới, không trần; nhánh `main` thêm trần λmax = 0,4 (mục 5.1). BM25 cao hơn 0,0027, BGE‑M3 thấp hơn 0,0042 |
 | `zt` (z từng ô) | Hàng hằng số khi sd ≤ 1e‑6 (ngưỡng tuyệt đối) | Ngưỡng **tương đối** sd ≤ 1e‑6·max(1, \|mean\|). Hàng mà mọi ứng viên cùng giá trị fill (vd. mọi khóa đã học thiếu chunk `learn`, điểm ≈ 11,4) lệch 1–2 ulp float32, nên ngưỡng tuyệt đối biến nhiễu làm tròn thành z = ±1 |
 | Thứ tự lịch sử cùng ngày | Thứ tự dòng dữ liệu (`ord`) | (ngày, id lượt học), trùng thứ tự dòng của build cho cả 20.544 người. **Đã sửa 13/12/2026:** trước đó engine phá hòa theo mã khóa, làm lệch trọng số 0,5^k của 26% người (5.254 người có khóa cùng ngày) |
-| Catalog phục vụ | 278 khóa | XGBoost học trên 278 khóa, rồi **phục vụ 4.114 khóa**: từ điển BM25, vector BGE‑M3 và giá trị fill (`config.pair_fill`) được tính lại, tham số giữ nguyên. Mỗi request chỉ tính các hàng của khóa trong lịch sử (`HybridBundle.pair_rows`) thay vì ma trận 4.114 × 4.114 ([DATABASE.md](DATABASE.md) §7) |
-| Markov | Đếm trên lượt train | Đếm từ **mọi lượt trong DB** (359.642 lượt thật của 78.512 người = đủ `data_cf_4114`, 281.126 lượt chuyển tiếp), và tự cập nhật khi người dùng web học |
-| NCF | Huấn luyện trong notebook | Không phục vụ (gỡ 18/12/2026); bản Kaggle trên 4.114 khóa giữ làm artifact tham chiếu |
+| Catalog phục vụ | 278 khóa | Nhánh `catalog-278`: **đúng 278 khóa**, từ điển BM25 trùng lúc build (17.041 thuật ngữ). Nhánh `main`: XGBoost học trên 278 khóa, rồi **phục vụ 4.114 khóa**: từ điển BM25, vector BGE‑M3 và giá trị fill (`config.pair_fill`) được tính lại, tham số giữ nguyên. Mỗi request chỉ tính các hàng của khóa trong lịch sử (`HybridBundle.pair_rows`) thay vì ma trận 4.114 × 4.114 ([DATABASE.md](DATABASE.md) §7) |
+| Markov | Đếm trên lượt train | Đếm từ **mọi lượt trong DB** và tự cập nhật khi người dùng web học. Nhánh `catalog-278`: 97.722 lượt, 77.174 lượt chuyển tiếp. Nhánh `main`: 359.642 lượt của 78.512 người (đủ `data_cf_4114`), 281.126 lượt chuyển tiếp |
+| NCF | Huấn luyện trong notebook | Không phục vụ (gỡ 18/12/2026). Nhánh `main` giữ bản Kaggle 4.114 khóa làm artifact tham chiếu; nhánh `catalog-278` ghi `config.cf = null` vì NCF không áp được cho 278 khóa |
 | Ngành | Định nghĩa CIP 2020 qua bảng tra `nganh_cip.json` (69 tên ngành); tên ngoài bảng tra giữ chữ gốc | Định nghĩa CIP 2020 tra theo **mã** `field_cip_code` ([TAXONOMY.md](TAXONOMY.md)). Chữ chưa có mã không thành chunk |
 | Chunk nghề | Mô tả nghề O\*NET qua bảng tra `mo_ta_nghe.json` (67 mục tiêu, 2.212 người, biến thể *"mô tả thay tên"*); 72 người ngoài bảng tra giữ chữ gốc | Mô tả O\*NET tra theo **mã** nghề (cùng nghề với notebook cho 2.212/2.212 người); 72 người chưa có mã không có chunk |
 | Người mới | Không có | λ_u = 0 nên điểm dựa vào 18 ô hồ sơ; chưa có hồ sơ thì xếp theo số lượt học |

@@ -32,7 +32,7 @@ Admin ẩn khóa bằng `PATCH /api/admin/courses/{id}` (`courses.is_active = fa
 
 ### 3.2 Chuỗi khóa học
 
-- Danh mục có **280 chuỗi** gồm **1.184 khóa**; thứ tự trong mỗi chuỗi liên tục từ 1 đến n.
+- Danh mục có **14 chuỗi** gồm **82 khóa** (nhánh `main`, 4.114 khóa: 280 chuỗi / 1.184 khóa); thứ tự trong mỗi chuỗi liên tục từ 1 đến n.
 - **Luật:** khóa thứ n > 1 chỉ được gợi ý khi người học **đã học khóa thứ n − 1** của cùng chuỗi.
 - Luật áp cho mọi khóa giữa chuỗi, không phụ thuộc nguồn thông tin tiên quyết (`prerequisite_source`).
 - Panel *Why this course* có câu *Chuỗi khóa học* cho khóa kế tiếp trong chuỗi mà người học đang theo.
@@ -40,7 +40,7 @@ Admin ẩn khóa bằng `PATCH /api/admin/courses/{id}` (`courses.is_active = fa
 ### 3.3 Kỹ năng đầu vào
 
 - **Kỹ năng hiện có** = hợp các kỹ năng đạt được (`skills_text`) của mọi khóa `completed`. Đây cũng là mục *Knowledge & Skills* trên trang hồ sơ. Người học không tự khai báo kỹ năng.
-- **Yêu cầu của khóa** = `required_skills_text`. 2.207 / 4.114 khóa có yêu cầu, trung bình 8,1 kỹ năng (trung vị 6, tối đa 21). 1.907 khóa không yêu cầu gì.
+- **Yêu cầu của khóa** = `required_skills_text`. 175 / 278 khóa có yêu cầu; 103 khóa không yêu cầu gì (nhánh `main`: 2.207 / 4.114 khóa có yêu cầu).
 - **Luật:** khóa chỉ được gợi ý khi kỹ năng hiện có phủ ít nhất `PREREQ_MIN_COVERAGE` số kỹ năng yêu cầu. Mặc định **1,0** (đủ tất cả). So khớp không phân biệt hoa thường và khoảng trắng.
 - **Khóa trong chuỗi phải qua cả luật này.** Đã học khóa liền trước chưa đủ; khóa vẫn bị loại nếu thiếu kỹ năng đầu vào.
 - **Người chưa học khóa nào** không có kỹ năng, nên chỉ nhận khóa không yêu cầu đầu vào. Đây là hành vi mong muốn: bắt đầu từ khóa nhập môn.

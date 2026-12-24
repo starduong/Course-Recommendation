@@ -105,7 +105,7 @@ Trạng thái mô hình **không độc lập** với dữ liệu nghiệp vụ:
 | R3 | Tính độ tương đồng **chính xác** | Kết quả xếp hạng khi phục vụ phải trùng với kết quả đã đánh giá; sai số của ANN làm lệch số liệu báo cáo |
 | R4 | **Truy vấn quan hệ** phong phú | Lọc khóa học theo lĩnh vực / kỹ năng / chuỗi, lịch sử học, thống kê, JOIN giữa hồ sơ, danh mục và khóa học |
 | R5 | Chạy **cục bộ trên Windows**, không tốn phí, một người vận hành, sao lưu đơn giản | Phạm vi đồ án tốt nghiệp |
-| R6 | Có hướng **mở rộng** khi danh mục lớn lên | Hiện 4.114 khóa (khoảng 39 nghìn vector chunk) |
+| R6 | Có hướng **mở rộng** khi danh mục lớn lên | Nhánh `catalog-278`: 278 khóa, khoảng 19 nghìn vector (1.504 chunk khóa + 17.953 chunk hồ sơ); nhánh `main`: 4.114 khóa, khoảng 39 nghìn vector |
 
 ### 4.3 So sánh các nhóm theo yêu cầu
 

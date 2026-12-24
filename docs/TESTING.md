@@ -41,7 +41,7 @@ Một số test tiêu biểu:
 |---|---|
 | `test_lambda_formula` | λ_u = λmax · n/(n + μ), không vượt λmax |
 | `test_formula_and_contributions_consistency` | Điểm Hybrid = Σ trọng số × z, khớp `formula` trả về |
-| `test_pair_rows_equal_full_filled_matrix` | Tính theo hàng lịch sử (phục vụ 4.114 khóa) cho kết quả bằng ma trận đầy đủ |
+| `test_pair_rows_equal_full_filled_matrix` | Tính theo hàng lịch sử (cách phục vụ catalog lớn của nhánh `main`) cho kết quả bằng ma trận đầy đủ |
 | `test_rerank_rules_hold` | Mọi khóa trong Top-10 đủ điều kiện chuỗi và kỹ năng; điểm giảm dần theo hạng |
 | `test_not_learned_course_returns_to_candidates` | Đánh dấu *Not Learned* thì khóa trở lại danh sách ứng viên |
 | `test_hidden_course_excluded_everywhere` | Khóa bị admin ẩn không xuất hiện trong danh sách, chi tiết và gợi ý |
@@ -110,4 +110,4 @@ File sao lưu của lần `apply` không còn trong `backend/backups/`. Muốn �
 | `python -m scripts.build_hybrid` | Học lại và đánh giá theo giao thức leave-last-out trên 20.544 người, 278 khóa. Chọn tham số trên val, báo cáo trên test, so cặp bằng bootstrap | `logs/hybrid_eval_<ts>.json` và `rec_model_versions.metrics` |
 | `python -m scripts.eval_catalog --tag <tên> [--rules]` | So sánh trước / sau khi đổi danh mục hoặc luật trên 2.000 người test | In bảng nDCG@10, HR@10 |
 
-Kết quả của phiên bản đang phục vụ (test nDCG@10 = 0,5548) và các so sánh: [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) §5.
+Kết quả của phiên bản đang phục vụ (nhánh `catalog-278`: test nDCG@10 = 0,5507, đúng công thức notebook; nhánh `main`: 0,5548) và các so sánh: [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md) §5.

@@ -1,5 +1,9 @@
 # Bài thuyết trình CourseRec AI (10 phút)
 
+> **Nhánh `catalog-278`:** các ví dụ số và số đo trong tài liệu này được đo trên bản **4.114 khóa** (nhánh `main`,
+> công thức λ có trần λmax = 0,4). Cách tính không đổi; trên bản 278 khóa (công thức notebook, không trần) các con số
+> khác. Số liệu của bản 278 khóa: [CATALOG_278.md](../CATALOG_278.md) và [DEMO.md](../DEMO.md).
+
 > Kịch bản nói trước hội đồng. Có mốc thời gian, nội dung slide, lời nói và thao tác demo.
 > Mọi số liệu lấy từ [README](../../README.md), [DEMO.md](../DEMO.md), [DATABASE.md §5](../DATABASE.md) và
 > [HYBRID_RECOMMENDER.md](../HYBRID_RECOMMENDER.md). Đó là kết quả chạy thật trên mô hình

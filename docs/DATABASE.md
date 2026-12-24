@@ -6,7 +6,12 @@
 | Extension | pgvector 0.8.7: kiểu `vector`, `sparsevec`, `halfvec` |
 | Kết nối | SQLAlchemy 2 + psycopg 3 (`postgresql+psycopg://`) |
 | Nguồn lược đồ | `backend/app/db/models.py`. DDL đầy đủ được sinh ra ở [`database/schema.sql`](../database/schema.sql) bởi `python -m scripts.init_db` hoặc `migrate_db_optimize apply` |
-| Quy mô (21/12/2026) | **26 bảng** (từ 23/12/2026 thêm `learner_profile_extras`), **439 MB**, một phiên bản mô hình đang hoạt động (`hybrid-lambda-20261220-213451`) |
+| Quy mô (24/12/2026, nhánh `catalog-278`) | **26 bảng**, **184 MB**, một phiên bản mô hình đang hoạt động (`hybrid-lambda-20261224-234649`). Nhánh `main` (4.114 khóa): 439 MB, `hybrid-lambda-20261220-213451` |
+
+> **Nhánh `catalog-278`:** CSDL chỉ chứa 278 khóa, 20.544 người học và 97.719 lượt của notebook ([CATALOG_278.md](CATALOG_278.md)).
+> Lược đồ giống hệt nhánh `main`. Bảng số dòng ở mục 2 đã đo lại trên bản 278 khóa; các ví dụ tính tay chi tiết ở
+> mục 5 và số đo kích thước ở mục 8 được đo trên bản 4.114 khóa (khóa 48, người học 1068), cách lưu và cách tính không đổi,
+> chỉ các con số phụ thuộc danh mục (idf BM25, số chiều từ điển 210.215 → 17.041, kích thước ma trận) khác.
 
 **Quy ước kiểu dữ liệu:**
 
@@ -97,7 +102,7 @@ erDiagram
 
 Bảng trung tâm là `users`. Mỗi người có tối đa 1 hồ sơ, nhiều lượt học, khóa đã lưu, nhật ký và lần gợi ý. Hồ sơ trỏ tới ba danh mục chuẩn: ngành CIP, nghề O\*NET và nhóm nghề SOC.
 
-Từ 23/12/2026 người học chọn được **tối đa 5 ngành và 5 mục tiêu nghề**. Lựa chọn thứ nhất (ngành / nghề chính) vẫn nằm ở `learner_profiles`; lựa chọn thứ 2…5 nằm ở `learner_profile_extras`. Nhờ vậy 78.512 hồ sơ của bộ dữ liệu (mỗi người một ngành, một nghề) không phải chuyển dữ liệu.
+Từ 23/12/2026 người học chọn được **tối đa 5 ngành và 5 mục tiêu nghề**. Lựa chọn thứ nhất (ngành / nghề chính) vẫn nằm ở `learner_profiles`; lựa chọn thứ 2…5 nằm ở `learner_profile_extras`. Nhờ vậy hồ sơ của bộ dữ liệu (20.544; nhánh `main` 78.512) (mỗi người một ngành, một nghề) không phải chuyển dữ liệu.
 
 ![Hình 1.2. ERD nhóm người học và hoạt động](images/erd_1_nguoi_hoc.png)
 
@@ -517,20 +522,20 @@ erDiagram
 
 ## 2. Các bảng
 
-Số dòng và dung lượng đo ngày 21/12/2026. Dung lượng gồm chỉ mục và TOAST; "–" là dưới 0,5 MB.
+Số dòng và dung lượng đo ngày 24/12/2026 trên nhánh `catalog-278`. Dung lượng gồm chỉ mục và TOAST; "–" là dưới 0,5 MB.
 
 ### 2.1 Người học và hoạt động
 
 | Bảng | Dòng | Dung lượng | Vai trò |
 |---|---:|---:|---|
-| `users` | 78.514 | 25 MB | Tài khoản. 78.512 người học của bộ dữ liệu (`is_dataset_user = true`, `dataset_user_id` = userId gốc), tài khoản đăng ký trên web và admin. `role` ∈ `user`, `admin`; `is_active` để khóa tài khoản |
-| `learner_profiles` | 78.514 | 8,3 MB | Hồ sơ 1–1 với `users`: `field_cip_code` (→ CIP 2020), `career_onet_code` (→ O\*NET-SOC), `career_soc_major`, `interests` (chuỗi `a; b`). `*_input` / `*_match` lưu chữ đã gõ và cách ra mã. Người học bổ sung từ `data_cf_4114` có hồ sơ trống |
-| `learner_profile_extras` | 0 | – | Ngành / mục tiêu nghề **thứ 2…5** của một hồ sơ (từ 23/12/2026). Lựa chọn thứ nhất vẫn ở `learner_profiles` |
-| `interactions` | 359.643 | 59 MB | **Lịch sử học**: đầu vào của gợi ý, ma trận Markov và Knowledge & Skills. Duy nhất theo (user, course) |
+| `users` | 20.546 | 6 MB | Tài khoản. 20.544 người học của bộ dữ liệu (`is_dataset_user = true`, `dataset_user_id` = userId gốc), tài khoản đăng ký trên web và admin. `role` ∈ `user`, `admin`; `is_active` để khóa tài khoản |
+| `learner_profiles` | 20.546 | 2,9 MB | Hồ sơ 1–1 với `users`: `field_cip_code` (→ CIP 2020), `career_onet_code` (→ O\*NET-SOC), `career_soc_major`, `interests` (chuỗi `a; b`). `*_input` / `*_match` lưu chữ đã gõ và cách ra mã. (Nhánh `main`: thêm 57.968 người học từ `data_cf_4114` với hồ sơ trống) |
+| `learner_profile_extras` | 1 | – | Ngành / mục tiêu nghề **thứ 2…5** của một hồ sơ (từ 23/12/2026). Lựa chọn thứ nhất vẫn ở `learner_profiles` |
+| `interactions` | 97.722 | 14 MB | **Lịch sử học**: đầu vào của gợi ý, ma trận Markov và Knowledge & Skills. Duy nhất theo (user, course) |
 | `saved_courses` | 0 | – | Khóa đã lưu. Không ảnh hưởng điểm gợi ý |
-| `activity_logs` | 1.092 | – | Nhật ký sự kiện (danh sách sự kiện: [FUNCTIONAL_FLOWS.md](FUNCTIONAL_FLOWS.md) §9) |
-| `recommendation_runs` | 492 | – | Mỗi lần gợi ý: chế độ (`preset`), trọng số (JSONB), số khóa lịch sử, số ứng viên, độ trễ, phiên bản mô hình |
-| `recommendation_items` | 4.280 | 1,1 MB | Từng khóa của một lần gợi ý: hạng, điểm, đóng góp từng thành phần (JSONB) |
+| `activity_logs` | 1.239 | – | Nhật ký sự kiện (danh sách sự kiện: [FUNCTIONAL_FLOWS.md](FUNCTIONAL_FLOWS.md) §9) |
+| `recommendation_runs` | 279 | – | Mỗi lần gợi ý: chế độ (`preset`), trọng số (JSONB), số khóa lịch sử, số ứng viên, độ trễ, phiên bản mô hình |
+| `recommendation_items` | 2.295 | – | Từng khóa của một lần gợi ý: hạng, điểm, đóng góp từng thành phần (JSONB) |
 
 #### Chi tiết cột – nhóm người học và hoạt động
 
@@ -550,7 +555,7 @@ Quy ước cho mọi bảng chi tiết cột ở mục 2:
 | `full_name` | varchar(150) | | | Tên hiển thị |
 | `role` | varchar(10) | | CHECK `user`, `admin`; mặc định `user`; chỉ mục `ix_users_role` | Quyền: 78.513 `user`, 1 `admin` |
 | `is_active` | boolean | | mặc định true | false = tài khoản bị khóa, không đăng nhập được |
-| `is_dataset_user` | boolean | | mặc định false | true với 78.512 người học của bộ dữ liệu; false với tài khoản đăng ký trên web |
+| `is_dataset_user` | boolean | | mặc định false | true với 20.544 người học của bộ dữ liệu (nhánh `main`: 78.512); false với tài khoản đăng ký trên web |
 | `dataset_user_id` | bigint | có | chỉ mục `ix_users_dataset_user_id` | `userId` gốc trong bộ dữ liệu, ví dụ 2064. NULL với tài khoản web |
 | `created_at` | timestamp | | mặc định `now()` | Thời điểm tạo tài khoản (UTC) |
 | `last_login_at` | timestamp | có | | Lần đăng nhập gần nhất |
@@ -570,7 +575,7 @@ Quy ước cho mọi bảng chi tiết cột ở mục 2:
 | `career_input` | varchar(255) | có | | Chữ người học đã gõ |
 | `career_match` | varchar(20) | có | | Cách ra mã nghề: `exact_title` (2.185), `dataset_map` (27), `lexical` (1). Có thể có: `alt_title`, `semantic`, `soc_major`, `user_pick` |
 | `interests` | varchar(1000) | có | | Sở thích, cách nhau bằng `; `, ví dụ `Cloud Computing; Networking` |
-| `onboarding_completed` | boolean | | mặc định false | Đã qua bước khai báo ban đầu chưa (78.512 true) |
+| `onboarding_completed` | boolean | | mặc định false | Đã qua bước khai báo ban đầu chưa (20.544 true) |
 | `updated_at` | timestamp | | mặc định `now()`, tự cập nhật | Lần sửa hồ sơ gần nhất |
 
 **`learner_profile_extras`**: ngành / mục tiêu nghề bổ sung (thêm ngày 23/12/2026, `scripts/migrate_profile_multi.py`)
@@ -588,17 +593,17 @@ Quy ước cho mọi bảng chi tiết cột ở mục 2:
 
 Ràng buộc `ck_profile_extra_code`: `kind = field` thì chỉ có `cip_code`, `kind = career` thì chỉ có `onet_code`. Trùng mã với lựa chọn chính được chặn ở `taxonomy_service.resolve_choices` (bỏ mã trùng). Bảng chỉ được ghi qua `taxonomy_service.write_choices`: mỗi lần lưu hồ sơ, danh sách gửi lên thay cả danh sách cũ, phần tử đầu vào `learner_profiles`, phần còn lại vào bảng này.
 
-**`interactions`**: lịch sử học (359.643 dòng)
+**`interactions`**: lịch sử học (97.722 dòng; nhánh `main` 359.643)
 
 | Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
 |---|---|---|---|---|
 | `id` | integer | | PK, tự tăng | Cùng với `interaction_date` quyết định thứ tự lịch sử (phá hòa khi cùng ngày) |
 | `user_id` | integer | | FK → `users.id` (CASCADE); UNIQUE (`user_id`, `course_id`) | Người học. Mỗi cặp (người, khóa) chỉ một dòng |
 | `course_id` | integer | | FK → `courses.id` (**không** cascade); chỉ mục `ix_interactions_course` | Khóa đã học. Không xóa được khóa đã có lịch sử |
-| `status` | varchar(12) | | CHECK `completed`, `not_learned` | `completed` = đã học (359.640 dòng), dùng cho gợi ý. `not_learned` = giữ bản ghi nhưng loại khỏi mọi tính toán (3 dòng) |
+| `status` | varchar(12) | | CHECK `completed`, `not_learned` | `completed` = đã học (97.719 dòng), dùng cho gợi ý. `not_learned` = giữ bản ghi nhưng loại khỏi mọi tính toán (3 dòng) |
 | `rating` | integer | có | CHECK 0–5 | Số sao: 5 (286.786), 4 (48.512), 3 (12.712), 2 (5.469), 1 (6.147). 0 = lượt của bộ dữ liệu không có sao (14) |
 | `interaction_date` | date | | | Ngày học (từ 15/12/2013 đến 20/12/2026). Với bộ dữ liệu là ngày viết review |
-| `source` | varchar(10) | | CHECK `dataset`, `web`; mặc định `web` | Nguồn: bộ dữ liệu (359.640) hay tạo trên web |
+| `source` | varchar(10) | | CHECK `dataset`, `web`; mặc định `web` | Nguồn: bộ dữ liệu (97.719) hay tạo trên web |
 | `dataset_split` | varchar(5) | có | CHECK `train`, `val`, `test`, `cf` | Vai trò trong giao thức đánh giá: `train` 56.631 · `val` 20.544 · `test` 20.544 · `cf` 261.921 (lượt bổ sung từ `data_cf_4114`). NULL với lượt tạo trên web |
 | `created_at` | timestamp | | mặc định `now()` | Lúc ghi dòng vào DB |
 | `updated_at` | timestamp | | mặc định `now()`, tự cập nhật | Lúc sửa gần nhất, ví dụ khi chuyển sang `not_learned` |
@@ -652,14 +657,14 @@ Ràng buộc `ck_profile_extra_code`: `kind = field` thì chỉ có `cip_code`, 
 
 | Bảng | Dòng | Dung lượng | Vai trò |
 |---|---:|---:|---|
-| `courses` | 4.114 | 16 MB | Danh mục khóa học. `vector_index` = hàng của khóa trong mọi ma trận của mô hình (0–277 là khóa của tập đánh giá). `skills_text` = kỹ năng đạt được; `required_skills_text` = yêu cầu đầu vào; `series`, `series_order`, `prerequisite_source` cho luật chuỗi; `is_active` để ẩn khóa |
-| `skills` | 2.464 | – | Kỹ năng đã chuẩn hóa |
-| `course_skills` | 71.863 | 6,3 MB | Khóa – kỹ năng, `kind` ∈ `gained`, `required`. Phục vụ bộ lọc |
-| `course_categories` | 12.970 | 1,6 MB | Lĩnh vực / lĩnh vực con của khóa (`kind` ∈ `domain`, `subdomain`). Phục vụ bộ lọc |
+| `courses` | 278 | 1,2 MB | Danh mục khóa học. `vector_index` = hàng của khóa trong mọi ma trận của mô hình (0–277 là khóa của tập đánh giá). `skills_text` = kỹ năng đạt được; `required_skills_text` = yêu cầu đầu vào; `series`, `series_order`, `prerequisite_source` cho luật chuỗi; `is_active` để ẩn khóa |
+| `skills` | 1.119 | – | Kỹ năng đã chuẩn hóa |
+| `course_skills` | 4.086 | – | Khóa – kỹ năng, `kind` ∈ `gained`, `required`. Phục vụ bộ lọc |
+| `course_categories` | 788 | – | Lĩnh vực / lĩnh vực con của khóa (`kind` ∈ `domain`, `subdomain`). Phục vụ bộ lọc |
 
 #### Chi tiết cột – nhóm khóa học
 
-**`courses`**: danh mục khóa học (4.114 dòng). Ví dụ trong bảng là khóa `id` 49 *The Data Scientist's Toolbox*.
+**`courses`**: danh mục khóa học (278 dòng; nhánh `main` 4.114). Ví dụ trong bảng là khóa `id` 49 *The Data Scientist's Toolbox*.
 
 | Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
 |---|---|---|---|---|
@@ -678,7 +683,7 @@ Ràng buộc `ck_profile_extra_code`: `kind = field` thì chỉ có `cip_code`, 
 | `prerequisite_raw` | text | có | | Câu tiên quyết gốc của khóa |
 | `prerequisite_source` | varchar(30) | có | | `required_skills_text` được xác định từ đâu (xem bảng giá trị bên dưới) |
 | `level` | varchar(20) | có | chỉ mục `ix_courses_level` | `BEGINNER` 2.205, `INTERMEDIATE` 1.013, `MIXED` 774, `ADVANCED` 107, NULL 15 |
-| `language` | varchar(10) | có | | Ngôn ngữ: `en` cho cả 4.114 khóa |
+| `language` | varchar(10) | có | | Ngôn ngữ: `en` cho cả 278 khóa |
 | `domain`, `subdomain` | varchar(300) | có | | Lĩnh vực / lĩnh vực con dạng chuỗi `a; b`, ví dụ `Data Science; Math and Logic`. Bản tách dòng ở `course_categories` |
 | `specialization` | varchar(300) | có | | Tên chương trình (specialization / certificate) chứa khóa |
 | `series` | varchar(300) | có | chỉ mục (`series`, `series_order`) | Tên chuỗi khóa dùng cho luật chuỗi, ví dụ *Data Science: Foundations using R*. Có ở 1.184 khóa, thuộc 280 chuỗi |
@@ -691,7 +696,7 @@ Ràng buộc `ck_profile_extra_code`: `kind = field` thì chỉ có `cip_code`, 
 | `enrollment_count` | integer | có | | Số đăng ký trên nền tảng, ví dụ 778.572 |
 | `learners_in_data` | integer | | mặc định 0 | Số người học chụp từ CSV lúc nhập, ví dụ 7.178. **Đã lỗi thời, không hiển thị**: web đếm trực tiếp từ `interactions` |
 | `in_specialization` | boolean | | mặc định false | Khóa thuộc một chương trình (2.469 khóa) |
-| `is_active` | boolean | | mặc định true | false = ẩn khóa khỏi web và gợi ý (hiện cả 4.114 khóa đều true) |
+| `is_active` | boolean | | mặc định true | false = ẩn khóa khỏi web và gợi ý (hiện cả 278 khóa đều true) |
 | `created_at` | timestamp | | mặc định `now()` | Lúc nhập |
 
 Giá trị của `prerequisite_source` (định nghĩa theo `data_Final/README.md`):
@@ -809,13 +814,13 @@ Khái niệm vector, cách lưu và ví dụ: mục 5. Đặc tả cột ở cu�
 |---|---:|---:|---|
 | `embedding_models` | 1 | – | Mô hình mã hóa: `BAAI/bge-m3`, 1.024 chiều, 2.048 token |
 | `rec_model_versions` | 1 | – | Phiên bản mô hình: tham số, artifact, kết quả đánh giá. Chỉ một bản `is_active` |
-| `course_chunks` | 20.931 | 17 MB | Văn bản 6 chunk của khóa (chỉ chunk khác rỗng) |
-| `course_chunk_embeddings` | 20.931 | 113 MB | Vector BGE-M3 của chunk khóa |
-| `course_chunk_lexical` | 20.931 | 18 MB | Trọng số BM25 (`sparsevec`) của chunk khóa, theo phiên bản |
-| `lexical_terms` | 210.215 | 24 MB | Từ điển BM25 của phiên bản (`term_id` = chiều của sparsevec) |
+| `course_chunks` | 1.504 | 1,3 MB | Văn bản 6 chunk của khóa (chỉ chunk khác rỗng) |
+| `course_chunk_embeddings` | 1.504 | 8,2 MB | Vector BGE-M3 của chunk khóa |
+| `course_chunk_lexical` | 1.504 | 1,1 MB | Trọng số BM25 (`sparsevec`) của chunk khóa, theo phiên bản |
+| `lexical_terms` | 17.041 | 1,9 MB | Từ điển BM25 của phiên bản (`term_id` = chiều của sparsevec) |
 | `fusion_weights` | 108 | – | 54 ô × 2 họ: vị trí trong vector đặc trưng XGBoost, cách gộp, độ quan trọng |
-| `learner_profile_chunks` | 17.951 | 5 MB | Văn bản chunk hồ sơ của 14.216 người có hồ sơ (`field` 2.294, `career` 2.213, `interests` 13.444) |
-| `learner_profile_chunk_embeddings` | 17.951 | 98 MB | Vector BGE-M3 của chunk hồ sơ |
+| `learner_profile_chunks` | 17.953 | 5 MB | Văn bản chunk hồ sơ của 14.216 người có hồ sơ (`field` 2.294, `career` 2.213, `interests` 13.444) |
+| `learner_profile_chunk_embeddings` | 17.953 | 98 MB | Vector BGE-M3 của chunk hồ sơ |
 
 #### Chi tiết cột – nhóm mô hình lai
 
@@ -851,18 +856,18 @@ Giải thích cách dùng từng bảng và ví dụ đầy đủ ở mục 5–
 | `is_active` | boolean | | mặc định false; chỉ mục duy nhất `WHERE is_active` | Chỉ một phiên bản phục vụ tại một thời điểm |
 | `created_at` | timestamp | | mặc định `now()` | |
 
-**`course_chunks`** (20.931 dòng)
+**`course_chunks`** (1.504 dòng)
 
 | Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
 |---|---|---|---|---|
 | `id` | integer | | PK, tự tăng | |
 | `course_id` | integer | | FK → `courses.id` (CASCADE); UNIQUE (`course_id`, `chunk_key`) | |
-| `chunk_key` | varchar(12) | | CHECK 6 giá trị; chỉ mục | `title` 4.114, `description` 4.114, `syllabus` 4.113, `skills` 4.100, `learn` 2.283, `prereq` 2.207 |
+| `chunk_key` | varchar(12) | | CHECK 6 giá trị; chỉ mục | `title` 278, `description` 278, `syllabus` 278, `skills` 278, `learn` 217, `prereq` 175 |
 | `content` | text | | CHECK độ dài > 0 | Văn bản chunk. Chỉ lưu chunk khác rỗng |
 | `n_chars` | integer | | | Số ký tự (trung bình 924, lớn nhất 36.888) |
 | `content_sha1` | varchar(40) | | | sha1 của văn bản, để phát hiện vector cũ khi văn bản đổi |
 
-**`course_chunk_embeddings`** (20.931 dòng)
+**`course_chunk_embeddings`** (1.504 dòng)
 
 | Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
 |---|---|---|---|---|
@@ -872,7 +877,7 @@ Giải thích cách dùng từng bảng và ví dụ đầy đủ ở mục 5–
 | `content_sha1` | varchar(40) | | | sha1 của văn bản lúc mã hóa. Khác `course_chunks.content_sha1` nghĩa là vector đã cũ |
 | `created_at` | timestamp | | mặc định `now()` | |
 
-**`course_chunk_lexical`** (20.931 dòng)
+**`course_chunk_lexical`** (1.504 dòng)
 
 | Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
 |---|---|---|---|---|
@@ -882,7 +887,7 @@ Giải thích cách dùng từng bảng và ví dụ đầy đủ ở mục 5–
 | `n_terms` | integer | | | Số thuật ngữ khác 0, ví dụ 7 |
 | `doc_len` | double precision | | | Độ dài chunk tính theo số thuật ngữ (dl trong công thức BM25), ví dụ 7 |
 
-**`lexical_terms`** (210.215 dòng)
+**`lexical_terms`** (17.041 dòng)
 
 | Cột | Kiểu | NULL | Ràng buộc / mặc định | Ý nghĩa · ví dụ |
 |---|---|---|---|---|
@@ -1391,8 +1396,8 @@ Mỗi lần `extend_hybrid_catalog` (hoặc `publish_cf_kaggle`) chạy tạo m�
 | Nhóm cột | Nội dung |
 |---|---|
 | Định danh | `version`, `method` (`Công thức λ (mục 3b)`), `embedding_model_id`, `created_at` |
-| BM25 | `bm25_k1` = 0,9, `bm25_b` = 0,75 (chọn trên val), `vocab_size` = 210.215, `tokenizer` (JSONB) |
-| `config` (JSONB) | `formula` (μ = 50, β = 0,5, λmax = 0,4, công thức dạng chữ), `content` (XGBoost, danh sách 54 ô), `pair_fill` (giá trị thay cho ô thiếu chunk), `course_chunks`, `profile_chunks`, `markov`, `catalog` (4.114 khóa, 278 khóa huấn luyện), `components`, nguồn dữ liệu / notebook, `cf` (thông tin NCF tham chiếu) |
+| BM25 | `bm25_k1` = 0,9, `bm25_b` = 0,75 (chọn trên val), `vocab_size` = 17.041 (nhánh `main` 210.215), `tokenizer` (JSONB) |
+| `config` (JSONB) | `formula` (μ = 50, β = 0,5, λmax = 1 ở nhánh `catalog-278` / 0,4 ở nhánh `main`, công thức dạng chữ), `content` (XGBoost, danh sách 54 ô), `pair_fill` (giá trị thay cho ô thiếu chunk), `course_chunks`, `profile_chunks`, `markov`, `catalog` (số khóa phục vụ, 278 khóa huấn luyện), `components`, nguồn dữ liệu / notebook, `cf` (thông tin NCF tham chiếu; `null` ở nhánh `catalog-278`) |
 | `metrics` (JSONB) | Kết quả val / test của mọi phương pháp, theo nhóm người học, so cặp với khoảng tin cậy 95% bootstrap, giao thức đánh giá |
 | Artifact | `artifact_dir` (`hybrid\<version>`), `artifact_sha256`. Engine kiểm sha256 của `xgb_lexical.json`, `xgb_semantic.json` trước khi nạp |
 | `is_active` | Chỉ mục duy nhất có điều kiện: tại một thời điểm chỉ một phiên bản phục vụ. Đổi phiên bản là một UPDATE trong cùng giao dịch ghi dữ liệu |

@@ -285,7 +285,7 @@ flowchart TD
 
 ## 3. Duyệt và tìm khóa học
 
-**Mục đích:** xem danh mục 4.114 khóa, lọc, tìm và mở chi tiết khóa.
+**Mục đích:** xem danh mục 278 khóa (nhánh `main`: 4.114), lọc, tìm và mở chi tiết khóa.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "secondaryColor": "#E0E7FF", "tertiaryColor": "#F1F5F9", "lineColor": "#475569", "textColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#FFFFFF", "clusterBorder": "#CBD5E1", "titleColor": "#0F172A", "actorBkg": "#DBEAFE", "actorBorder": "#2563EB", "actorTextColor": "#0F172A", "actorLineColor": "#94A3B8", "signalColor": "#334155", "signalTextColor": "#0F172A", "noteBkgColor": "#FEF3C7", "noteBorderColor": "#D97706", "noteTextColor": "#0F172A", "labelBoxBkgColor": "#E0E7FF", "labelBoxBorderColor": "#6366F1", "labelTextColor": "#0F172A", "loopTextColor": "#0F172A", "activationBkgColor": "#E0E7FF", "fontSize": "14px"}}}%%
@@ -495,13 +495,13 @@ Cách lưu vector và ví dụ tính một ô: [DATABASE.md](DATABASE.md) §5.
 
 ### 5.3 Trọng số theo người học (λ)
 
-λ_u = λmax · n_u / (n_u + μ), với μ = 50, λmax = 0,4. n_u lớn nghĩa là các khóa người này đã học có nhiều người khác học tiếp, nên tín hiệu Markov đáng tin hơn.
+λ_u = n_u / (n_u + μ), với μ = 50 (nhánh `catalog-278`, đúng notebook mục 3b; nhánh `main` có thêm trần λmax = 0,4). n_u lớn nghĩa là các khóa người này đã học có nhiều người khác học tiếp, nên tín hiệu Markov đáng tin hơn.
 
 | Người học | n_u | λ_u | Điểm dựa vào |
 |---|---:|---:|---|
 | Chưa học khóa nào | 0 | 0 | Chỉ hồ sơ và nội dung |
 | Lịch sử gồm các khóa ít người học tiếp | nhỏ | gần 0 | Chủ yếu nội dung |
-| Lịch sử có nhiều lượt chuyển (trung vị trên web ≈ 549) | lớn | tiến tới 0,4 | 40% Markov, 30% BGE-M3, 30% BM25 |
+| Lịch sử có nhiều lượt chuyển (tập test: λ trung vị 0,91) | lớn | tiến tới 1 | Markov chiếm phần lớn; BGE-M3 và BM25 mỗi bên (1 − λ)/2 |
 
 ### 5.4 Luật lọc
 
@@ -533,15 +533,15 @@ flowchart TD
 
 ### 5.5 Ví dụ: người học 1068
 
-Lịch sử `completed`: Data Science Math Skills → Excel Intermediate I → Excel Intermediate II → The Science of Success. Hồ sơ: Data Science (30.7001), Data Scientists (15-2051.00).
+Lịch sử `completed` (bản 278 khóa): Data Science Math Skills → Excel Intermediate I → Excel Intermediate II. Hồ sơ: Data Science (30.7001), Data Scientists (15-2051.00).
 
 | Bước | Kết quả |
 |---|---|
-| Trọng số lịch sử | The Science of Success 1, Intermediate II 0,5, Intermediate I 0,25, Data Science Math Skills 0,125 |
-| n_u, λ | n_u = 1.090,75 → λ = 0,4 · 1.090,75 / 1.140,75 = 0,3825 |
-| Markov khóa 48 (Excel Advanced) | 0,5 · 424/932 + 0,25 · 133/1.366 = 0,2518, cao nhất trong mọi khóa |
-| Điểm hybrid khóa 48 | 23,8905 → **#1** |
-| Một khóa bị loại | "Foundations: Data, Data, Everywhere" (người này đã đánh dấu *Not Learned* nên lại thành ứng viên) đứng thứ 23 theo điểm nhưng bị loại vì thiếu kỹ năng yêu cầu *Curiosity* |
+| Trọng số lịch sử | Intermediate II 1, Intermediate I 0,5, Data Science Math Skills 0,25 |
+| n_u, λ | n_u = 1 · 664 + 0,5 · 859 + 0,25 · 209 = 1.145,75 → λ = 1.145,75 / 1.195,75 = 0,9582 |
+| Markov khóa 48 (Excel Advanced) | 1 · 338/664 + 0,5 · 91/859 = 0,5620, cao nhất trong mọi khóa (z = 16,18) |
+| Điểm hybrid khóa 48 | 0,9582 · 16,18 + 0,0209 · 4,29 + 0,0209 · 5,29 = 15,70 → **#1** |
+| Một khóa bị loại | "Foundations: Data, Data, Everywhere" (người này đã đánh dấu *Not Learned* nên lại thành ứng viên) đứng thứ 15 theo điểm nhưng bị loại vì thiếu kỹ năng yêu cầu *Curiosity* |
 
 Phản hồi API đầy đủ của ví dụ này: [API.md](API.md).
 
@@ -551,7 +551,7 @@ Phản hồi API đầy đủ của ví dụ này: [API.md](API.md).
 |---|---|
 | Không lịch sử, không hồ sơ | Không có tín hiệu cá nhân: mọi điểm = 0, xếp theo số lượt học giảm dần (`popularity_only = true`). Luật lọc vẫn áp dụng |
 | Có hồ sơ, chưa có lịch sử | λ = 0, Markov = 0; điểm chỉ từ 18 ô hồ sơ. Vì chưa có kỹ năng nào, chỉ khóa không yêu cầu kỹ năng đầu vào và không nằm giữa chuỗi mới qua được luật lọc |
-| Khóa chưa ai học tiếp (ngoài 278 khóa của tập đánh giá) | Markov = 0 cho khóa đó; vẫn có điểm nội dung |
+| Khóa chưa ai học tiếp | Markov = 0 cho khóa đó; vẫn có điểm nội dung |
 | Khóa thiếu một chunk (ví dụ không có `learn`) | Ô tương ứng nhận giá trị trung bình (`pair_fill`), khóa không bị phạt vì thiếu dữ liệu |
 | Engine không nạp được (thiếu phiên bản, vector cũ, artifact sai sha256) | `503 engine_unavailable` kèm lý do. Request đến khi engine **đang** nạp thì chờ nạp xong rồi chạy tiếp |
 | `mode` sai | `422 validation_error` (chỉ nhận `hybrid`, `markov`, `lexical`, `semantic`). Tham số cũ `preset=lai_tat_ca` được hiểu là `hybrid`; `preset` khác: `400 bad_mode` |
@@ -677,7 +677,7 @@ flowchart TD
     S["uvicorn app.main:app"] --> L["lifespan: mở luồng nền warmup<br/>server nhận request ngay"]
     L --> W1["hybrid_runtime.engine(db)"]
     W1 --> W2["load_bundle: phiên bản is_active<br/>chunk, vector BGE-M3, sparsevec BM25, 54 ô<br/>xgb_*.json (kiểm sha256)"]
-    W2 --> W3["catalog 4.114 khóa, độ phổ biến,<br/>ma trận Markov đếm từ interactions"]
+    W2 --> W3["catalog 278 khóa, độ phổ biến,<br/>ma trận Markov đếm từ interactions"]
     L --> W4["PRELOAD_MODEL=true:<br/>nạp BGE-M3 cho tra danh mục và hồ sơ"]
   end
   style BG17 fill:#FFFFFF,stroke:#CBD5E1,stroke-width:1px,color:#0F172A

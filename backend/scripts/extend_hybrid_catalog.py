@@ -180,7 +180,11 @@ def main() -> None:
                 "vector": st.excluded.vector, "content_sha1": st.excluded.content_sha1,
                 "created_at": text("timezone('UTC', now())")}))
         metrics = json.loads(json.dumps(report))
-        if (src.metrics or {}).get("cf_4114"):
+        # Catalog nhỏ hơn số khóa của mô hình NCF (vd. bản 278 khóa, nhánh catalog-278): NCF (Kaggle, 4.114 khóa) không
+        # áp được – bỏ cấu hình CF và kết quả CF 4.114 khóa. Công thức λ không dùng NCF nên gợi ý không đổi.
+        src_cf = src.config.get("cf") or {}
+        cf_fits = int(src_cf.get("n_items") or n) <= n
+        if cf_fits and (src.metrics or {}).get("cf_4114"):
             metrics["cf_4114"] = src.metrics["cf_4114"]
         cfg = {
             "method": "lambda", "source_notebook": C.NOTEBOOK_SOURCE, "data_dir": str(s.data_dir),
@@ -191,10 +195,10 @@ def main() -> None:
             "content": content_cfg, "semantic_model": C.SEM_MODEL,
             "markov": {"source": "interactions (LEARNED_STATUSES), đếm trực tuyến lúc phục vụ"},
             "course_chunks": list(C.COURSE_KEYS), "profile_chunks": list(B["PKEYS"]),
-            "cf": src.config.get("cf"), "cf_source_version": src.version,
+            "cf": src.config.get("cf") if cf_fits else None, "cf_source_version": src.version,
             "ncf_reference": B.get("ncf_choice"),
             "pair_fill": pair_fill,
-            "catalog": {"n_items": n, "n_cf_items": int((src.config.get("cf") or {}).get("n_items") or n),
+            "catalog": {"n_items": n, "n_cf_items": int(src_cf.get("n_items") or n) if cf_fits else 0,
                         "n_trained_items": n_build, "extended_at": datetime.now().isoformat(),
                         "metrics_note": f"metrics đo theo giao thức notebook trên {n_build} khóa (data_Final_can_bang); "
                                         f"phục vụ trên catalog {n} khóa"},
