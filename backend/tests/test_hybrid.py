@@ -169,6 +169,28 @@ def test_formula_and_contributions_consistency(eng):
 
 
 @needs_db
+def test_z_normalized_to_open_unit_interval_keeps_order(eng):
+    """z của Markov / BGE-M3 / BM25 chia cùng một số → |z| lớn nhất = 0,998 (không bao giờ đúng ±1); điểm Hybrid trong
+    (-1, 1); thứ tự giống hệt công thức trên z gốc (ztk)."""
+    from recsys.hybrid.core import formula as fml, ztk
+    from recsys.hybrid.engine import HybridContext
+    keys = eng.B.course_ids
+    ctx = HybridContext(history=[(keys[0], "2024-01-01"), (keys[5], "2024-02-01")], cache_key="pytest-znorm")
+    X = eng.compute(ctx)
+    uns = ~X["seen"][0]
+    comps = ("markov", "semantic", "lexical")
+    top = max(float(np.abs(X["Z"][c][uns]).max()) for c in comps)
+    assert np.isclose(top, C.Z_DISPLAY_MAX, atol=1e-5) and top < 1
+    hyb = eng.mode_score(X, "hybrid")[uns]
+    assert np.all(np.abs(hyb) < 1)
+    raw_z = {c: ztk(X["raw"][c][None], X["seen"])[0] for c in comps}
+    assert np.allclose(X["Z"]["markov"][uns], raw_z["markov"][uns] * X["z_scale"], atol=1e-5)
+    plain = fml(raw_z["markov"], X["n_u"], raw_z["semantic"], raw_z["lexical"], eng.B.mu, eng.B.beta, eng.B.lam_max)[uns]
+    assert np.allclose(hyb, plain * X["z_scale"], atol=1e-5)
+    assert list(np.argsort(-hyb, kind="stable")[:20]) == list(np.argsort(-plain, kind="stable")[:20])
+
+
+@needs_db
 def test_xgboost_shap_sums_to_prediction(eng):
     from recsys.hybrid.engine import HybridContext
     keys = eng.B.course_ids
@@ -432,17 +454,18 @@ def test_courses_outside_training_set_get_content_scores(eng):
 
 
 @needs_db
-def test_dimension_trigger_rejects_wrong_vector():
+@pytest.mark.parametrize("col, value, msg", [
+    ("embedding", "[1,2,3]", "1024"),                       # cột vector(1024): sai số chiều bị PostgreSQL từ chối
+    ("bm25", "{1:1}/5", "vocab_size"),                      # trigger trg_course_chunk_bm25_dim: phải = từ điển hoạt động
+])
+def test_dimension_checks_reject_wrong_vector(col, value, msg):
     from app.db.session import engine as E
     with E.connect() as c:
         tr = c.begin()
         try:
             chunk = c.execute(text("SELECT id FROM course_chunks LIMIT 1")).scalar()
-            mid = c.execute(text("SELECT id FROM embedding_models LIMIT 1")).scalar()
-            with pytest.raises(DBAPIError, match="chiều"):
-                c.execute(text("INSERT INTO course_chunk_embeddings (chunk_id, model_id, vector, content_sha1) "
-                               "VALUES (:c, :m, '[1,2,3]', 'x') ON CONFLICT (chunk_id, model_id) DO UPDATE SET vector = EXCLUDED.vector"),
-                          {"c": chunk, "m": mid})
+            with pytest.raises(DBAPIError, match=msg):
+                c.execute(text(f"UPDATE course_chunks SET {col} = :v WHERE id = :c"), {"c": chunk, "v": value})
         finally:
             tr.rollback()
 
@@ -535,3 +558,58 @@ def test_multi_choice_why_names_best_matching_choice(eng):
         assert ev["profile_variant"] == max(best, key=best.get)
         seen.add(ev["profile_variant"])
     assert seen
+
+
+@needs_db
+def test_new_course_bm25_uses_catalog_formula(eng):
+    """Khóa do quản trị viên thêm (catalog_admin_service) được đánh BM25 bằng bm25_rows với IDF / độ dài TB của catalog:
+    đánh lại chunk của các khóa đã có theo cách đó phải ra ĐÚNG trọng số đã lưu (cùng công thức bm25_D của lúc build)."""
+    from sqlalchemy import func, select
+    from app.db import models as M
+    from app.db.session import SessionLocal
+    from recsys.hybrid.core import bm25_rows, idf_from_weights
+    B = eng.B
+    with SessionLocal() as db:
+        avg = dict(db.execute(select(M.CourseChunk.chunk_key, func.avg(M.CourseChunk.bm25_doc_len))
+                              .where(M.CourseChunk.bm25_doc_len > 0).group_by(M.CourseChunk.chunk_key)).all())
+    n = 0
+    for k in C.COURSE_KEYS:
+        idf = idf_from_weights(B.D[k])
+        for i in range(0, B.n_items, 23):
+            if B.chunk_text[k][i]:
+                new = bm25_rows(B.vectorizer.transform([B.chunk_text[k][i]]), idf, float(avg[k]), B.k1, B.b)
+                assert np.allclose(new.toarray()[0], B.D[k].getrow(i).toarray()[0], rtol=1e-5, atol=1e-6), (k, i)
+                n += 1
+    assert n > 30
+
+
+@needs_db
+def test_online_state_matches_pandas_rebuild(eng):
+    """Tối ưu 25/12/2026: dựng Markov + độ phổ biến từ một truy vấn số nguyên (online_state) phải cho ĐÚNG kết quả như
+    cách cũ qua pandas (popularity + markov_model) – từng phần tử."""
+    from app.db.session import SessionLocal
+    from app.services import hybrid_service as hs
+    with SessionLocal() as db:
+        p0, m0 = hs.popularity(db, eng.n), hs.markov_model(db, eng.n)
+        p1, m1 = hs.online_state(db, eng.n)
+    assert np.array_equal(p0, p1) and np.array_equal(m0.t, m1.t)
+    assert (m0.M != m1.M).nnz == 0 and (m0.P != m1.P).nnz == 0
+    assert ((m0.U.T @ m0.U) != (m1.U.T @ m1.U)).nnz == 0          # số người học chung (giải thích) như cũ
+
+
+@needs_db
+def test_interactions_version_trigger_is_transactional():
+    """data_versions.interactions tăng sau mỗi câu lệnh ghi, và phiên khác chỉ thấy khi đã commit."""
+    from app.db.session import SessionLocal
+    from app.services import hybrid_service as hs
+    with SessionLocal() as a, SessionLocal() as b:
+        if not a.scalar(text("SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_interactions_version')")):
+            pytest.skip("chưa chạy scripts.migrate_perf_tuning")
+        s0 = hs.interactions_stamp(b); b.commit()
+        a.execute(text("UPDATE interactions SET rating = rating WHERE id = -1"))
+        assert hs.interactions_stamp(b) == s0; b.commit()             # chưa commit → phiên khác chưa thấy
+        a.rollback()
+        assert hs.interactions_stamp(b) == s0; b.commit()             # rollback → không đổi
+        a.execute(text("UPDATE interactions SET rating = rating WHERE id = -1")); a.commit()
+        s1 = hs.interactions_stamp(b)
+        assert s1[0] == "v" and s1[1] == s0[1] + 1

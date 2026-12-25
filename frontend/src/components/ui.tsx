@@ -1,6 +1,7 @@
 import clsx from 'clsx'
-import { AlertTriangle, ChevronLeft, ChevronRight, Info, Inbox, Loader2, MoreHorizontal, RefreshCw } from 'lucide-react'
+import { AlertTriangle, ChevronLeft, ChevronRight, Info, Inbox, Loader2, MoreHorizontal, RefreshCw, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { toApiError } from '@/api/client'
 
 export { clsx }
@@ -62,9 +63,10 @@ export function CardHeader({ title, info, meta, action, className }: { title: Re
 export function InfoTip({ children, side = 'bottom', align = 'center', className }: { children: ReactNode; side?: 'bottom' | 'top'; align?: 'center' | 'start' | 'end'; className?: string }) {
   return (
     <span className={clsx('group/tip relative inline-flex', className)}>
-      <button type="button" data-infotip aria-label="Thông tin" className="rounded text-slate-400 transition-colors hover:text-slate-600 focus-visible:text-slate-600">
+      {/* span (không phải button) để không thành control của <label> bao ngoài (Field): bấm tiêu đề vẫn focus ô nhập. */}
+      <span role="button" tabIndex={0} data-infotip aria-label="Thông tin" className="cursor-help rounded text-slate-400 outline-none transition-colors hover:text-slate-600 focus-visible:text-slate-600 focus-visible:ring-2 focus-visible:ring-brand-500/40">
         <Info className="h-3.5 w-3.5" />
-      </button>
+      </span>
       {/* `hidden` (không phải `invisible`) để tooltip không làm tràn trang theo chiều ngang khi ẩn. */}
       <span role="tooltip"
         className={clsx(
@@ -311,20 +313,86 @@ export function PageHeader({ title, description, action, icon, children, classNa
   )
 }
 
-export function Field({ label, hint, error, children, required, info }: { label: string; hint?: ReactNode; error?: string; children: ReactNode; required?: boolean; info?: ReactNode }) {
+/** `group`: control không phải ô nhập đơn (vd. Segmented) → bọc bằng div để bấm nhãn không kích hoạt nút đầu tiên. */
+export function Field({ label, hint, error, children, required, info, group }: { label: string; hint?: ReactNode; error?: string; children: ReactNode; required?: boolean; info?: ReactNode; group?: boolean }) {
+  const Tag = group ? 'div' : 'label'
   return (
-    <label className="block">
+    <Tag className="block">
       <span className="mb-1.5 flex items-center gap-1.5 text-[13px] font-medium text-slate-700">
         {label}{required && <span className="text-rose-500">*</span>}{info && <InfoTip>{info}</InfoTip>}
       </span>
       {children}
       {error ? <span className="mt-1.5 block text-xs text-rose-600">{error}</span> : hint && <span className="mt-1.5 block text-xs text-slate-400">{hint}</span>}
-    </label>
+    </Tag>
   )
 }
 
 export const inputCls = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-[7px] text-sm text-slate-900 placeholder:text-slate-400 transition-colors hover:border-slate-300 focus:border-brand-500 focus:outline-none focus:ring-[3px] focus:ring-brand-500/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500'
 export const selectCls = clsx(inputCls, 'cursor-pointer pr-8')
+export const textareaCls = clsx(inputCls, 'min-h-[88px] resize-y leading-relaxed')
+
+/* ───────────────────────── Drawer (slide-over) ───────────────────────── */
+
+/** Khung trượt từ phải cho form tạo mới: tiêu đề + mô tả, thân cuộn được, chân cố định (nút hành động). Esc / bấm nền để
+ *  đóng (trừ khi `busy`); khóa cuộn trang khi mở. */
+export function Drawer({ open, onClose, title, description, info, icon, children, footer, width = 'max-w-xl', busy }: {
+  open: boolean; onClose: () => void; title: ReactNode; description?: ReactNode; info?: ReactNode; icon?: ReactNode; children: ReactNode
+  footer?: ReactNode; width?: string; busy?: boolean
+}) {
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose() }
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = prev }
+  }, [open, busy, onClose])
+  if (!open) return null
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true">
+      <div className="absolute inset-0 animate-fade-in bg-slate-900/30 backdrop-blur-[2px]" onClick={() => !busy && onClose()} />
+      <div className={clsx('relative flex h-full w-full animate-slide-in flex-col bg-white shadow-lift', width)}>
+        <div className="flex items-start gap-3 border-b border-slate-200/80 px-6 py-5">
+          {icon && <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600 [&>svg]:h-[18px] [&>svg]:w-[18px]">{icon}</span>}
+          <div className="min-w-0 flex-1 self-center">
+            <h2 className="flex items-center gap-2 text-[18px] font-bold leading-tight text-ink">{title}{info && <InfoTip align="start">{info}</InfoTip>}</h2>
+            {description && <p className="mt-1 text-[13px] text-slate-500">{description}</p>}
+          </div>
+          <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"><X className="h-4 w-4" /></button>
+        </div>
+        <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
+        {footer && <div className="flex items-center justify-end gap-2 border-t border-slate-200/80 bg-slate-50/70 px-6 py-3.5">{footer}</div>}
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+/** Nhóm trường trong form dài: tiêu đề nhỏ + mô tả + lưới trường. */
+export function FormSection({ title, description, info, children, className }: { title: string; description?: ReactNode; info?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <section className={clsx('border-b border-slate-100 pb-6 pt-1 last:border-0 last:pb-0 [&+&]:pt-6', className)}>
+      <h3 className="flex items-center gap-1.5 text-[13px] font-semibold uppercase tracking-wide text-slate-500">{title}{info && <InfoTip align="start">{info}</InfoTip>}</h3>
+      {description && <p className="mt-1 text-xs text-slate-400">{description}</p>}
+      <div className="mt-4 grid gap-4">{children}</div>
+    </section>
+  )
+}
+
+/** Nút chọn dạng phân đoạn (ít lựa chọn, ví dụ quyền / cấp độ). */
+export function Segmented<T extends string>({ value, onChange, items, className }: { value: T; onChange: (v: T) => void; items: { value: T; label: ReactNode; icon?: ReactNode }[]; className?: string }) {
+  return (
+    <div className={clsx('inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5', className)} role="radiogroup">
+      {items.map((it) => (
+        <button key={it.value} type="button" role="radio" aria-checked={value === it.value} onClick={() => onChange(it.value)}
+          className={clsx('inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors [&>svg]:h-3.5 [&>svg]:w-3.5',
+            value === it.value ? 'bg-white text-slate-900 shadow-card ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-800')}>
+          {it.icon}{it.label}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 /** Thanh giá trị ngang mảnh (dùng cho score/similarity trong danh sách). */
 export function MeterBar({ value, max, className, color = 'bg-slate-800' }: { value: number; max: number; className?: string; color?: string }) {

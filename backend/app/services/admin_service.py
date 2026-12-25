@@ -76,5 +76,6 @@ def activity(db: Session, kind: str, page: int, page_size: int) -> dict:
                       .order_by(M.RecommendationRun.created_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
     items = [{"id": r.id, "user": e, "preset": r.preset, "n_history": r.n_history, "n_candidates": r.n_candidates,
               "has_profile_vector": r.has_profile_vector, "ncf_available": r.ncf_available,
-              "latency_ms": r.latency_ms, "created_at": r.created_at} for r, e in rows]
+              "latency_ms": r.latency_ms, "rank_ms": (r.timings or {}).get("rank_ms"), "created_at": r.created_at}
+             for r, e in rows]
     return {"items": items, "total": total, "page": page, "page_size": page_size, "pages": max(1, math.ceil(total / page_size))}

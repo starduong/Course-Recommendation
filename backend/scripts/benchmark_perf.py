@@ -114,14 +114,13 @@ def data_sizes() -> dict:
     q = {
         "courses": "SELECT count(*) FROM courses",
         "course_chunks": "SELECT count(*) FROM course_chunks",
-        "course_chunk_embeddings": "SELECT count(*) FROM course_chunk_embeddings",
-        "course_chunk_lexical": "SELECT count(*) FROM course_chunk_lexical l JOIN rec_model_versions v ON v.id = l.model_version_id WHERE v.is_active",
+        "course_chunk_embeddings": "SELECT count(*) FROM course_chunks WHERE embedding IS NOT NULL",
+        "course_chunk_lexical": "SELECT count(*) FROM course_chunks WHERE bm25 IS NOT NULL",
         "users": "SELECT count(*) FROM users",
-        "learner_profile_chunk_embeddings": "SELECT count(*) FROM learner_profile_chunk_embeddings",
+        "learner_profile_chunk_embeddings": "SELECT count(*) FROM learner_profile_chunks WHERE embedding IS NOT NULL",
         "interactions_learned": "SELECT count(*) FROM interactions WHERE status = 'completed'",
     }
-    tables = ["course_chunk_embeddings", "course_chunk_lexical", "course_chunks", "courses", "interactions",
-              "learner_profile_chunk_embeddings", "cip_programs", "onet_occupations", "onet_alt_titles", "users"]
+    tables = ["course_chunks", "courses", "interactions", "learner_profile_chunks", "cip_programs", "onet_occupations", "onet_alt_titles", "users"]
     with SessionLocal() as db:
         out = {k: int(db.execute(text(v)).scalar()) for k, v in q.items()}
         out["table_size_mb"] = {t: round(db.execute(text("SELECT pg_total_relation_size(:t)"), {"t": t}).scalar() / 2**20, 1)
@@ -266,7 +265,7 @@ def bench_engine(quick: bool) -> dict:
         # nhóm người học: số khóa đã học 0 / 1 / 4 / 9 / nhiều nhất; có hồ sơ (3 chunk) trừ nhóm "trống"
         hidden = hidden_indexes(db)
         cnt = db.execute(text(
-            "SELECT u.id, count(i.id) n, (SELECT count(*) FROM learner_profile_chunk_embeddings e WHERE e.user_id = u.id) np "
+            "SELECT u.id, count(i.id) n, (SELECT count(*) FROM learner_profile_chunks e WHERE e.user_id = u.id AND e.embedding IS NOT NULL) np "
             "FROM users u JOIN interactions i ON i.user_id = u.id AND i.status = 'completed' "
             "WHERE u.is_dataset_user GROUP BY u.id")).all()
         def pick(n, need_profile=True):
@@ -360,7 +359,7 @@ def bench_db(quick: bool) -> dict:
     N = 3 if quick else 7
     with SessionLocal() as db:
         uid = db.scalar(text("SELECT id FROM users WHERE email = 'learner217905228@dataset.local'"))
-        qv = db.execute(text("SELECT vector::text FROM learner_profile_chunk_embeddings WHERE user_id = :u AND chunk_key = 'career'"),
+        qv = db.execute(text("SELECT embedding::text FROM learner_profile_chunks WHERE user_id = :u AND chunk_key = 'career'"),
                         {"u": uid}).scalar()
         mv = db.execute(text("SELECT id, vocab_size FROM rec_model_versions WHERE is_active")).one()
         # vector BM25 của chunk 'career' theo đúng cách engine làm (nhị phân, từ điển của phiên bản)
@@ -372,13 +371,12 @@ def bench_db(quick: bool) -> dict:
         sv = "{" + ",".join(f"{j + 1}:1" for j in sorted(qm.indices)) + "}/" + str(mv.vocab_size)   # pgvector: chỉ số từ 1
         cv = db.execute(text("SELECT vector::text FROM cip_programs WHERE code = '30.7001'")).scalar()
         queries = {
-            "dense_knn_title_4114": ("SELECT cc.course_id FROM course_chunk_embeddings e JOIN course_chunks cc ON cc.id = e.chunk_id "
-                                     "WHERE cc.chunk_key = 'title' ORDER BY e.vector <=> CAST(:q AS vector) LIMIT 10", {"q": qv}),
-            "dense_knn_all_chunks": ("SELECT e.chunk_id FROM course_chunk_embeddings e ORDER BY e.vector <=> CAST(:q AS vector) LIMIT 10",
+            "dense_knn_title_4114": ("SELECT course_id FROM course_chunks WHERE chunk_key = 'title' "
+                                     "ORDER BY embedding <=> CAST(:q AS vector) LIMIT 10", {"q": qv}),
+            "dense_knn_all_chunks": ("SELECT id FROM course_chunks ORDER BY embedding <=> CAST(:q AS vector) LIMIT 10",
                                      {"q": qv}),
-            "sparse_bm25_description": ("SELECT cc.course_id FROM course_chunk_lexical l JOIN course_chunks cc ON cc.id = l.chunk_id "
-                                        "WHERE l.model_version_id = :mv AND cc.chunk_key = 'description' "
-                                        "ORDER BY l.weights <#> CAST(:q AS sparsevec) LIMIT 10", {"q": sv, "mv": mv.id}),
+            "sparse_bm25_description": ("SELECT course_id FROM course_chunks WHERE chunk_key = 'description' "
+                                        "ORDER BY bm25 <#> CAST(:q AS sparsevec) LIMIT 10", {"q": sv}),
             "cip_semantic_2143": ("SELECT code FROM cip_programs WHERE vector IS NOT NULL ORDER BY vector <=> CAST(:q AS vector) LIMIT 10",
                                   {"q": cv}),
             "onet_semantic_1016": ("SELECT code FROM onet_occupations WHERE vector_doc IS NOT NULL "

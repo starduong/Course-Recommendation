@@ -89,7 +89,7 @@ def main() -> None:
                 sys.exit(1)
             for tbl in (M.RecommendationItem, M.RecommendationRun, M.ActivityLog, M.SavedCourse,
                         M.Interaction, M.LearnerProfile, M.User,
-                        M.CourseCategory, M.CourseSkill, M.Skill, M.Course):
+                        M.CourseTag, M.Course):
                 db.execute(delete(tbl))
             db.commit()
             log.warning("Đã xóa dữ liệu cũ")
@@ -100,21 +100,15 @@ def main() -> None:
         db.execute(insert(M.Course), rows)
         cmap = dict(db.execute(select(M.Course.course_key, M.Course.id)).all())
 
-        skills = sorted({x for col in ("ky_nang_dat_duoc", "yeu_cau_dau_vao") for v in k[col] for x in split_list(nz(v))})
-        db.execute(insert(M.Skill), [{"name": x} for x in skills])
-        smap = dict(db.execute(select(M.Skill.name, M.Skill.id)).all())
-        cs, cc = set(), set()
+        tags = set()
         for _, r in k.iterrows():
-            for col, kind in (("ky_nang_dat_duoc", "gained"), ("yeu_cau_dau_vao", "required")):
+            for col, kind in (("ky_nang_dat_duoc", "gained"), ("yeu_cau_dau_vao", "required"),
+                              ("linh_vuc", "domain"), ("linh_vuc_con", "subdomain")):
                 for x in split_list(nz(r[col])):
-                    cs.add((cmap[r.courseId], smap[x], kind))
-            for col, kind in (("linh_vuc", "domain"), ("linh_vuc_con", "subdomain")):
-                for x in split_list(nz(r[col])):
-                    cc.add((cmap[r.courseId], kind, x))
-        db.execute(insert(M.CourseSkill), [dict(course_id=c, skill_id=s_, kind=kd) for c, s_, kd in cs])
-        db.execute(insert(M.CourseCategory), [dict(course_id=c, kind=kd, name=n) for c, kd, n in cc])
+                    tags.add((cmap[r.courseId], kind, x))
+        db.execute(insert(M.CourseTag), [dict(course_id=c, kind=kd, name=n) for c, kd, n in tags])
         db.commit()
-        log.info("Khóa học: %d | kỹ năng: %d | liên kết kỹ năng: %d | lĩnh vực: %d", len(rows), len(skills), len(cs), len(cc))
+        log.info("Khóa học: %d | nhãn (kỹ năng, lĩnh vực): %d", len(rows), len(tags))
 
         # ---------------------------------------------------------------- người dùng
         db.add(M.User(email=s.admin_email.lower(), password_hash=hash_password(s.admin_password),

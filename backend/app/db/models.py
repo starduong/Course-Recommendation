@@ -6,8 +6,8 @@ from datetime import date, datetime
 import numpy as np
 from pgvector.sqlalchemy import Vector
 from pgvector.sqlalchemy import HALFVEC, SPARSEVEC
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, ForeignKeyConstraint,
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey,
                         Index, Integer, SmallInteger, String, Text, UniqueConstraint, func, text)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -226,28 +226,21 @@ class Course(Base):
     __table_args__ = (Index("ix_courses_level", "level"), Index("ix_courses_series", "series", "series_order"))
 
 
-class Skill(Base):
-    __tablename__ = "skills"
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    name: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
+COURSE_TAG_KINDS = ("gained", "required", "domain", "subdomain")
 
 
-class CourseSkill(Base):
-    __tablename__ = "course_skills"
+class CourseTag(Base):
+    """Nhãn của khóa học, mỗi dòng một giá trị (từ 25/12/2026 thay 3 bảng skills, course_skills, course_categories):
+    - gained / required: kỹ năng đạt được / kỹ năng đầu vào (tách từ courses.skills_text / required_skills_text);
+    - domain / subdomain: lĩnh vực / lĩnh vực con (tách từ courses.domain / subdomain).
+    Dùng cho bộ lọc và bảng đếm (facets) của trang Courses. Tên nhãn là khóa tự nhiên: không cần bảng danh mục riêng
+    vì nhãn không có thuộc tính nào khác ngoài tên."""
+    __tablename__ = "course_tags"
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True)
-    skill_id: Mapped[int] = mapped_column(ForeignKey("skills.id", ondelete="CASCADE"), primary_key=True)
-    kind: Mapped[str] = mapped_column(String(10), primary_key=True)  # gained | required
-    __table_args__ = (Index("ix_course_skills_skill", "skill_id", "kind"),
-                      CheckConstraint("kind IN ('gained', 'required')", name="ck_course_skill_kind"))
-
-
-class CourseCategory(Base):
-    __tablename__ = "course_categories"
-    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True)
-    kind: Mapped[str] = mapped_column(String(10), primary_key=True)  # domain | subdomain
-    name: Mapped[str] = mapped_column(String(150), primary_key=True)
-    __table_args__ = (Index("ix_course_categories_name", "kind", "name"),
-                      CheckConstraint("kind IN ('domain', 'subdomain')", name="ck_course_category_kind"))
+    kind: Mapped[str] = mapped_column(String(10), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), primary_key=True)
+    __table_args__ = (Index("ix_course_tags_kind_name", "kind", "name"),
+                      CheckConstraint(_in("kind", COURSE_TAG_KINDS), name="ck_course_tag_kind"))
 
 
 class Interaction(Base):
@@ -305,7 +298,8 @@ class RecommendationRun(Base):
     n_candidates: Mapped[int] = mapped_column(Integer, nullable=False)
     has_profile_vector: Mapped[bool] = mapped_column(Boolean, nullable=False)
     ncf_available: Mapped[bool] = mapped_column(Boolean, nullable=False)
-    latency_ms: Mapped[float] = mapped_column(Float, nullable=False)
+    latency_ms: Mapped[float] = mapped_column(Float, nullable=False)          # engine, gồm cả tạo câu Why
+    timings: Mapped[dict | None] = mapped_column(JSONB)                      # ms từng bước (rank_ms = không gồm Why); NULL ở lượt cũ
     artifact_version: Mapped[str] = mapped_column(String(60), nullable=False)   # phiên bản rec_model_versions
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=NOW)
     items: Mapped[list[RecommendationItem]] = relationship(cascade="all, delete-orphan")
@@ -331,29 +325,36 @@ PROFILE_CHUNK_KEYS = ("field", "career", "interests",
                       "field_2", "field_3", "field_4", "field_5", "career_2", "career_3", "career_4", "career_5")
 
 
-class EmbeddingModel(Base):
-    """Danh mục mô hình mã hóa: mỗi vector lưu kèm model_id → nhiều mô hình / số chiều cùng tồn tại, không lẫn."""
-    __tablename__ = "embedding_models"
-    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=True)
-    name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)          # BAAI/bge-m3
-    dim: Mapped[int] = mapped_column(Integer, nullable=False)                            # 768
-    text_prefix: Mapped[str] = mapped_column(String(40), nullable=False, default="")    # 'query: '
-    max_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
-    normalized: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)      # L2 → cosine = tích vô hướng
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=NOW)
+class DataVersion(Base):
+    """Bộ đếm phiên bản dữ liệu (25/12/2026): trigger tăng `version` sau MỖI câu lệnh ghi vào bảng `name`
+    (app/db/ddl_extras.py). Engine gợi ý chỉ cần đọc 1 dòng này để biết có lượt học mới hay không, thay vì quét cả bảng
+    interactions ở mọi request. Cập nhật trong CÙNG giao dịch ghi → phiên bản mới chỉ hiện ra cùng dữ liệu đã commit."""
+    __tablename__ = "data_versions"
+    name: Mapped[str] = mapped_column(String(40), primary_key=True)          # tên bảng được theo dõi: interactions
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=NOW)
 
 
 class RecModelVersion(Base):
-    """Một lần huấn luyện mô hình lai (scripts/build_hybrid.py): cấu hình chọn trên val, kết quả val/test, artifact CF.
-    Chỉ một phiên bản is_active = true (chỉ mục duy nhất có điều kiện)."""
+    """Một phiên bản mô hình lai (scripts/build_hybrid.py → extend_hybrid_catalog.py): tham số đã học, kết quả val/test,
+    artifact. Chỉ một phiên bản is_active = true (chỉ mục duy nhất có điều kiện).
+
+    Từ 25/12/2026 các tham số trước nằm ở 3 bảng riêng được gộp vào đây vì chúng là MỘT PHẦN của phiên bản, luôn đọc /
+    ghi cả khối cùng phiên bản:
+    - embedding_model, embedding_dim  (trước: bảng embedding_models, chỉ 1 dòng);
+    - vocab: từ điển BM25, vị trí trong mảng = chỉ số chiều của sparsevec (trước: lexical_terms, 1 dòng / thuật ngữ);
+    - features: 54 ô của từng họ theo đúng thứ tự đặc trưng XGBoost (trước: fusion_weights, 108 dòng)."""
     __tablename__ = "rec_model_versions"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     version: Mapped[str] = mapped_column(String(60), unique=True, nullable=False)
     method: Mapped[str] = mapped_column(String(120), nullable=False)
-    embedding_model_id: Mapped[int] = mapped_column(ForeignKey("embedding_models.id"), nullable=False)
+    embedding_model: Mapped[str] = mapped_column(String(100), nullable=False)    # BAAI/bge-m3
+    embedding_dim: Mapped[int] = mapped_column(Integer, nullable=False)           # 1024 = số chiều cột vector
     bm25_k1: Mapped[float] = mapped_column(Float, nullable=False)
     bm25_b: Mapped[float] = mapped_column(Float, nullable=False)
     vocab_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    vocab: Mapped[list[str]] = mapped_column(ARRAY(Text()), nullable=False)       # thuật ngữ thứ j = chiều j của BM25
+    features: Mapped[dict] = mapped_column(JSONB, nullable=False)   # {"lexical"|"semantic": [{side, q, d, agg, importance}] × 54}
     tokenizer: Mapped[dict] = mapped_column(JSONB, nullable=False)       # tham số CountVectorizer (TOK_CH)
     config: Mapped[dict] = mapped_column(JSONB, nullable=False)          # công thức λ (μ, β), 2 mô hình XGBoost, NCF, catalog…
     metrics: Mapped[dict] = mapped_column(JSONB, nullable=False)         # val / test từng phương pháp + KTC 95%
@@ -361,97 +362,49 @@ class RecModelVersion(Base):
     artifact_sha256: Mapped[dict] = mapped_column(JSONB, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=NOW)
-    __table_args__ = (Index("ux_rec_model_active", "is_active", unique=True, postgresql_where=text("is_active")),)
+    __table_args__ = (Index("ux_rec_model_active", "is_active", unique=True, postgresql_where=text("is_active")),
+                      CheckConstraint("cardinality(vocab) = vocab_size", name="ck_rec_model_vocab_size"),
+                      CheckConstraint(f"embedding_dim = {EMBED_DIM}", name="ck_rec_model_embedding_dim"))
 
 
 class CourseChunk(Base):
-    """Chunk văn bản của khóa học – chỉ lưu chunk KHÁC RỖNG (thiếu dòng = khóa không có trường đó → ô được fill)."""
+    """Một chunk văn bản của khóa học cùng hai biểu diễn của nó – chỉ lưu chunk KHÁC RỖNG (thiếu dòng = khóa không có
+    trường đó → ô được fill). Từ 25/12/2026 vector BGE-M3 và vector BM25 là cột của chunk (trước: 2 bảng
+    course_chunk_embeddings, course_chunk_lexical) vì hệ thống chỉ dùng một mô hình mã hóa và một phiên bản đang hoạt động.
+    - embedding: BGE-M3 1.024 chiều, chuẩn hóa L2. NULL = chưa mã hóa / văn bản vừa đổi (engine từ chối nạp);
+    - bm25: trọng số idf·tf·(k1+1)/(tf+k1·(1−b+b·dl/avgdl)) theo từ điển của phiên bản đang hoạt động
+      (rec_model_versions.vocab); số chiều = vocab_size (trigger trg_course_chunk_bm25_dim). Xuất bản phiên bản mới ghi
+      lại cột này trong cùng giao dịch kích hoạt."""
     __tablename__ = "course_chunks"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), nullable=False)
     chunk_key: Mapped[str] = mapped_column(String(12), nullable=False)
     content: Mapped[str] = mapped_column(Text(), nullable=False)
     n_chars: Mapped[int] = mapped_column(Integer, nullable=False)
-    content_sha1: Mapped[str] = mapped_column(String(40), nullable=False)    # phát hiện vector cũ khi văn bản đổi
+    content_sha1: Mapped[str] = mapped_column(String(40), nullable=False)    # bộ đệm mã hóa: văn bản không đổi → giữ vector
+    embedding: Mapped[np.ndarray | None] = mapped_column(Vector(EMBED_DIM))
+    bm25: Mapped[object | None] = mapped_column(SPARSEVEC())
+    bm25_doc_len: Mapped[float | None] = mapped_column(Float)                # số từ trong từ điển (dl của BM25)
     __table_args__ = (UniqueConstraint("course_id", "chunk_key", name="uq_course_chunk"),
                       CheckConstraint(_in("chunk_key", COURSE_CHUNK_KEYS), name="ck_course_chunk_key"),
-                      CheckConstraint("length(content) > 0", name="ck_course_chunk_nonempty"))
-
-
-class CourseChunkEmbedding(Base):
-    """Vector dense của chunk khóa học. Cột `vector` không cố định số chiều (nhiều mô hình); ràng buộc số chiều theo
-    embedding_models.dim; chỉ mục HNSW dạng biểu thức (vector::vector(dim)) theo từng mô hình – xem migrate_hybrid."""
-    __tablename__ = "course_chunk_embeddings"
-    chunk_id: Mapped[int] = mapped_column(ForeignKey("course_chunks.id", ondelete="CASCADE"), primary_key=True)
-    model_id: Mapped[int] = mapped_column(ForeignKey("embedding_models.id"), primary_key=True)
-    vector: Mapped[np.ndarray] = mapped_column(Vector(), nullable=False)
-    content_sha1: Mapped[str] = mapped_column(String(40), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=NOW)
-
-
-class LexicalTerm(Base):
-    """Từ điển BM25 của một phiên bản mô hình (unigram + bigram): term_id = chiều trong sparsevec."""
-    __tablename__ = "lexical_terms"
-    model_version_id: Mapped[int] = mapped_column(ForeignKey("rec_model_versions.id", ondelete="CASCADE"), primary_key=True)
-    term_id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    term: Mapped[str] = mapped_column(String(200), nullable=False)
-    __table_args__ = (UniqueConstraint("model_version_id", "term", name="uq_lexical_term"),)
-
-
-class CourseChunkLexical(Base):
-    """Vector từ vựng BM25 của chunk: sparsevec(vocab) chứa trọng số idf·tf·(k1+1)/(tf+k1·(1−b+b·dl/avgdl)).
-    Điểm cặp (chunk a của khóa đã học / hồ sơ → chunk b của ứng viên) = tích vô hướng giữa vector nhị phân của a với
-    sparsevec của b (toán tử <#> của pgvector)."""
-    __tablename__ = "course_chunk_lexical"
-    chunk_id: Mapped[int] = mapped_column(ForeignKey("course_chunks.id", ondelete="CASCADE"), primary_key=True)
-    model_version_id: Mapped[int] = mapped_column(ForeignKey("rec_model_versions.id", ondelete="CASCADE"), primary_key=True)
-    weights: Mapped[object] = mapped_column(SPARSEVEC(), nullable=False)
-    n_terms: Mapped[int] = mapped_column(Integer, nullable=False)
-    doc_len: Mapped[float] = mapped_column(Float, nullable=False)
+                      CheckConstraint("length(content) > 0", name="ck_course_chunk_nonempty"),
+                      CheckConstraint("(bm25 IS NULL) = (bm25_doc_len IS NULL)", name="ck_course_chunk_bm25"))
 
 
 class LearnerProfileChunk(Base):
-    """Chunk hồ sơ người học: field (định nghĩa CIP), career (mô tả nghề O*NET), interests – dựng lại khi hồ sơ đổi."""
+    """Chunk hồ sơ người học: field (định nghĩa CIP), career (mô tả nghề O*NET), interests, field_2…5, career_2…5 –
+    dựng lại khi hồ sơ đổi. embedding: BGE-M3 của content; NULL khi văn bản vừa đổi mà chưa mã hóa lại
+    (trước 25/12/2026: bảng learner_profile_chunk_embeddings)."""
     __tablename__ = "learner_profile_chunks"
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     chunk_key: Mapped[str] = mapped_column(String(12), primary_key=True)
     content: Mapped[str] = mapped_column(Text(), nullable=False)
     content_sha1: Mapped[str] = mapped_column(String(40), nullable=False)
     source: Mapped[str] = mapped_column(String(60), nullable=False)        # learner_profiles.career_goal, onet_occupations.description…
+    embedding: Mapped[np.ndarray | None] = mapped_column(Vector(EMBED_DIM))
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=NOW, onupdate=NOW)
     __table_args__ = (CheckConstraint(_in("chunk_key", PROFILE_CHUNK_KEYS), name="ck_profile_chunk_key"),
                       CheckConstraint("length(content) > 0", name="ck_profile_chunk_nonempty"))
-
-
-class LearnerProfileChunkEmbedding(Base):
-    __tablename__ = "learner_profile_chunk_embeddings"
-    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    chunk_key: Mapped[str] = mapped_column(String(12), primary_key=True)
-    model_id: Mapped[int] = mapped_column(ForeignKey("embedding_models.id"), primary_key=True)
-    vector: Mapped[np.ndarray] = mapped_column(Vector(), nullable=False)
-    content_sha1: Mapped[str] = mapped_column(String(40), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=NOW)
-    __table_args__ = (ForeignKeyConstraint(["user_id", "chunk_key"], ["learner_profile_chunks.user_id",
-                                                                      "learner_profile_chunks.chunk_key"], ondelete="CASCADE"),)
-
-
-class FusionWeight(Base):
-    """Độ quan trọng (total gain của XGBoost, chuẩn hóa tổng = 1) của từng ô trong 54 ô (36 ô lịch sử + 18 ô hồ sơ)
-    của từ vựng / ngữ nghĩa – cột coef giữ tên cũ. Đóng góp của ô cho TỪNG khóa tính bằng SHAP lúc phục vụ."""
-    __tablename__ = "fusion_weights"
-    model_version_id: Mapped[int] = mapped_column(ForeignKey("rec_model_versions.id", ondelete="CASCADE"), primary_key=True)
-    family: Mapped[str] = mapped_column(String(10), primary_key=True)        # lexical | semantic
-    query_side: Mapped[str] = mapped_column(String(8), primary_key=True)     # course (khóa đã học) | profile (hồ sơ)
-    query_chunk: Mapped[str] = mapped_column(String(12), primary_key=True)
-    doc_chunk: Mapped[str] = mapped_column(String(12), primary_key=True)
-    position: Mapped[int] = mapped_column(SmallInteger, nullable=False)       # thứ tự đặc trưng khi học hồi quy
-    aggregation: Mapped[str | None] = mapped_column(String(6))                # tong | max (ô lịch sử); NULL (ô hồ sơ)
-    coef: Mapped[float] = mapped_column(Float, nullable=False)
-    fill_value: Mapped[float | None] = mapped_column(Float)                    # ô hồ sơ: giá trị cho ô thiếu dữ liệu
-    __table_args__ = (CheckConstraint("family IN ('lexical', 'semantic')", name="ck_fusion_family"),
-                      CheckConstraint("query_side IN ('course', 'profile')", name="ck_fusion_side"),
-                      CheckConstraint("(query_side = 'course') = (aggregation IS NOT NULL)", name="ck_fusion_agg"),
-                      CheckConstraint(_in("doc_chunk", COURSE_CHUNK_KEYS), name="ck_fusion_doc_chunk"))
 
 
 # ====================================================================== chỉ mục cho khóa ngoại (kiểm tra DB 07/12/2026)
@@ -465,12 +418,8 @@ FK_INDEXES = (
     Index("ix_taxonomy_aliases_cip", TaxonomyAlias.cip_code),
     Index("ix_taxonomy_aliases_onet", TaxonomyAlias.onet_code),
     Index("ix_taxonomy_aliases_major", TaxonomyAlias.soc_major),
-    Index("ix_rec_model_versions_em", RecModelVersion.embedding_model_id),
-    Index("ix_lpce_model", LearnerProfileChunkEmbedding.model_id),
     # trước đây chỉ tạo trong scripts/migrate_taxonomy.py, migrate_hybrid.py → nay khai báo để init_db / schema.sql đủ
     Index("ix_learner_profiles_cip", LearnerProfile.field_cip_code),
     Index("ix_learner_profiles_onet", LearnerProfile.career_onet_code),
     Index("ix_course_chunks_key", CourseChunk.chunk_key),
-    Index("ix_cce_model", CourseChunkEmbedding.model_id),
-    Index("ix_ccl_version", CourseChunkLexical.model_version_id),
 )

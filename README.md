@@ -3,8 +3,9 @@
 Hệ thống gợi ý khóa học cá nhân hóa, kết hợp hành vi học tập (Markov), biểu diễn ngữ nghĩa (BGE-M3) và so khớp từ khóa
 (BM25) trên hồ sơ người học và lịch sử học.
 
-> **Nhánh `catalog-278`:** danh mục, dữ liệu và tham số đúng notebook `BaoCao54_Final_can_bang.ipynb` (278 khóa,
-> 20.544 người học, công thức λ không trần). Bản 4.114 khóa nằm ở nhánh `main`. Cách chuyển qua lại:
+> **Nhánh `catalog-278`:** danh mục, dữ liệu, công thức và giao thức chọn tham số đúng notebook
+> `BaoCao54_Final_can_bang.ipynb` (278 khóa, 20.544 người học). Công thức λ thêm trần λmax = 0,55; μ = 100, β = 0,5 chọn trên val theo giao thức của
+> notebook. Điểm hiển thị là z chuẩn hóa về (−1; 1). Bản 4.114 khóa nằm ở nhánh `main`. Cách chuyển qua lại:
 > [docs/CATALOG_278.md](docs/CATALOG_278.md).
 
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
@@ -45,14 +46,18 @@ vào bị loại; các khóa còn lại giữ nguyên thứ tự điểm.
 ```
 điểm(u, i) = λ_u · z_Markov + (1 − λ_u) · [ β · z_BGE-M3 + (1 − β) · z_BM25 ]
 
-λ_u = n_u / (n_u + μ)                 μ = 50,  β = 0,5   (đúng notebook mục 3b, không trần)
+λ_u = λmax · n_u / (n_u + μ)          λmax = 0,55, μ = 100, β = 0,5
 ```
 
-- `z` là z-score theo từng người học, tính trên các khóa chưa học.
+- `z` là z-score theo từng người học, tính trên các khóa chưa học. Khi hiển thị, cả ba cột z được chia cho cùng một số
+  D = max|z| của người đó rồi nhân 0,998, nên mọi giá trị nằm trong (−1; 1); thứ hạng, λ và β không đổi. Khi hiển thị, cả ba cột z được chia cho cùng một số
+  D = max|z| của người đó rồi nhân 0,998, nên mọi giá trị nằm trong (−1; 1); thứ hạng, λ và β không đổi.
 - `n_u` là số lượt học tiếp (có trọng số gần đây 0,5^k) xuất phát từ các khóa người học đã học.
-- Người mới (n_u = 0) được gợi ý hoàn toàn theo nội dung. Khi lịch sử nhiều, trọng số Markov tăng dần về 1
-  (trên tập test λ trung vị 0,91).
-- μ, β được chọn trên tập validation, trên đúng lưới của notebook (μ ∈ {1, 2, 5, 10, 20, 50}, β ∈ {0; 0,1; …; 1}).
+- Người mới (n_u = 0) được gợi ý hoàn toàn theo nội dung. Khi lịch sử nhiều, trọng số Markov tăng dần nhưng
+  không vượt 0,55, nên nội dung luôn giữ ít nhất 45% (trên tập test λ trung vị 0,46).
+- μ, β được chọn trên tập validation theo đúng giao thức ô 25 của notebook (TB 6 mức dữ liệu Markov, β ∈ {0; 0,1; …; 1}).
+  Trần λmax = 0,55 do nhóm chọn; với trần đó lưới μ ∈ {1 … 1.000} cho μ = 100
+  ([docs/CATALOG_278.md §1.1](docs/CATALOG_278.md#11-chọn-μ-β-và-trần-λmax)).
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#FFFFFF", "primaryColor": "#DBEAFE", "primaryTextColor": "#0F172A", "primaryBorderColor": "#2563EB", "secondaryColor": "#E0E7FF", "tertiaryColor": "#F1F5F9", "lineColor": "#475569", "textColor": "#0F172A", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#FFFFFF", "clusterBorder": "#CBD5E1", "titleColor": "#0F172A", "actorBkg": "#DBEAFE", "actorBorder": "#2563EB", "actorTextColor": "#0F172A", "actorLineColor": "#94A3B8", "signalColor": "#334155", "signalTextColor": "#0F172A", "noteBkgColor": "#FEF3C7", "noteBorderColor": "#D97706", "noteTextColor": "#0F172A", "labelBoxBkgColor": "#E0E7FF", "labelBoxBorderColor": "#6366F1", "labelTextColor": "#0F172A", "loopTextColor": "#0F172A", "activationBkgColor": "#E0E7FF", "fontSize": "14px"}}}%%
@@ -84,15 +89,19 @@ validation; xếp hạng trên mọi khóa chưa học.
 
 | Phương pháp | nDCG@10 | HR@10 | MRR |
 |---|---:|---:|---:|
-| **Hybrid λ** (μ = 50, β = 0,5, không trần) | **0,5507** | **0,7004** | 0,5130 |
-| Trọng số cố định (nội dung 0,9) | 0,5457 | 0,6765 | **0,5136** |
+| **Hybrid λ** (λmax = 0,55, μ = 100, β = 0,5) | **0,5548** | 0,6973 | **0,5191** |
+| Hybrid λ không trần (μ = 150) | 0,5533 | **0,7022** | 0,5158 |
+| Hybrid λ, lưới gốc notebook (μ = 50, không trần) | 0,5507 | 0,7004 | 0,5130 |
+| Trọng số cố định (nội dung 0,9) | 0,5457 | 0,6765 | 0,5136 |
 | Markov bậc 1 | 0,5392 | 0,6877 | 0,5012 |
 | BGE-M3 · 54 ô · XGBoost | 0,5010 | 0,6368 | 0,4683 |
 | BM25 · 54 ô · XGBoost | 0,5007 | 0,6319 | 0,4692 |
 | MostPop | 0,0875 | 0,1703 | 0,0815 |
 
 Hybrid λ có nDCG@10 cao hơn mọi phương pháp còn lại, và mọi chênh lệch có khoảng tin cậy bootstrap 95% không chứa 0
-(hơn Markov +0,0114 [+0,0102; +0,0128], hơn trọng số cố định +0,0050 [+0,0027; +0,0074]).
+(hơn Markov +0,0156 [+0,0135; +0,0178], hơn trọng số cố định +0,0092 [+0,0075; +0,0108], hơn lưới gốc μ = 50
++0,0041 [+0,0027; +0,0055], hơn bản không trần μ = 150 +0,0015 [+0,0004; +0,0025]). Đổi lại HR@10 thấp hơn bản không
+trần 0,0049: trần giữ nội dung nhiều hơn, khóa đúng lên hạng cao hơn nhưng ít người có khóa đúng trong top-10 hơn.
 Chi tiết bản 278 khóa: [docs/CATALOG_278.md §2](docs/CATALOG_278.md#2-kết-quả-test-20544-người-xếp-hạng-mọi-khóa-chưa-học);
 phân tích theo nhóm và mức thưa dữ liệu: [docs/HYBRID_RECOMMENDER.md §5](docs/HYBRID_RECOMMENDER.md).
 
@@ -188,18 +197,16 @@ Chạy trong `backend/`, theo thứ tự. Dữ liệu nguồn đọc từ `DATA_
 |---:|---|---|
 | 1 | `scripts.import_data` | Khóa học, người học, lượt học của bộ đánh giá |
 | 2 | `scripts.migrate_taxonomy apply` | Danh mục CIP 2020 / O\*NET, gán mã cho hồ sơ |
-| 3 | `scripts.migrate_hybrid apply` | Bảng vector theo chunk |
+| 3 | `scripts.migrate_schema_compact apply` | Chỉ khi nâng DB cũ (27 bảng): gộp còn 19 bảng. DB tạo mới bằng `init_db` đã đúng 19 bảng |
 | 4 | `scripts.migrate_cf_history apply` | Lượt học bổ sung của 20.544 người học |
 | 5 | `scripts.migrate_cf_users apply` | 57.968 người học và 240.508 lượt học còn lại |
 | 6 | `scripts.encode_bge_m3_chunks` | Vector BGE-M3 của mọi chunk (có bộ đệm, chạy tiếp được; CPU khoảng 6 giờ) |
-| 7 | `scripts.publish_cf_kaggle --src <thư mục kết quả>` | Phiên bản mô hình nền (artifact NCF tham chiếu) |
-| 8 | `scripts.build_hybrid --notebook-grid` | Học BM25, XGBoost; chọn μ / β trên lưới mục 3b của notebook (không trần) và xuất báo cáo (khoảng 10 phút) |
+| 8 | `scripts.build_hybrid --lambda-max 0.55` | Học BM25, XGBoost; cố định trần λmax = 0,55, chọn μ / β theo giao thức ô 25 của notebook (lưới μ 1–1.000) và xuất báo cáo (khoảng 10 phút). `--no-cap` = không trần; `--notebook-grid` = đúng lưới gốc μ ≤ 50 |
 | 8b | `scripts.migrate_catalog_278 apply` | Thu CSDL về 278 khóa / 20.544 người / 97.719 lượt của notebook (tự sao lưu `pg_dump` trước, backend phải tắt); sau đó đặt `DATA_DIR=../../data_Final_can_bang` |
-| 9 | `scripts.extend_hybrid_catalog --from-build logs\hybrid_eval_<ts>.pkl` | Xuất bản lên danh mục trong CSDL (278 khóa) và kích hoạt |
+| 9 | `scripts.extend_hybrid_catalog --from-build logs\hybrid_eval_<ts>.pkl` | Xuất bản lên danh mục trong CSDL (278 khóa), kích hoạt và xóa phiên bản cũ trong cùng giao dịch |
 | 10 | `scripts.backfill_profile_chunks` | Chunk hồ sơ và vector của mọi người học |
-| 11 | `scripts.migrate_db_optimize prune --keep 0` | Xóa phiên bản mô hình không còn hoạt động |
 
-`extend_hybrid_catalog` và `publish_cf_kaggle` hỗ trợ `--dry-run`.
+`extend_hybrid_catalog` hỗ trợ `--dry-run`. Bước 8b chạy trên DB 4.114 khóa của nhánh `main` (lược đồ cũ), nên sau nó chạy bước 3 rồi mới tới bước 9.
 
 ## Chạy hệ thống
 
@@ -256,5 +263,5 @@ Thứ tự đọc từ tổng quát đến chi tiết:
 | 11 | [DEMO.md](docs/DEMO.md) | Kịch bản trình diễn |
 | 12 | [THUYET_TRINH.md](docs/report/THUYET_TRINH.md) | Bài thuyết trình 10 phút: lời nói, slide, demo |
 | 13 | [PERFORMANCE.md](docs/PERFORMANCE.md) | Tốc độ xử lý đo thật: khởi động, BGE-M3, BM25, gợi ý, pgvector, API, tải đồng thời |
-| 14 | [CATALOG_278.md](docs/CATALOG_278.md) | Bản 278 khóa đúng notebook (nhánh `catalog-278`): số liệu, kết quả, cách quay lại 4.114 khóa |
+| 14 | [CATALOG_278.md](docs/CATALOG_278.md) | Bản 278 khóa theo notebook (nhánh `catalog-278`): số liệu, cách chọn μ, β và trần λmax, z chuẩn hóa, kết quả, cách quay lại 4.114 khóa |
 

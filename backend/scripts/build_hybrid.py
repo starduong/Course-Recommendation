@@ -47,12 +47,15 @@ from recsys.hybrid.core import (agg, binq, bm25_D, bootstrap_ci, course_chunks, 
 log = logging.getLogger("build_hybrid")
 DEFAULT_DATA = ROOT.parents[1] / "data_Final_can_bang"
 MUC = (0, .001, .01, .05, .25, 1.0)        # tỉ lệ người giữ lại khi đếm Markov (ô 25)
-MU_GRID = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)   # notebook: tới 50 – val còn tăng ở biên nên mở rộng (20/12/2026)
+MU_GRID = (1, 2, 5, 10, 20, 50, 100, 150, 200, 300, 500, 1000)   # notebook: tới 50 – val còn tăng ở biên nên mở rộng (20/12/2026)
 LMAX_GRID = tuple(np.round(np.arange(.2, 1.01, .1), 1).tolist())   # trần λ; 1,0 = công thức gốc (không trần)
 BETA_GRID = tuple(np.round(np.arange(0, 1.01, .1), 1).tolist())
 FIXED_A = tuple(np.round(np.arange(.1, .91, .1), 1).tolist())
 # --notebook-grid: đúng lưới ô 25 (mục 3b) của notebook – MU = (1, 2, 5, 10, 20, 50), β 0..1 bước 0,1, KHÔNG trần
-# (λ = n/(n+μ)). Dùng cho bản 278 khóa (nhánh catalog-278), nơi mọi tham số phải chuẩn theo notebook.
+# (λ = n/(n+μ)). Chỉ để tái lập số của notebook: val còn tăng ở biên μ = 50 nên μ = 50 chưa phải điểm tốt nhất.
+# --no-cap: dạng công thức của notebook (λmax = 1, không trần), cùng giao thức chọn (TB 6 mức, người uw) nhưng lưới μ
+# rộng (MU_GRID) để điểm chọn nằm TRONG lưới (25/12/2026: μ = 150, β = 0,5).
+# --lambda-max X: trần λmax cố định = X (người dùng chọn 0,55 cho bản 278 khóa, 25/12/2026), μ, β chọn trên val như trên.
 NOTEBOOK_MU_GRID = (1, 2, 5, 10, 20, 50)
 NOTEBOOK_LMAX_GRID = (1.0,)
 CHUNK_USERS = 1500
@@ -265,7 +268,9 @@ class Experiment:
 
         vtb = lambda f, p: float(np.mean([self.ndcg(f(x[0], Nv, Bv, *p), "val", self.uw) for x in self.MK]))  # noqa: E731
         grid = {(mu, be, lm): vtb(ct, (mu, be, lm)) for mu in MU_GRID for be in BETA_GRID for lm in LMAX_GRID}
-        pl = max(grid, key=grid.get)
+        pl = max((p for p in grid if p[2] in LMAX_GRID), key=grid.get)
+        if not any(p[2] == 1.0 for p in grid):                          # trần cố định: vẫn dò dạng không trần để so cặp
+            grid.update({(mu, be, 1.0): vtb(ct, (mu, be, 1.0)) for mu in MU_GRID for be in BETA_GRID})
         pn = max((p for p in grid if p[2] == 1.0), key=grid.get)          # tốt nhất khi KHÔNG trần (dạng gốc) – để so cặp
         gridc = {(a, be): vtb(cd, (a, be)) for a in FIXED_A for be in BETA_GRID}
         pc = max(gridc, key=gridc.get)
@@ -355,12 +360,24 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=str(DEFAULT_DATA))
     ap.add_argument("--notebook-grid", action="store_true",
-                    help="chọn μ, β trên đúng lưới mục 3b của notebook (μ ≤ 50, không trần λmax)")
+                    help="tái lập đúng lưới mục 3b của notebook (μ ≤ 50, không trần λmax)")
+    ap.add_argument("--no-cap", action="store_true",
+                    help="dạng công thức của notebook (λmax = 1), lưới μ rộng 1–1000")
+    ap.add_argument("--lambda-max", type=float, default=None,
+                    help="cố định trần λmax (vd 0.55 – bản 278 khóa từ 25/12/2026); μ, β vẫn chọn trên val như ô 25")
     a = ap.parse_args()
-    if a.notebook_grid:
-        global MU_GRID, LMAX_GRID
+    global MU_GRID, LMAX_GRID
+    if a.lambda_max is not None:
+        if not 0 < a.lambda_max <= 1:
+            ap.error("--lambda-max phải trong (0, 1]")
+        LMAX_GRID = (round(float(a.lambda_max), 4),)
+        say(f"Trần cố định λmax = {LMAX_GRID[0]}; lưới μ ∈ {MU_GRID}, β ∈ {BETA_GRID}")
+    if a.notebook_grid and a.lambda_max is None:
         MU_GRID, LMAX_GRID = NOTEBOOK_MU_GRID, NOTEBOOK_LMAX_GRID
         say(f"Lưới notebook mục 3b: μ ∈ {MU_GRID}, β ∈ {BETA_GRID}, λmax = 1 (không trần)")
+    elif a.no_cap and a.lambda_max is None:
+        LMAX_GRID = NOTEBOOK_LMAX_GRID
+        say(f"Không trần (dạng notebook), lưới rộng: μ ∈ {MU_GRID}, β ∈ {BETA_GRID}, λmax = 1")
     torch.set_num_threads(max(1, torch.get_num_threads()))
     t0 = time.time()
     data_dir = Path(a.data).resolve()

@@ -340,14 +340,25 @@ erDiagram
   users ||--o| learner_profiles : "1 hồ sơ"
   users ||--o{ interactions : "lịch sử học"
   courses ||--o{ interactions : ""
-  users ||--o{ learner_profile_chunks : "3 chunk hồ sơ"
-  learner_profile_chunks ||--o{ learner_profile_chunk_embeddings : "vector BGE-M3 1.024-d"
-  courses ||--o{ course_chunks : "6 chunk / khóa"
-  course_chunks ||--o{ course_chunk_embeddings : "vector BGE-M3 1.024-d"
-  course_chunks ||--o{ course_chunk_lexical : "sparsevec BM25"
-  embedding_models ||--o{ course_chunk_embeddings : ""
-  embedding_models ||--o{ learner_profile_chunk_embeddings : ""
-  rec_model_versions ||--o{ course_chunk_lexical : "theo phiên bản"
+  users ||--o{ learner_profile_chunks : "chunk hồ sơ + vector BGE-M3"
+  courses ||--o{ course_chunks : "6 chunk + vector BGE-M3 + BM25"
+  courses ||--o{ course_tags : "kỹ năng, lĩnh vực"
+  rec_model_versions ||..o{ course_chunks : "từ điển BM25 (vocab)"
+  learner_profile_chunks {
+    int user_id PK, FK
+    varchar chunk_key PK "field, career, interests"
+    text content
+    varchar content_sha1
+    vector(1024) embedding "BGE-M3"
+  }
+  course_chunks {
+    int id PK
+    int course_id FK
+    varchar chunk_key "title ... syllabus"
+    text content
+    vector(1024) embedding "BGE-M3"
+    sparsevec bm25 "trọng số BM25"
+  }
 ```
 
 _Hình 2.3. Sơ đồ quan hệ các bảng lưu hồ sơ, lịch sử học và embedding_
@@ -362,8 +373,7 @@ _Hình 2.3. Sơ đồ quan hệ các bảng lưu hồ sơ, lịch sử học và
 | `career`    | **Mô tả nghề O\*NET** của mã nghề đã chọn (không phải tên nghề)  |
 | `interests` | Danh sách sở thích                                               |
 
-- Bảng `learner_profile_chunks` lưu văn bản của chunk kèm mã băm `content_sha1`.
-- Bảng `learner_profile_chunk_embeddings` lưu vector **BGE-M3 1.024 chiều** cho từng chunk. Vector đã chuẩn hóa L2, nên cosine bằng tích vô hướng.
+- Bảng `learner_profile_chunks` lưu văn bản của chunk kèm mã băm `content_sha1`, và cột `embedding` là vector **BGE-M3 1.024 chiều** (`vector(1024)`) của chính văn bản đó. Vector đã chuẩn hóa L2, nên cosine bằng tích vô hướng.
 - Mỗi khi người học lưu hồ sơ, hệ thống dựng lại các chunk. **Chỉ chunk có nội dung thay đổi** (mã băm khác) mới được mã hóa lại; các chunk khác dùng lại vector cũ.
 - Ngành / nghề không thuộc danh mục chuẩn thì không tạo chunk, để tránh đưa dữ liệu nhiễu vào mô hình.
 
@@ -374,15 +384,12 @@ _Hình 2.3. Sơ đồ quan hệ các bảng lưu hồ sơ, lịch sử học và
 
 Lịch sử học **không cần một vector riêng**. Khi gợi ý, hệ thống dùng chính **các vector chunk của những khóa đã học** (mục c) để so với khóa ứng viên. Ma trận Markov cũng được đếm từ bảng này. Vì vậy, thêm một khóa vào lịch sử thì lần gợi ý tiếp theo phản ánh ngay, không phải mã hóa lại gì.
 
-**c) Khóa học: 6 chunk, hai loại biểu diễn.** Mỗi khóa được tách thành 6 chunk, lưu trong bảng `course_chunks`: _tên, kỹ năng, mục tiêu học, yêu cầu đầu vào, mô tả, đề cương_. Chunk rỗng không được lưu; ví dụ chỉ 2.207 / 4.114 khóa có yêu cầu đầu vào. Mỗi chunk có hai biểu diễn:
+**c) Khóa học: 6 chunk, hai loại biểu diễn.** Mỗi khóa được tách thành 6 chunk, lưu trong bảng `course_chunks`: _tên, kỹ năng, mục tiêu học, yêu cầu đầu vào, mô tả, đề cương_. Chunk rỗng không được lưu; ví dụ chỉ 175 / 278 khóa có yêu cầu đầu vào. Mỗi chunk có hai biểu diễn, là hai cột của cùng dòng:
 
-- **Vector dense** BGE-M3 1.024 chiều (bảng `course_chunk_embeddings`). Engine nạp toàn bộ vào bộ nhớ và tính cosine chính xác, nên không cần chỉ mục láng giềng gần (ANN).
-- **Vector thưa** trọng số BM25 kiểu `sparsevec` (bảng `course_chunk_lexical`, k1 = 0,9, b = 0,75), kèm từ điển 210.215 thuật ngữ (unigram + bigram).
+- **Vector dense** BGE-M3 1.024 chiều (cột `embedding`). Engine nạp toàn bộ vào bộ nhớ và tính cosine chính xác, nên không cần chỉ mục láng giềng gần (ANN).
+- **Vector thưa** trọng số BM25 kiểu `sparsevec` (cột `bm25`, k1 = 0,9, b = 0,75), theo từ điển 17.041 thuật ngữ (unigram + bigram) của phiên bản mô hình.
 
-Hai bảng quản lý mô hình:
-
-- **`embedding_models`** quản lý mô hình mã hóa và số chiều. Trigger trong cơ sở dữ liệu kiểm tra mọi vector phải đúng số chiều của mô hình.
-- **`rec_model_versions`**: mỗi lần huấn luyện tạo một phiên bản mô hình, lưu tham số (μ, β, λmax, BM25), đường dẫn và mã băm của mô hình XGBoost, cùng kết quả đánh giá. Tại mỗi thời điểm chỉ một phiên bản được kích hoạt để phục vụ (hiện là `hybrid-lambda-20261220-213451`).
+**`rec_model_versions`** quản lý mô hình: mỗi lần huấn luyện tạo một phiên bản, lưu mô hình mã hóa (`BAAI/bge-m3`, 1.024 chiều), tham số (μ, β, λmax, BM25), từ điển BM25, 54 ô của hai mô hình XGBoost, đường dẫn và mã băm file mô hình, cùng kết quả đánh giá. Tại mỗi thời điểm chỉ một phiên bản phục vụ (hiện là `hybrid-lambda-20261225-141451`). Kiểu `vector(1024)` và một trigger bảo đảm mọi vector đúng số chiều. Toàn bộ cơ sở dữ liệu gồm 19 bảng ([DATABASE.md](../DATABASE.md)).
 
 ---
 

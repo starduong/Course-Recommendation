@@ -73,6 +73,26 @@ def bm25_D(Cm: sp.csr_matrix, k1: float, b: float) -> sp.csr_matrix:
     return D.tocsr()
 
 
+def idf_from_weights(D: sp.csr_matrix) -> np.ndarray:
+    """IDF của catalog đang phục vụ, khôi phục từ ma trận trọng số BM25 D = bm25_D(Cm): ô khác 0 của D trùng ô khác 0
+    của Cm (idf > 0, tf > 0) nên df và số tài liệu có từ (n) đọc lại đúng như idf_(Cm)."""
+    n = max(int((np.diff(D.indptr) > 0).sum()), 1)
+    df = np.bincount(D.indices, minlength=D.shape[1]).astype(np.float32)
+    return np.log1p((n - df + 0.5) / (df + 0.5))
+
+
+def bm25_rows(tf: sp.csr_matrix, idf: np.ndarray, avgdl: float, k1: float, b: float) -> sp.csr_matrix:
+    """Trọng số BM25 cho tài liệu MỚI theo thống kê của catalog (idf, độ dài TB) – cùng công thức bm25_D, không thay
+    đổi trọng số của các tài liệu đã có (như transform với mô hình đã fit)."""
+    tf = sp.csr_matrix(tf, dtype=np.float32)
+    dl = np.asarray(tf.sum(1)).ravel()
+    nrm = k1 * (1 - b + b * dl / (avgdl if avgdl > 0 else 1.0))
+    D = tf.copy()
+    rows = np.repeat(np.arange(tf.shape[0]), np.diff(tf.indptr))
+    D.data = (idf[tf.indices] * tf.data * (k1 + 1) / (tf.data + nrm[rows])).astype(np.float32)
+    return D.tocsr()
+
+
 def binq(Cm: sp.csr_matrix) -> sp.csr_matrix:
     Q = Cm.copy().astype(np.float32)
     Q.data[:] = 1

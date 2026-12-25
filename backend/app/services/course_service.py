@@ -28,13 +28,10 @@ def list_courses(db: Session, user_id: int | None, q: str | None, domain: str | 
         like = f"%{q.strip()}%"
         cond.append(or_(M.Course.title.ilike(like), M.Course.description.ilike(like), M.Course.skills_text.ilike(like),
                         M.Course.partner.ilike(like)))
-    for kind, val in (("domain", domain), ("subdomain", subdomain)):
+    for kind, val in (("domain", domain), ("subdomain", subdomain), ("gained", skill)):
         if val:
-            cond.append(exists().where(and_(M.CourseCategory.course_id == M.Course.id, M.CourseCategory.kind == kind,
-                                            M.CourseCategory.name == val)))
-    if skill:
-        cond.append(exists().where(and_(M.CourseSkill.course_id == M.Course.id, M.CourseSkill.kind == "gained",
-                                        M.CourseSkill.skill_id == select(M.Skill.id).where(M.Skill.name == skill).scalar_subquery())))
+            cond.append(exists().where(and_(M.CourseTag.course_id == M.Course.id, M.CourseTag.kind == kind,
+                                            M.CourseTag.name == val)))
     if level:
         cond.append(M.Course.level == level)
     if series:
@@ -55,13 +52,13 @@ def list_courses(db: Session, user_id: int | None, q: str | None, domain: str | 
 
 
 def facets(db: Session) -> dict:
-    cats = db.execute(select(M.CourseCategory.kind, M.CourseCategory.name, func.count())
-                      .group_by(M.CourseCategory.kind, M.CourseCategory.name)).all()
+    T = M.CourseTag
+    cats = db.execute(select(T.kind, T.name, func.count()).where(T.kind.in_(("domain", "subdomain")))
+                      .group_by(T.kind, T.name)).all()
     levels = db.execute(select(M.Course.level, func.count()).group_by(M.Course.level)).all()
     series = db.execute(select(M.Course.series, func.count()).where(M.Course.series.is_not(None))
                         .group_by(M.Course.series)).all()
-    skills = db.execute(select(M.Skill.name, func.count()).join(M.CourseSkill, M.CourseSkill.skill_id == M.Skill.id)
-                        .where(M.CourseSkill.kind == "gained").group_by(M.Skill.name)
+    skills = db.execute(select(T.name, func.count()).where(T.kind == "gained").group_by(T.name)
                         .order_by(func.count().desc()).limit(60)).all()
     f = lambda rows: sorted([{"value": v, "count": n} for v, n in rows if v], key=lambda x: (-x["count"], x["value"]))
     return {"domains": f([(n, c) for k, n, c in cats if k == "domain"]),
@@ -122,8 +119,8 @@ def _modules(content: str | None) -> list[dict]:
 
 def options(db: Session) -> dict:
     """Danh sách gợi ý cho form hồ sơ – lấy từ dữ liệu thực tế (ngành / mục tiêu theo mã chuẩn, xem docs/TAXONOMY.md)."""
-    cats = db.execute(select(M.CourseCategory.name).where(M.CourseCategory.kind == "subdomain").distinct()).scalars().all()
-    doms = db.execute(select(M.CourseCategory.name).where(M.CourseCategory.kind == "domain").distinct()).scalars().all()
+    cats = db.execute(select(M.CourseTag.name).where(M.CourseTag.kind == "subdomain").distinct()).scalars().all()
+    doms = db.execute(select(M.CourseTag.name).where(M.CourseTag.kind == "domain").distinct()).scalars().all()
     rows = db.execute(select(M.LearnerProfile.interests)
                       .join(M.User, M.User.id == M.LearnerProfile.user_id).where(M.User.is_dataset_user)).scalars().all()
     it = Counter(x for i in rows for x in split_list(i))

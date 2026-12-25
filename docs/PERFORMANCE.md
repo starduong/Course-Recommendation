@@ -1,8 +1,10 @@
 # Hiệu năng và tốc độ xử lý
 
 > **Nhánh `catalog-278`:** các ví dụ số và số đo trong tài liệu này được đo trên bản **4.114 khóa** (nhánh `main`,
-> công thức λ có trần λmax = 0,4). Cách tính không đổi; trên bản 278 khóa (công thức notebook, không trần) các con số
-> khác. Số liệu của bản 278 khóa: [CATALOG_278.md](CATALOG_278.md) và [DEMO.md](DEMO.md).
+> công thức λ có trần λmax = 0,4). Cách tính không đổi; trên bản 278 khóa (λmax = 0,55, μ = 100, điểm là z chuẩn hóa về
+> (−1; 1)) các con số khác. Số liệu của bản 278 khóa: [CATALOG_278.md](CATALOG_278.md) và [DEMO.md](DEMO.md).
+> Các tối ưu áp dụng ngày 25/12/2026 (số phiên bản dữ liệu, dựng Markov nhanh, OpenBLAS 1 luồng, gzip) và số đo
+> trước/sau trên bản 278 khóa nằm ở [mục 11.3](#113-đã-áp-dụng-25122026).
 
 Tài liệu này trình bày **số đo thật** về tốc độ xử lý của CourseRec AI: khởi động, mã hóa BGE-M3, BM25, một lần gợi
 ý, truy vấn PostgreSQL + pgvector, API qua HTTP và tải đồng thời. Mỗi chỉ số đều kèm ý nghĩa và cách đọc.
@@ -57,7 +59,7 @@ Kết luận ngắn:
 - Với **một người dùng**, mọi thao tác thường ngày đều dưới 1 giây.
 - Hai trường hợp vượt 1 giây là Compare và gợi ý ngay sau *Completed*. Cả hai vẫn dưới 4 giây.
 - Điểm yếu thật sự là **tải đồng thời**: ở cấu hình hiện tại, nhiều người cùng xin gợi ý thì hệ thống chậm đi rõ rệt.
-  Nguyên nhân đã đo được và có cách khắc phục (mục 10, 11).
+  Nguyên nhân đã đo được; cách khắc phục đã áp dụng từ 25/12/2026 (mục 10, 11.3).
 
 ---
 
@@ -451,14 +453,16 @@ tức có người vừa bấm *Completed* hoặc *Not Learned*, engine dựng l
 
 | Truy vấn | Số dòng quét | Kế hoạch | p50 | p95 |
 |---|---:|---|---:|---:|
-| kNN BGE-M3: 10 tên khóa gần nhất (`<=>` cosine) | 4.114 | Seq Scan `course_chunk_embeddings` | 24,7 ms | 25,7 ms |
+| kNN BGE-M3: 10 tên khóa gần nhất (`<=>` cosine) | 4.114 | Seq Scan `course_chunk_embeddings`¹ | 24,7 ms | 25,7 ms |
 | kNN BGE-M3 trên mọi chunk khóa | 20.931 | Seq Scan | 81,9 ms | 82,3 ms |
-| BM25: 10 mô tả khớp nhất (`<#>` tích vô hướng `sparsevec`) | 4.114 | Seq Scan `course_chunk_lexical` | 10,1 ms | 14,8 ms |
+| BM25: 10 mô tả khớp nhất (`<#>` tích vô hướng `sparsevec`) | 4.114 | Seq Scan `course_chunk_lexical`¹ | 10,1 ms | 14,8 ms |
 | kNN ngành CIP 2020 | 2.143 | Seq Scan `cip_programs` | 8,5 ms | 9,1 ms |
 | kNN nghề O\*NET | 1.016 | Seq Scan `onet_occupations` | 4,0 ms | 4,8 ms |
 | Lịch sử học của 1 người | 9 | Index Scan | 0,04 ms | 0,06 ms |
 | Toàn bộ lượt học (nguồn Markov) | 359.640 | Seq Scan | 110,6 ms | 111,6 ms |
 | Trang 1 danh sách khóa | 4.114 | Seq Scan + sắp xếp | 1,5 ms | 2,1 ms |
+
+¹ Số đo trên lược đồ cũ (trước 25/12/2026). Từ khi rút gọn còn 19 bảng, hai cột này là `course_chunks.embedding` và `course_chunks.bm25`; truy vấn vẫn là quét tuần tự cùng số dòng ([DATABASE.md](DATABASE.md) §1.3).
 
 Cách đọc:
 
@@ -582,8 +586,8 @@ Chỉ thêm biến môi trường khi khởi động máy chủ, không sửa m�
 Từ 4 request đồng thời trở lên, thông lượng gần như không tăng nữa (1,6 → 1,8 req/s): CPU 6 nhân đã bận hết. Muốn
 phục vụ nhiều hơn thì cần CPU mạnh hơn hoặc nhiều máy.
 
-> Cấu hình hiện tại (`run.bat`) **chưa** đặt `OPENBLAS_NUM_THREADS=1`. Các số trên được đo để có bằng chứng trước khi
-> quyết định có thay đổi hay không.
+> Từ 25/12/2026 máy chủ **mặc định** chạy OpenBLAS 1 luồng (`BLAS_THREADS=1` trong `app/core/config.py`, đặt trong
+> `app/main.py` trước khi nạp NumPy). Muốn quay lại như cũ: `BLAS_THREADS=0` trong `.env`. Xem mục 11.3.
 
 ---
 
@@ -606,18 +610,55 @@ Cột "Bằng chứng" ghi rõ việc cải thiện **đã đo** hay **chưa đo
 
 | # | Điểm nghẽn | Số đo hiện tại | Hướng cải thiện | Bằng chứng |
 |---:|---|---|---|---|
-| 1 | Tranh chấp luồng OpenBLAS khi nhiều request | 8 đồng thời: 0,19 req/s | Đặt `OPENBLAS_NUM_THREADS=1` cho máy chủ | **Đã đo:** 1,79 req/s (× 9,4), mục 10.3 |
-| 2 | Dựng lại toàn bộ Markov sau mỗi thay đổi | 2,96 s | Cộng dồn: chỉ cập nhật hàng / cột của người vừa đổi lịch sử | Chưa đo |
-| 3 | `interactions_stamp` đếm 360 nghìn dòng ở mọi request | 85 ms / request | Lưu sẵn một số phiên bản, tăng khi có ghi vào `interactions` | Chưa đo |
-| 4 | Tìm khóa `?q=` bằng `ILIKE '%…%'` trên mô tả dài | 269 ms | Chỉ mục trigram (`pg_trgm`) hoặc full-text search của PostgreSQL | Chưa đo |
+| 1 | Tranh chấp luồng OpenBLAS khi nhiều request | 8 đồng thời: 0,19 req/s | Đặt `OPENBLAS_NUM_THREADS=1` cho máy chủ | **Đã áp dụng 25/12/2026** (11.3). Đo: 1,79 req/s (× 9,4), mục 10.3 |
+| 2 | Dựng lại toàn bộ Markov sau mỗi thay đổi | 2,96 s | Cộng dồn: chỉ cập nhật hàng / cột của người vừa đổi lịch sử | **Đã giải bằng cách khác** (11.3): dựng lại bằng một truy vấn + NumPy, 781 → 92 ms trên 278 khóa; không cần cộng dồn |
+| 3 | `interactions_stamp` đếm 360 nghìn dòng ở mọi request | 85 ms / request | Lưu sẵn một số phiên bản, tăng khi có ghi vào `interactions` | **Đã áp dụng 25/12/2026** (11.3): 28,1 → 0,33 ms |
+| 4 | Tìm khóa `?q=` bằng `ILIKE '%…%'` trên mô tả dài | 269 ms | Chỉ mục trigram (`pg_trgm`) hoặc full-text search của PostgreSQL | Không làm trên 278 khóa: `ILIKE` chỉ 8,8 ms |
 | 5 | 36 ô lịch sử tăng theo số khóa đã học | 296 khóa: 1,45 s | Chỉ lấy N khóa gần nhất (trọng số 0,5^k của khóa cũ đã gần 0) | Chưa đo; cần đánh giá lại độ chính xác trước khi áp dụng |
 | 6 | Sinh giải thích (SHAP) | 130–250 ms | Tính giải thích khi người dùng mở panel *Why* | Chưa đo |
 | 7 | Mã hóa lại toàn bộ danh mục | ≈ 6,3 giờ (ngoại suy) | Đã có bộ đệm sha1; nếu cần mã hóa lại thì dùng GPU | — |
 | 8 | Truy vấn vector khi danh mục lớn gấp 100 lần | ≈ 8 s (ngoại suy) | Bật chỉ mục HNSW của pgvector | — |
 
-Mục 1 có bằng chứng rõ nhất và chi phí thấp nhất: thêm một biến môi trường vào `run.bat`. Các mục 2–6 cần đo lại sau
-khi làm. Riêng mục 5 có thể đổi kết quả gợi ý, nên phải đánh giá lại trên tập validation và test theo đúng giao thức của
+Mục 1–3 đã làm ngày 25/12/2026 (mục 11.3). Mục 4–6 chưa làm. Riêng mục 5 có thể đổi kết quả gợi ý, nên phải đánh giá lại trên tập validation và test theo đúng giao thức của
 [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md).
+
+### 11.3 Đã áp dụng (25/12/2026)
+
+Bốn thay đổi dưới đây **không đổi kết quả gợi ý**: cùng điểm, cùng thứ hạng. Chúng chỉ đổi cách đọc dữ liệu và cách dùng CPU.
+Số đo trên nhánh `catalog-278` (278 khóa, 97.719 lượt học), cùng laptop, đo trước và sau trong cùng phiên.
+Test `test_hybrid.py::test_online_state_matches_pandas_rebuild` xác nhận Markov và độ phổ biến dựng theo cách mới giống
+hệt cách cũ.
+
+| # | Thay đổi | Trước | Sau | Chỗ sửa |
+|---:|---|---:|---:|---|
+| 1 | **Số phiên bản dữ liệu thay cho đếm bảng.** Bảng `data_versions` + trigger `trg_interactions_version` (mỗi câu lệnh, trong cùng giao dịch) | `interactions_stamp` 28,1 ms; kiểm tra engine 15,9 ms / request | 0,33 ms; 1,65 ms | `ddl_extras.py`, `hybrid_service.interactions_stamp`, `scripts/migrate_perf_tuning.py` |
+| 2 | **Dựng lại Markov + độ phổ biến trong một truy vấn.** Sắp thứ tự trong SQL, đọc bằng con trỏ DB-API vào `np.fromiter`, dựng ma trận bằng `MarkovModel.from_sequences` (không qua pandas) | 781 ms | 92 ms (× 8,5) | `hybrid_service.online_state`, `recsys/hybrid/markov.py` |
+| 3 | **OpenBLAS 1 luồng** (`BLAS_THREADS=1`, mặc định). Đặt `OPENBLAS_NUM_THREADS` trước khi nạp NumPy, kèm `threadpool_limits(user_api="blas")`. PyTorch (BGE-M3) vẫn 6 luồng | xem bảng dưới | xem bảng dưới | `app/main.py`, `core/config.py` |
+| 4 | **Nén gzip** cho phản hồi ≥ 1 KB (`GZipMiddleware`, mức 5) | Phản hồi gợi ý 97.355 B | 19.061 B (−80%); nén mất 1,6 ms | `app/main.py` |
+
+Bằng chứng trước khi sửa #1: `pg_stat_user_tables` của `interactions` ghi nhận **11.805 lần quét tuần tự, đọc 1,39 tỉ
+dòng**. Phần lớn đến từ câu đếm chạy ở mọi request.
+
+Tải đồng thời với #3 (trong tiến trình, người học 11651, gọi `recommend` song song):
+
+| Đồng thời | Mặc định (nhiều luồng BLAS) | `BLAS_THREADS=1` |
+|---:|---|---|
+| 1 | 3,03 req/s · p50 330 ms | 3,97 req/s · p50 251 ms |
+| 4 | 3,95 req/s · p50 902 ms | 5,66 req/s · p50 691 ms |
+| 8 | 0,52 req/s · p50 16,9 s · p95 22,3 s | 5,92 req/s · p50 1,3 s · p95 1,46 s |
+
+Số này đo trong tiến trình nên không so trực tiếp với số HTTP ở mục 10 (đo trên bản 4.114 khóa). Hai lần đo cho cùng
+một kết luận: ở 8 request đồng thời, giới hạn 1 luồng tăng thông lượng khoảng 10 lần.
+
+**Đã cân nhắc nhưng không làm:**
+
+| Hướng | Lý do |
+|---|---|
+| Chỉ mục trigram `pg_trgm` cho `?q=` | Trên 278 khóa, `ILIKE` chỉ mất 8,8 ms (cả request tìm kiếm 45 ms). Thêm chỉ mục không đổi được cảm nhận |
+| Chỉ mục HNSW | Engine chấm điểm chính xác mọi khóa trong RAM; không có truy vấn láng giềng gần nào để tăng tốc ([DATABASE.md](DATABASE.md) §4) |
+| Cập nhật Markov cộng dồn | Dựng lại toàn bộ chỉ còn 92 ms; mã cộng dồn phức tạp hơn mà lợi ích nhỏ |
+| Tính *Why this course* khi mở panel | Tiết kiệm ≈ 170 ms / request nhưng đổi API và giao diện; để lại làm hướng phát triển |
+| Chỉ xét N khóa gần nhất trong lịch sử | Có thể đổi kết quả; phải đánh giá lại trên validation / test trước |
 
 ---
 
@@ -644,6 +685,11 @@ $env:PYTHONPATH = "."
 - **Sau phần HTTP**, khóa `cleanup` trong JSON ghi số tài khoản đo đã xóa và số dòng `interactions` trước và sau. Hai số
   này phải bằng nhau.
 
+**Xem nhanh trên giao diện (từ 25/12/2026):** trang *Admin › Performance* hiện thời gian từng bước của các lần gợi ý
+thật gần nhất, thời gian từng endpoint API và nút *Run benchmark* đo engine ngay trên máy chủ đang chạy (6 kiểu người
+học, trung vị 3 / 5 / 10 lần). Đây là cách trình diễn nhanh khi được hỏi về hiệu suất; các số liệu báo cáo trong tài
+liệu này vẫn lấy từ `scripts.benchmark_perf` (nhiều lần lặp hơn, đo cả HTTP và tải đồng thời).
+
 ---
 
 ## 13. Kết luận: chỉ số cần nhớ và câu hỏi thường gặp
@@ -661,7 +707,7 @@ Laptop Ryzen 5 PRO 5650U (6 nhân), chỉ dùng CPU, danh mục 4.114 khóa, 359
 | 5 | Truy vấn vector pgvector (kNN chính xác, 4.114 vector) | **≈ 25 ms** | Chưa cần chỉ mục ANN |
 | 6 | Khởi động đến khi engine sẵn sàng | **≈ 20 s** | Chủ yếu đọc 20.931 vector từ PostgreSQL vào RAM |
 | 7 | RAM của máy chủ | **≈ 1,1 GB** lúc khởi động, đỉnh **≈ 2,6 GB** | Phần lớn là BGE-M3 (568 triệu tham số) |
-| 8 | 8 người cùng xin gợi ý | **≈ 42 s / người** hiện tại → **≈ 3,5 s** với `OPENBLAS_NUM_THREADS=1` | Đã tìm ra và đo được nguyên nhân (mục 10) |
+| 8 | 8 người cùng xin gợi ý | **≈ 42 s / người** mặc định cũ → **≈ 3,5 s** với `OPENBLAS_NUM_THREADS=1` | Đã tìm ra nguyên nhân, đo được, và áp dụng từ 25/12/2026 (mục 10, 11.3) |
 
 **Kết luận chung:**
 - Với một người dùng, hệ thống đáp ứng tốt: mọi thao tác thường ngày dưới 1 giây, trường hợp chậm nhất dưới 4 giây.
@@ -708,10 +754,10 @@ Các con số dưới đây là **ngoại suy tuyến tính** từ số đo hi�
 
 Cách trả lời hội đồng:
 
-1. **Hiện trạng:** với cấu hình mặc định, nhiều người cùng lúc làm hệ thống chậm đi rất nhiều. NumPy (OpenBLAS) dùng
+1. **Trước khi sửa:** với cấu hình mặc định, nhiều người cùng lúc làm hệ thống chậm đi rất nhiều. NumPy (OpenBLAS) dùng
    12 luồng cho mỗi phép nhân ma trận. 8 request cùng lúc tạo khoảng 96 luồng trên 6 nhân, các luồng giành CPU của nhau
    nên tổng thông lượng còn giảm.
-2. **Đã kiểm chứng cách khắc phục:** giới hạn OpenBLAS 1 luồng mỗi request. Không cần sửa mã, chỉ đặt một biến môi
+2. **Đã kiểm chứng và áp dụng (25/12/2026) cách khắc phục:** giới hạn OpenBLAS 1 luồng mỗi request. Không cần sửa mã, chỉ đặt một biến môi
    trường. 8 người cùng lúc: thông lượng tăng 9,4 lần, thời gian chờ từ 42 s xuống 3,5 s. Request đơn lẻ gần như không
    đổi.
 3. **Giới hạn của một máy:** từ 4 request đồng thời trở lên, thông lượng dừng ở ≈ 1,8 req/s (≈ 108 lượt gợi ý mỗi

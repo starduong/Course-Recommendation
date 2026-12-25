@@ -345,4 +345,6 @@ export interface CompareResponse {
   popularity_only: boolean
   formula: FormulaInfo | null
   weights: Partial<Record<ComponentKey, number>>
+  /** z đã chuẩn hóa về (-1, 1): z hiển thị = z gốc × scale; z_unit = |z gốc| lớn nhất của người này (ứng với ±max = 0,998) */
+  z_norm?: { max: number; z_unit: number; scale: number }
 }

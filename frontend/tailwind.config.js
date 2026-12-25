@@ -28,8 +28,9 @@ export default {
       },
       keyframes: {
         'fade-in': { from: { opacity: 0, transform: 'translateY(3px)' }, to: { opacity: 1, transform: 'none' } },
+        'slide-in': { from: { transform: 'translateX(24px)', opacity: 0 }, to: { transform: 'none', opacity: 1 } },
       },
-      animation: { 'fade-in': 'fade-in .2s ease-out both' },
+      animation: { 'fade-in': 'fade-in .2s ease-out both', 'slide-in': 'slide-in .22s cubic-bezier(.2,.8,.2,1) both' },
     },
   },
   plugins: [],

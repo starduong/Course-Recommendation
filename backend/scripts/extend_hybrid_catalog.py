@@ -10,9 +10,11 @@ TÍNH LẠI TRÊN CATALOG (cùng công thức, không tham số mới):
   - BGE-M3: vector dense của chunk (bộ đệm artifacts/cache/bge_m3_chunks.npz – scripts/encode_bge_m3_chunks);
   - giá trị fill của ô lịch sử (trung bình toàn ma trận, như `fill`) → config["pair_fill"].
   Ô hồ sơ dùng trung_tinh (trung bình theo hàng lúc phục vụ) nên không cần giá trị lưu sẵn.
-CHÉP từ phiên bản đang hoạt động: mô hình NCF phục vụ chế độ CF (bản Kaggle 4.114 khóa – ncf.pt, cf_users.json, …),
-  kết quả CF 4.114 khóa (metrics["cf_4114"]).
+CHÉP từ phiên bản đang hoạt động (nếu có): tệp NCF tham chiếu (ncf.pt, cf_users.json, …) và kết quả CF 4.114 khóa
+  (metrics["cf_4114"]). Chế độ CF đã gỡ khỏi ứng dụng (18/12/2026) nên DB trống / phiên bản không có NCF vẫn xuất bản được.
 Markov không có tham số lưu: đếm trực tuyến từ bảng interactions lúc phục vụ.
+GHI DB (một giao dịch): rec_model_versions (từ điển vocab, 54 ô features, embedding_model) → kích hoạt → course_chunks
+  (văn bản + cột embedding + cột bm25) → xóa phiên bản cũ. Chỉ giữ một phiên bản trong DB (lược đồ 25/12/2026).
 """
 from __future__ import annotations
 
@@ -73,19 +75,16 @@ def main() -> None:
 
     with SessionLocal() as db:
         src = db.scalar(select(M.RecModelVersion).where(M.RecModelVersion.is_active))
-        if src is None:
-            raise SystemExit("Chưa có phiên bản đang hoạt động để chép mô hình NCF (chạy publish_cf_kaggle trước)")
         courses = {c.course_key: c for c in db.scalars(select(M.Course))}
         if len(courses) != n or any(courses.get(c) is None or courses[c].vector_index != i for i, c in enumerate(keys)):
             raise SystemExit("courses trong DB khác khoa_hoc.csv (thứ tự vector_index)")
         from app.services.hybrid_service import dataset_profile_chunks
         profiles = dataset_profile_chunks(db)
-    src_dir = s.artifacts_dir / src.artifact_dir
-    missing = [f for f in CF_FILES if not (src_dir / f).exists()]
-    if missing:
-        raise SystemExit(f"Phiên bản {src.version} thiếu {missing} – cần mô hình NCF Kaggle")
-    log.info("Build %s (%d khóa, k1=%s b=%s, μ=%s β=%s λmax=%s) → catalog %d khóa; NCF chép từ %s", bp.name,
-             n_build, B["lex"]["k1"], B["lex"]["b"], B["mu"], B["beta"], B.get("lmax"), n, src.version)
+    src_dir = s.artifacts_dir / src.artifact_dir if src is not None else None
+    cf_copy = [f for f in CF_FILES if src_dir is not None and (src_dir / f).exists()]
+    log.info("Build %s (%d khóa, k1=%s b=%s, μ=%s β=%s λmax=%s) → catalog %d khóa; tệp NCF tham chiếu chép từ %s: %s",
+             bp.name, n_build, B["lex"]["k1"], B["lex"]["b"], B["mu"], B["beta"], B.get("lmax"), n,
+             src.version if src is not None else "—", cf_copy or "không có")
     lmax = float(B.get("lmax") or 1.0)
 
     # ---------------------------------------------------------------- chunk
@@ -139,7 +138,7 @@ def main() -> None:
     version = f"{C.MODEL_VERSION_PREFIX}-{datetime.now():%Y%m%d-%H%M%S}"
     out = s.artifacts_dir / "hybrid" / version
     out.mkdir(parents=True, exist_ok=False)
-    for f in CF_FILES:
+    for f in cf_copy:
         shutil.copy2(src_dir / f, out / f)
     content_cfg = {}
     for fam, F in B["content"].items():
@@ -151,97 +150,81 @@ def main() -> None:
     imp = {fam: ContentModel(out / c["model_file"], c["best_iteration"], c["n_features"]).importance()
            for fam, c in content_cfg.items()}
 
-    vocab = sorted(CV.vocabulary_.items(), key=lambda kv: kv[1])
+    vocab = [t for t, _ in sorted(CV.vocabulary_.items(), key=lambda kv: kv[1])]
+    features = {}
+    for fam, F in B["content"].items():
+        g = imp[fam]
+        tot = sum(g.values()) or 1.0
+        features[fam] = [{"side": f["side"], "q": f["q"], "d": f["d"], "agg": f["agg"],
+                          "importance": float(g.get(f"f{pos}", 0.0) / tot)} for pos, f in enumerate(F["features"])]
+    metrics = json.loads(json.dumps(report))
+    # Catalog nhỏ hơn số khóa của mô hình NCF (vd. bản 278 khóa, nhánh catalog-278): NCF (Kaggle, 4.114 khóa) không
+    # áp được – bỏ cấu hình CF và kết quả CF 4.114 khóa. Công thức λ không dùng NCF nên gợi ý không đổi.
+    src_cf = (src.config.get("cf") if src is not None else None) or {}
+    cf_fits = bool(src_cf) and "cf_users.json" in cf_copy and int(src_cf.get("n_items") or n) <= n
+    if cf_fits and (src.metrics or {}).get("cf_4114"):
+        metrics["cf_4114"] = src.metrics["cf_4114"]
+    cfg = {
+        "method": "lambda", "source_notebook": C.NOTEBOOK_SOURCE, "data_dir": str(s.data_dir),
+        "trained_on": B["data_dir"], "trained_from": bp.name,
+        "components": list(C.HYBRID_COMPONENTS),
+        "formula": {"mu": float(B["mu"]), "beta": float(B["beta"]), "lambda_max": lmax, "fixed_baseline": B["fixed"],
+                    "text": "λ_u·Markov + (1−λ_u)·[β·BGE-M3 + (1−β)·BM25], λ_u = λmax·n_u/(n_u+μ)"},
+        "content": content_cfg, "semantic_model": C.SEM_MODEL,
+        "markov": {"source": "interactions (LEARNED_STATUSES), đếm trực tuyến lúc phục vụ"},
+        "course_chunks": list(C.COURSE_KEYS), "profile_chunks": list(B["PKEYS"]),
+        "cf": src_cf if cf_fits else None, "cf_source_version": src.version if src is not None else None,
+        "ncf_reference": B.get("ncf_choice"),
+        "pair_fill": pair_fill,
+        "catalog": {"n_items": n, "n_cf_items": int(src_cf.get("n_items") or n) if cf_fits else 0,
+                    "n_trained_items": n_build, "extended_at": datetime.now().isoformat(),
+                    "metrics_note": f"metrics đo theo giao thức notebook trên {n_build} khóa (data_Final_can_bang); "
+                                    f"phục vụ trên catalog {n} khóa"},
+    }
+    # Một giao dịch: thêm phiên bản → kích hoạt → ghi lại chunk (văn bản, vector BGE-M3, vector BM25 theo từ điển MỚI;
+    # trigger trg_course_chunk_bm25_dim so số chiều với phiên bản đang hoạt động nên phải kích hoạt trước) → xóa phiên
+    # bản cũ (vector BM25 của chúng vừa bị ghi đè nên không kích hoạt lại được; muốn quay lại thì chạy lại script này với
+    # --from-build của lần build cũ).
     with SessionLocal() as db:
-        em = db.scalar(select(M.EmbeddingModel).where(M.EmbeddingModel.name == C.SEM_MODEL))
-        if em is None:
-            em = M.EmbeddingModel(name=C.SEM_MODEL, dim=C.SEM_DIM, text_prefix=C.SEM_PREFIX, max_tokens=C.SEM_MAX_LEN,
-                                  normalized=True)
-            db.add(em)
-            db.flush()
-        cid = {c.course_key: c.id for c in db.scalars(select(M.Course))}
-        rows = [{"course_id": cid[ck], "chunk_key": key, "content": CH[key][i], "n_chars": len(CH[key][i]),
-                 "content_sha1": sha1(CH[key][i])} for i, ck in enumerate(keys) for key in C.COURSE_KEYS if CH[key][i]]
-        for b0 in range(0, len(rows), 2000):
-            st = insert(M.CourseChunk).values(rows[b0:b0 + 2000])
-            db.execute(st.on_conflict_do_update(constraint="uq_course_chunk", set_={
-                "content": st.excluded.content, "n_chars": st.excluded.n_chars, "content_sha1": st.excluded.content_sha1}))
-        present = {(r["course_id"], r["chunk_key"]) for r in rows}
-        ids = db.execute(select(M.CourseChunk.course_id, M.CourseChunk.chunk_key, M.CourseChunk.id)).all()
-        stale = [chid for c_, key, chid in ids if (c_, key) not in present]
-        if stale:
-            db.execute(delete(M.CourseChunk).where(M.CourseChunk.id.in_(stale)))
-        chunk_id = {(c_, key): chid for c_, key, chid in ids if (c_, key) in present}
-        erows = [{"chunk_id": chunk_id[(cid[ck], key)], "model_id": em.id, "vector": E[key][i],
-                  "content_sha1": sha1(CH[key][i])} for i, ck in enumerate(keys) for key in C.COURSE_KEYS if CH[key][i]]
-        for b0 in range(0, len(erows), 1000):
-            st = insert(M.CourseChunkEmbedding).values(erows[b0:b0 + 1000])
-            db.execute(st.on_conflict_do_update(index_elements=["chunk_id", "model_id"], set_={
-                "vector": st.excluded.vector, "content_sha1": st.excluded.content_sha1,
-                "created_at": text("timezone('UTC', now())")}))
-        metrics = json.loads(json.dumps(report))
-        # Catalog nhỏ hơn số khóa của mô hình NCF (vd. bản 278 khóa, nhánh catalog-278): NCF (Kaggle, 4.114 khóa) không
-        # áp được – bỏ cấu hình CF và kết quả CF 4.114 khóa. Công thức λ không dùng NCF nên gợi ý không đổi.
-        src_cf = src.config.get("cf") or {}
-        cf_fits = int(src_cf.get("n_items") or n) <= n
-        if cf_fits and (src.metrics or {}).get("cf_4114"):
-            metrics["cf_4114"] = src.metrics["cf_4114"]
-        cfg = {
-            "method": "lambda", "source_notebook": C.NOTEBOOK_SOURCE, "data_dir": str(s.data_dir),
-            "trained_on": B["data_dir"], "trained_from": bp.name,
-            "components": list(C.HYBRID_COMPONENTS),
-            "formula": {"mu": float(B["mu"]), "beta": float(B["beta"]), "lambda_max": lmax, "fixed_baseline": B["fixed"],
-                        "text": "λ_u·Markov + (1−λ_u)·[β·BGE-M3 + (1−β)·BM25], λ_u = λmax·n_u/(n_u+μ)"},
-            "content": content_cfg, "semantic_model": C.SEM_MODEL,
-            "markov": {"source": "interactions (LEARNED_STATUSES), đếm trực tuyến lúc phục vụ"},
-            "course_chunks": list(C.COURSE_KEYS), "profile_chunks": list(B["PKEYS"]),
-            "cf": src.config.get("cf") if cf_fits else None, "cf_source_version": src.version,
-            "ncf_reference": B.get("ncf_choice"),
-            "pair_fill": pair_fill,
-            "catalog": {"n_items": n, "n_cf_items": int(src_cf.get("n_items") or n) if cf_fits else 0,
-                        "n_trained_items": n_build, "extended_at": datetime.now().isoformat(),
-                        "metrics_note": f"metrics đo theo giao thức notebook trên {n_build} khóa (data_Final_can_bang); "
-                                        f"phục vụ trên catalog {n} khóa"},
-        }
-        mv = M.RecModelVersion(version=version, method=C.MODES["hybrid"]["notebook_name"], embedding_model_id=em.id,
-                               bm25_k1=k1, bm25_b=b, vocab_size=V,
+        mv = M.RecModelVersion(version=version, method=C.MODES["hybrid"]["notebook_name"], embedding_model=C.SEM_MODEL,
+                               embedding_dim=C.SEM_DIM, bm25_k1=k1, bm25_b=b, vocab_size=V, vocab=vocab, features=features,
                                tokenizer={kk: (list(v) if isinstance(v, tuple) else v) for kk, v in C.TOK_CH.items()},
                                config=cfg, metrics=metrics, artifact_dir=str(out.relative_to(s.artifacts_dir)),
                                artifact_sha256=files, is_active=False)
         db.add(mv)
         db.flush()
-        for b0 in range(0, V, 5000):
-            db.execute(insert(M.LexicalTerm), [{"model_version_id": mv.id, "term_id": int(j), "term": t[:200]}
-                                               for t, j in vocab[b0:b0 + 5000]])
-        lrows = []
-        for key in C.COURSE_KEYS:
-            dl = np.asarray(C_CH[key].sum(1)).ravel()
-            for i, ck in enumerate(keys):
-                if not CH[key][i]:
-                    continue
-                r = D[key].getrow(i)
-                lrows.append({"chunk_id": chunk_id[(cid[ck], key)], "model_version_id": mv.id,
-                              "weights": SparseVector({int(j): float(v) for j, v in zip(r.indices, r.data)}, V),
-                              "n_terms": int(r.nnz), "doc_len": float(dl[i])})
-        for b0 in range(0, len(lrows), 2000):
-            db.execute(insert(M.CourseChunkLexical), lrows[b0:b0 + 2000])
-        frows = []
-        for fam, F in B["content"].items():
-            g = imp[fam]
-            tot = sum(g.values()) or 1.0
-            for pos, f in enumerate(F["features"]):
-                frows.append({"model_version_id": mv.id, "family": fam, "query_side": f["side"], "query_chunk": f["q"],
-                              "doc_chunk": f["d"], "position": pos, "aggregation": f["agg"],
-                              "coef": float(g.get(f"f{pos}", 0.0) / tot), "fill_value": None})
-        db.execute(insert(M.FusionWeight), frows)
         db.execute(update(M.RecModelVersion).where(M.RecModelVersion.id != mv.id).values(is_active=False))
         db.flush()
         mv.is_active = True
+        db.flush()
+        cid = {c.course_key: c.id for c in db.scalars(select(M.Course))}
+        dl = {key: np.asarray(C_CH[key].sum(1)).ravel() for key in C.COURSE_KEYS}
+
+        def bm25(key, i):
+            r = D[key].getrow(i)
+            return SparseVector({int(j): float(v) for j, v in zip(r.indices, r.data)}, V)
+
+        rows = [{"course_id": cid[ck], "chunk_key": key, "content": CH[key][i], "n_chars": len(CH[key][i]),
+                 "content_sha1": sha1(CH[key][i]), "embedding": E[key][i], "bm25": bm25(key, i),
+                 "bm25_doc_len": float(dl[key][i])}
+                for i, ck in enumerate(keys) for key in C.COURSE_KEYS if CH[key][i]]
+        for b0 in range(0, len(rows), 1000):
+            st = insert(M.CourseChunk).values(rows[b0:b0 + 1000])
+            db.execute(st.on_conflict_do_update(constraint="uq_course_chunk", set_={
+                c_: getattr(st.excluded, c_) for c_ in ("content", "n_chars", "content_sha1", "embedding", "bm25",
+                                                        "bm25_doc_len")}))
+        present = {(r["course_id"], r["chunk_key"]) for r in rows}
+        stale = [chid for c_, key, chid in db.execute(select(M.CourseChunk.course_id, M.CourseChunk.chunk_key,
+                                                             M.CourseChunk.id)) if (c_, key) not in present]
+        if stale:
+            db.execute(delete(M.CourseChunk).where(M.CourseChunk.id.in_(stale)))
+        old = db.execute(delete(M.RecModelVersion).where(M.RecModelVersion.id != mv.id)
+                         .returning(M.RecModelVersion.version)).scalars().all()
         db.commit()
     (out / "manifest.json").write_text(json.dumps({"version": version, "files": files, "formula": cfg["formula"],
                                                    "catalog": cfg["catalog"]}, ensure_ascii=False, indent=1), encoding="utf-8")
-    log.info("Xuất bản + kích hoạt %s: %d chunk, %d vector, %d thuật ngữ, %d ô (%.1f phút). Quay lại: kích hoạt %s",
-             version, len(rows), len(erows), V, len(frows), (time.time() - t0) / 60, src.version)
+    log.info("Xuất bản + kích hoạt %s: %d chunk (vector BGE-M3 + BM25), %d thuật ngữ, %d ô; xóa phiên bản cũ %s "
+             "(%.1f phút)", version, len(rows), V, sum(len(v) for v in features.values()), old, (time.time() - t0) / 60)
 
 
 if __name__ == "__main__":

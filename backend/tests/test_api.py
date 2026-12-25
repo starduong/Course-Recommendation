@@ -225,6 +225,95 @@ def test_hidden_course_excluded_everywhere(client, admin):
         client.patch(f"/api/admin/courses/{top}", headers=admin, json={"is_active": True})
 
 
+def test_admin_performance_timings(client, admin):
+    """Mỗi lần gợi ý lưu thời gian từng bước; rank_ms (cột ms ở Activity) = engine trừ phần tạo câu Why."""
+    h = _register(client)
+    client.put("/api/me/profile", headers=h, json={"interests": ["Data Analysis"]})
+    assert client.get("/api/recommendations?k=5", headers=h).status_code == 200
+    assert client.get("/api/admin/performance", headers=h).status_code == 403
+    p = client.get("/api/admin/performance", headers=admin).json()
+    run = p["runs"][-1]
+    s = run["steps"]
+    assert s["explain_ms"] > 0 and run["rank_ms"] > 0
+    parts = s["markov_ms"] + s["lexical_cells_ms"] + s["lexical_xgb_ms"] + s["semantic_cells_ms"] + s["semantic_xgb_ms"] \
+        + s["zscore_ms"] + s["fusion_ms"] + s["rerank_ms"]
+    assert parts <= run["rank_ms"] + 1.0                          # các bước con nằm trong thời gian xếp hạng
+    assert p["summary"]["window"] >= 1 and p["summary"]["rank_p50"] is not None
+    assert p["system"]["engine"]["courses"] > 0 and p["system"]["db"]["ping_ms"] >= 0
+    assert any(r["route"] == "/api/recommendations" for r in p["http"]["routes"])
+    assert not any(r["route"].startswith("/api/admin/performance") for r in p["http"]["routes"])
+    act = client.get("/api/admin/activity", headers=admin).json()["items"][0]
+    assert act["rank_ms"] is not None and act["rank_ms"] < act["latency_ms"]
+    b = client.post("/api/admin/performance/benchmark?repeats=1", headers=admin).json()
+    assert [r["key"] for r in b["rows"]][:2] == ["empty", "profile"]
+    for r in b["rows"]:
+        assert r["rank_ms"] > 0 and r["engine_ms"] >= r["rank_ms"] and r["steps"]["explain_ms"] > 0
+
+
+def test_admin_creates_user(client, admin):
+    email = f"pytest_{uuid.uuid4().hex[:10]}@example.com"
+    body = {"email": email, "password": "Pytest123", "full_name": "  Py   Admin Made ", "role": "user"}
+    assert client.post("/api/admin/users", headers=_register(client), json=body).status_code == 403
+    r = client.post("/api/admin/users", headers=admin, json=body)
+    assert r.status_code == 201, r.text
+    u = r.json()
+    assert u["email"] == email and u["full_name"] == "Py Admin Made" and u["role"] == "user" and u["is_active"]
+    assert client.post("/api/admin/users", headers=admin, json=body).status_code == 409
+    bad = client.post("/api/admin/users", headers=admin, json={**body, "email": f"pytest_{uuid.uuid4().hex[:8]}@example.com",
+                                                                "password": "short", "role": "root"})
+    assert bad.status_code == 422 and {e["field"] for e in bad.json()["error"]["details"]["errors"]} >= {"password", "role"}
+    tok = client.post("/api/auth/login", json={"email": email, "password": "Pytest123"})
+    assert tok.status_code == 200
+    assert client.get("/api/me/profile", headers={"Authorization": f"Bearer {tok.json()['access_token']}"}).status_code == 200
+
+
+def test_admin_creates_course_indexed_for_recommendations(client, admin):
+    """Khóa mới: lưu đủ 6 chunk + vector BGE-M3 + BM25 của phiên bản đang hoạt động, engine nạp lại có khóa mới (có điểm
+    nội dung, gợi ý / đánh dấu đã học được), mô hình không đổi phiên bản. Xóa khóa test khi xong (conftest)."""
+    from tests.conftest import TEST_COURSE_PREFIX, cleanup_test_courses
+    from sqlalchemy import select
+    from app.db.session import SessionLocal
+    from app.services.hybrid_service import hybrid_runtime
+    from recsys.hybrid import config as C
+    from recsys.hybrid.engine import HybridContext
+    with SessionLocal() as db:
+        eng = hybrid_runtime.engine(db)
+        n0, ver0 = eng.n, eng.B.version
+        py_key = db.scalar(select(M.Course.course_key).where(M.Course.title == "Python for Data Science, AI & Development"))
+    title = f"{TEST_COURSE_PREFIX}Applied Geospatial Data Science with Python"
+    body = {"title": title, "level": "INTERMEDIATE", "domains": ["Data Science"], "subdomains": ["Data Analysis"],
+            "description": "Analyze spatial data with Python: geopandas, maps, coordinate systems and spatial joins for "
+                           "real data science projects.",
+            "learning_objectives": "Load and clean geospatial datasets; build interactive maps; run spatial statistics",
+            "content": "Module 1 Python for spatial data. Module 2 Mapping with folium. Module 3 Spatial joins and analysis.",
+            "skills": ["pytest_skill_geo", "Python Programming", "Data Analysis", "python programming"],
+            "required_skills": ["Python Programming"], "partner": "Pytest University", "duration_hours": 12}
+    assert client.post("/api/admin/courses", headers=admin, json={**body, "series": "X"}).status_code == 422
+    try:
+        r = client.post("/api/admin/courses", headers=admin, json=body)
+        assert r.status_code == 201, r.text
+        c = r.json()
+        assert c["vector_index"] == n0 and c["index"]["model_version"] == ver0
+        assert set(c["index"]["chunks"]) == set(C.COURSE_KEYS) and c["index"]["bm25_terms"]["description"] > 0
+        assert c["skills"] == ["pytest_skill_geo", "Python Programming", "Data Analysis"]      # trùng hoa thường → 1
+        assert client.post("/api/admin/courses", headers=admin, json=body).status_code == 409
+        d = client.get(f"/api/courses/{c['id']}", headers=admin).json()
+        assert d["required_skills"] == ["Python Programming"] and d["prerequisite_source"] == "text"
+        with SessionLocal() as db:
+            eng = hybrid_runtime.engine(db)
+            assert eng.n == n0 + 1 and eng.B.version == ver0 and eng.B.course_ids[n0] == c["course_key"]
+            assert all(eng.B.HAS[k][n0] for k in C.COURSE_KEYS)
+            X = eng.compute(HybridContext(history=[(py_key, "2024-01-01")], cache_key="pytest-newcourse"))
+            assert X["Z"]["semantic"][n0] > 0 and X["Z"]["lexical"][n0] > 0      # gần khóa Python for DS hơn TB
+        h = _register(client)
+        assert client.post("/api/me/courses", headers=h, json={"course_id": c["id"], "status": "completed"}).status_code == 201
+        assert client.get("/api/recommendations?k=5", headers=h).status_code == 200
+    finally:
+        assert cleanup_test_courses() >= 1
+    with SessionLocal() as db:
+        assert hybrid_runtime.engine(db).n == n0
+
+
 # ------------------------------------------------------------------ sự cố hạ tầng
 def test_database_down_returns_503(client):
     def broken():
@@ -345,13 +434,17 @@ def test_model_names_are_standard_english(client):
 
 
 def test_schema_is_lean_and_constrained(client):
-    """Lược đồ sau tối ưu 17/12/2026 (scripts/migrate_db_optimize.py): không còn bảng / cột / chỉ mục thừa, chỉ một
-    phiên bản mô hình, ràng buộc CHECK cho các cột liệt kê, nhật ký gợi ý dạng JSONB."""
+    """Lược đồ gọn (17/12/2026 bỏ bảng / cột / chỉ mục thừa; 25/12/2026 gộp 27 → 19 bảng – scripts/migrate_schema_compact):
+    bảng / cột trong DB trùng models.py, chỉ một phiên bản mô hình, ràng buộc CHECK cho các cột liệt kê, nhật ký gợi ý
+    dạng JSONB, vector BGE-M3 cố định 1.024 chiều."""
     from sqlalchemy import inspect, text
     from app.db.session import Base, engine
     insp = inspect(engine)
     assert set(insp.get_table_names()) == set(Base.metadata.tables)
-    assert not {"profile_skills", "model_registry", "course_embeddings"} & set(insp.get_table_names())
+    assert len(insp.get_table_names()) == 19
+    assert not {"profile_skills", "model_registry", "course_embeddings", "embedding_models", "lexical_terms",
+                "fusion_weights", "course_chunk_embeddings", "course_chunk_lexical", "learner_profile_chunk_embeddings",
+                "skills", "course_skills", "course_categories"} & set(insp.get_table_names())
     for t in Base.metadata.sorted_tables:                      # cột trong DB = cột trong models.py
         assert {c["name"] for c in insp.get_columns(t.name)} == set(t.columns.keys()), t.name
     with engine.connect() as c:
@@ -359,10 +452,15 @@ def test_schema_is_lean_and_constrained(client):
         assert c.execute(text("SELECT count(*) FROM pg_indexes WHERE indexdef ILIKE '%hnsw%'")).scalar() == 0
         checks = {r[0] for r in c.execute(text("SELECT conname FROM pg_constraint WHERE contype = 'c'"))}
         assert {"ck_interaction_status", "ck_interaction_source", "ck_interaction_split", "ck_interaction_rating",
-                "ck_user_role", "ck_course_skill_kind", "ck_course_category_kind", "ck_taxonomy_alias_kind"} <= checks
+                "ck_user_role", "ck_course_tag_kind", "ck_taxonomy_alias_kind", "ck_rec_model_vocab_size",
+                "ck_rec_model_embedding_dim", "ck_course_chunk_bm25"} <= checks
         types = dict(c.execute(text("SELECT table_name || '.' || column_name, data_type FROM information_schema.columns "
                                     "WHERE table_name LIKE 'recommendation_%' AND column_name IN ('weights', 'components')")).all())
         assert types == {"recommendation_runs.weights": "jsonb", "recommendation_items.components": "jsonb"}
+        dims = dict(c.execute(text("SELECT c.relname || '.' || a.attname, format_type(a.atttypid, a.atttypmod) "
+                                   "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
+                                   "WHERE a.attname = 'embedding' AND c.relkind = 'r'")).all())
+        assert dims == {"course_chunks.embedding": "vector(1024)", "learner_profile_chunks.embedding": "vector(1024)"}
     assert "similar" not in client.get("/api/courses/1").json()
 
 

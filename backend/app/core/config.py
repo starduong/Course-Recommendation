@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     artifacts_dir: Path = BACKEND_DIR / "artifacts"
     data_dir: Path = BACKEND_DIR.parents[1] / "data_Final"
     preload_model: bool = True
+    # Số luồng OpenBLAS cho MỖI phép nhân ma trận NumPy / SciPy (0 = để mặc định = số luồng CPU). 1 luồng: nhiều request
+    # gợi ý chạy song song không giành CPU của nhau (8 đồng thời: 0,52 → 5,92 req/s, đo 25/12/2026). Không ảnh hưởng torch.
+    blas_threads: int = 1
     hf_offline: bool = True
 
     # --- Tài khoản khởi tạo

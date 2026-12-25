@@ -1,8 +1,11 @@
 # Tài liệu API
 
 > **Nhánh `catalog-278`:** các ví dụ số và số đo trong tài liệu này được đo trên bản **4.114 khóa** (nhánh `main`,
-> công thức λ có trần λmax = 0,4). Cách tính không đổi; trên bản 278 khóa (công thức notebook, không trần) các con số
-> khác. Số liệu của bản 278 khóa: [CATALOG_278.md](CATALOG_278.md) và [DEMO.md](DEMO.md).
+> công thức λ có trần λmax = 0,4). Cách tính không đổi; trên bản 278 khóa (λmax = 0,55, μ = 100, điểm là z chuẩn hóa về
+> (−1; 1)) các con số khác. Số liệu của bản 278 khóa: [CATALOG_278.md](CATALOG_278.md) và [DEMO.md](DEMO.md).
+> Phản hồi gợi ý và `compare` của bản 278 khóa có thêm
+> `"z_norm": {"max": 0.998, "z_unit": 16.1805, "scale": 0.061679}` (ví dụ người học 1068): z_unit = |z| gốc lớn nhất
+> của người học, mọi z và điểm đã nhân `scale` = 0,998 / z_unit ([CATALOG_278.md](CATALOG_278.md) §1.2).
 
 | Mục | Giá trị |
 |---|---|
@@ -96,10 +99,14 @@ Cách tra cứu ngành / nghề: [TAXONOMY.md](TAXONOMY.md).
 | Method & path | Quyền | Mô tả |
 |---|---|---|
 | `GET /api/admin/users?q=&kind=web\|dataset&page=` | admin | Người dùng, kèm số lượt học |
+| `POST /api/admin/users` | admin | `{full_name, email, password, role?}` → `201`. Tạo tài khoản web kèm hồ sơ trống. `409 email_taken` |
 | `PATCH /api/admin/users/{user_id}` | admin | `{role?: "user" \| "admin", is_active?}` |
 | `GET /api/admin/courses?q=&page=` | admin | Khóa học (cả khóa ẩn), kèm số lượt học và số lần được gợi ý |
 | `PATCH /api/admin/courses/{course_id}` | admin | `{is_active}`: ẩn / hiện khóa học |
-| `GET /api/admin/activity?kind=recommendations&page=` | admin | Nhật ký các lần gợi ý |
+| `POST /api/admin/courses` | admin | `{title, description, level, skills[], required_skills[], learning_objectives?, content?, domains[], subdomains[], series?, series_order?, …}` → `201`, kèm `index {model_version, chunks, bm25_terms, vector_dim}`. Khóa được đánh chỉ mục BM25 + BGE-M3 ngay. `409 course_exists`, `409 series_order_taken`, `503 engine_reloading`, `503 model_unavailable` |
+| `GET /api/admin/activity?kind=recommendations&page=` | admin | Nhật ký các lần gợi ý. `rank_ms`: thời gian xếp hạng, không gồm tạo câu Why (`null` ở lượt trước 25/12/2026); `latency_ms`: cả engine |
+| `GET /api/admin/performance?limit=120` | admin | Trang *Performance*: thời gian từng bước của `limit` lần gợi ý gần nhất, p50 / p95, theo số khóa đã học, thời gian xử lý từng endpoint (3.000 request gần nhất, trong RAM), trạng thái engine / BGE-M3 / PostgreSQL |
+| `POST /api/admin/performance/benchmark?repeats=5` | admin | Đo engine ngay lúc gọi: tài khoản trống, chỉ hồ sơ, người học thật có khoảng 1 / 5 / 10 / 30 khóa; mỗi kiểu chạy `repeats` lần (1–20), trả trung vị từng bước. Không ghi vào DB |
 
 ### 2.6 Hệ thống
 

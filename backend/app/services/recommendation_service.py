@@ -6,6 +6,7 @@ markov / semantic / lexical = đúng 3 thành phần của công thức (chế �
 from __future__ import annotations
 
 import logging
+import time
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -57,9 +58,15 @@ def presets(db: Session) -> list[dict]:   # tên cũ của endpoint
 def recommend(db: Session, user: M.User, k: int = 10, preset: str | None = None,
               persist: bool = True, mode: str | None = None) -> dict:
     mode = resolve_mode(mode or preset)
-    eng = hybrid_service.hybrid_runtime.engine(db)
-    ctx = hybrid_service.build_context(db, user)
-    res = eng.recommend(ctx, k=k, mode=mode, hidden=hidden_indexes(db))
+    clock = time.perf_counter
+    t0 = clock()
+    eng = hybrid_service.hybrid_runtime.engine(db)            # kiểm tra phiên bản / lượt học mới (có thể nạp lại)
+    t1 = clock()
+    ctx = hybrid_service.build_context(db, user)               # đọc lịch sử + hồ sơ từ DB
+    hidden = hidden_indexes(db)
+    t2 = clock()
+    res = eng.recommend(ctx, k=k, mode=mode, hidden=hidden)
+    t3 = clock()
     need = {it["idx"] for it in res["items"]}
     # Khóa nguồn trong bằng chứng: cần id DB để giao diện liên kết tới trang khóa học.
     refs = [r["evidence"] for it in res["items"] for r in it["reasons"] if (r.get("evidence") or {}).get("from_idx") is not None]
@@ -74,6 +81,8 @@ def recommend(db: Session, user: M.User, k: int = 10, preset: str | None = None,
 
     version, m = _metrics(db)
     r = m.get(mode, {})
+    res["timings"] = {"runtime_ms": (t1 - t0) * 1000, "context_ms": (t2 - t1) * 1000, **res["timings"],
+                      "post_ms": (clock() - t3) * 1000}
     res["preset"] = {"key": mode, "label": HC.MODES[mode]["label"], "val_ndcg10": r.get("val_ndcg10"),
                      "test_ndcg10": r.get("test_nDCG@10"), "weights": res["weights"]}
     res["experiment"] = {"name": HC.MODES[mode]["label"], "notebook_name": HC.MODES[mode]["notebook_name"],
@@ -85,7 +94,8 @@ def recommend(db: Session, user: M.User, k: int = 10, preset: str | None = None,
     run = M.RecommendationRun(user_id=user.id, preset=mode, weights=res["weights"],
                               n_history=res["n_history"], n_candidates=res["n_candidates"],
                               has_profile_vector=res["has_profile"], ncf_available=res["ncf_available"],
-                              latency_ms=res["timings"]["total_ms"], artifact_version=eng.B.version)
+                              latency_ms=res["timings"]["total_ms"], artifact_version=eng.B.version,
+                              timings={k_: round(float(v), 3) for k_, v in res["timings"].items()})
     for it in res["items"]:
         run.items.append(M.RecommendationItem(
             rank=it["rank"], course_id=it["course"]["id"], score=it["score"],
@@ -125,7 +135,7 @@ def compare(db: Session, user: M.User, k: int = 10) -> dict:
     # thành phần trong công thức, điểm (cùng số chữ số thập phân với panel Why) và kết quả sau luật
     return {"k": k, "lists": out, "overlap_with_hybrid": overlap, "model_version": eng.B.version,
             "ranking": ranking, "decimals": hyb["trace"]["decimals"], "popularity_only": hyb["popularity_only"],
-            "formula": hyb["formula"], "weights": hyb["weights"]}
+            "formula": hyb["formula"], "weights": hyb["weights"], "z_norm": hyb.get("z_norm")}
 
 
 def history_runs(db: Session, user_id: int, limit: int = 10) -> list[dict]:

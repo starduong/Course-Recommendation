@@ -49,7 +49,7 @@ Hai thứ quyết định gợi ý là **hồ sơ** và **lịch sử học**. M
 | Chức năng | Trang (FE) | Endpoint chính | Bảng ghi | Đăng nhập |
 |---|---|---|---|---|
 | Đăng ký / đăng nhập | `/register`, `/login` | `POST /api/auth/register`, `/login`, `/demo-login` | `users`, `learner_profiles`, `activity_logs` | Không |
-| Hồ sơ | `/profile` | `GET`, `PUT /api/me/profile`; `GET /api/meta/taxonomy/*` | `learner_profiles`, `learner_profile_chunks`, `learner_profile_chunk_embeddings` | Có |
+| Hồ sơ | `/profile` | `GET`, `PUT /api/me/profile`; `GET /api/meta/taxonomy/*` | `learner_profiles`, `learner_profile_extras`, `learner_profile_chunks` | Có |
 | Khóa học | `/courses`, `/courses/:id` | `GET /api/courses`, `/courses/facets`, `/courses/{id}` | `activity_logs` (`view_course`) | Trang: có. API: không bắt buộc |
 | Lịch sử học | `/history`, `/courses/:id` | `GET`, `POST /api/me/courses`; `PATCH`, `DELETE /api/me/courses/{id}` | `interactions` | Có |
 | Gợi ý | `/recommendations` | `GET /api/recommendations` | `recommendation_runs`, `recommendation_items`, `activity_logs` | Có |
@@ -235,7 +235,7 @@ sequenceDiagram
       HY->>DB: đọc định nghĩa CIP, mô tả nghề O*NET
       Note over HY: dựng tối đa 3 chunk, so<br/>content_sha1 với bản đã lưu
       Note over HY: chỉ mã hóa BGE-M3 các chunk mới<br/>hoặc đã đổi
-      HY->>DB: UPSERT learner_profile_chunks, learner_profile_chunk_embeddings
+      HY->>DB: UPSERT learner_profile_chunks (văn bản + vector)
       PR->>DB: activity_logs profile_update
       API-->>FE: hồ sơ mới (Knowledge and Skills, độ hoàn thiện, trạng thái vector)
       Note over FE: làm mới cache gợi ý, onboarding<br/>thì chuyển tới /recommendations
@@ -270,8 +270,7 @@ flowchart TD
 | Lưu ở | Giá trị |
 |---|---|
 | `learner_profiles` | `field_cip_code` = 30.7001, `career_onet_code` = 15-2051.00, `career_soc_major` = 15-0000, `interests` = "Data Analysis; Business Essentials; Math and Logic" |
-| `learner_profile_chunks` | `field` = định nghĩa CIP của 30.7001; `career` = mô tả nghề O\*NET của 15-2051.00; `interests` = "Data Analysis, Business Essentials, Math and Logic" |
-| `learner_profile_chunk_embeddings` | 3 vector BGE-M3 1.024 chiều. Ví dụ đầy đủ: [DATABASE.md](DATABASE.md) §5.6 |
+| `learner_profile_chunks` | `field` = định nghĩa CIP của 30.7001; `career` = mô tả nghề O\*NET của 15-2051.00; `interests` = "Data Analysis, Business Essentials, Math and Logic". Mỗi dòng kèm cột `embedding`: vector BGE-M3 1.024 chiều. Ví dụ đầy đủ: [DATABASE.md](DATABASE.md) §5.6 |
 
 **Các điểm cần lưu ý:**
 
@@ -317,8 +316,8 @@ sequenceDiagram
 | Tham số | Ý nghĩa |
 |---|---|
 | `q` | Tìm chuỗi con, không phân biệt hoa thường, trên tên, mô tả, kỹ năng, đối tác (tối đa 200 ký tự) |
-| `domain`, `subdomain` | Lĩnh vực / lĩnh vực con (`course_categories`) |
-| `skill` | Kỹ năng đạt được (`course_skills`, loại `gained`) |
+| `domain`, `subdomain` | Lĩnh vực / lĩnh vực con (`course_tags`, loại `domain` / `subdomain`) |
+| `skill` | Kỹ năng đạt được / đầu vào (`course_tags`, loại `gained` / `required`) |
 | `level` | `BEGINNER`, `INTERMEDIATE`, `ADVANCED`, `MIXED` |
 | `series` | Tên chuỗi khóa học |
 | `sort` | `popular` (số người học trong dữ liệu, mặc định), `rating`, `enrollment`, `duration_asc`, `title`. Bằng nhau thì theo `id` |
@@ -495,13 +494,13 @@ Cách lưu vector và ví dụ tính một ô: [DATABASE.md](DATABASE.md) §5.
 
 ### 5.3 Trọng số theo người học (λ)
 
-λ_u = n_u / (n_u + μ), với μ = 50 (nhánh `catalog-278`, đúng notebook mục 3b; nhánh `main` có thêm trần λmax = 0,4). n_u lớn nghĩa là các khóa người này đã học có nhiều người khác học tiếp, nên tín hiệu Markov đáng tin hơn.
+λ_u = λmax · n_u / (n_u + μ), với λmax = 0,55, μ = 100 (nhánh `catalog-278`: trần do nhóm chọn, μ và β chọn trên val theo giao thức ô 25 của notebook; nhánh `main`: λmax = 0,4, μ = 50). n_u lớn nghĩa là các khóa người này đã học có nhiều người khác học tiếp, nên tín hiệu Markov đáng tin hơn.
 
 | Người học | n_u | λ_u | Điểm dựa vào |
 |---|---:|---:|---|
 | Chưa học khóa nào | 0 | 0 | Chỉ hồ sơ và nội dung |
 | Lịch sử gồm các khóa ít người học tiếp | nhỏ | gần 0 | Chủ yếu nội dung |
-| Lịch sử có nhiều lượt chuyển (tập test: λ trung vị 0,91) | lớn | tiến tới 1 | Markov chiếm phần lớn; BGE-M3 và BM25 mỗi bên (1 − λ)/2 |
+| Lịch sử có nhiều lượt chuyển (tập test: λ trung vị 0,46, p90 0,51) | lớn | tiến tới 0,55 | Markov chiếm tối đa 55%; BGE-M3 và BM25 mỗi bên (1 − λ)/2, ít nhất 0,225 |
 
 ### 5.4 Luật lọc
 
@@ -538,10 +537,11 @@ Lịch sử `completed` (bản 278 khóa): Data Science Math Skills → Excel In
 | Bước | Kết quả |
 |---|---|
 | Trọng số lịch sử | Intermediate II 1, Intermediate I 0,5, Data Science Math Skills 0,25 |
-| n_u, λ | n_u = 1 · 664 + 0,5 · 859 + 0,25 · 209 = 1.145,75 → λ = 1.145,75 / 1.195,75 = 0,9582 |
-| Markov khóa 48 (Excel Advanced) | 1 · 338/664 + 0,5 · 91/859 = 0,5620, cao nhất trong mọi khóa (z = 16,18) |
-| Điểm hybrid khóa 48 | 0,9582 · 16,18 + 0,0209 · 4,29 + 0,0209 · 5,29 = 15,70 → **#1** |
-| Một khóa bị loại | "Foundations: Data, Data, Everywhere" (người này đã đánh dấu *Not Learned* nên lại thành ứng viên) đứng thứ 15 theo điểm nhưng bị loại vì thiếu kỹ năng yêu cầu *Curiosity* |
+| n_u, λ | n_u = 1 · 664 + 0,5 · 859 + 0,25 · 209 = 1.145,75 → λ = 0,55 · 1.145,75 / (1.145,75 + 100) = 0,5058; BGE-M3 và BM25 mỗi bên (1 − 0,5058)/2 = 0,2471 |
+| Markov khóa 48 (Excel Advanced) | 1 · 338/664 + 0,5 · 91/859 = 0,5620, cao nhất trong mọi khóa (z gốc 16,18) |
+| z chuẩn hóa | D = max\|z\| của người này = 16,18 → mọi z nhân 0,998 / 16,18 = 0,0617. Khóa 48: Markov 16,18 → 0,998; BGE-M3 4,29 → 0,265; BM25 5,29 → 0,326 |
+| Điểm hybrid khóa 48 | 0,5058 · 0,998 + 0,2471 · 0,265 + 0,2471 · 0,326 = 0,505 + 0,065 + 0,081 = 0,6507 → **#1** (#2 *Excel Skills for Business: Essentials* 0,1809, #3 *Excel Fundamentals for Data Analysis* 0,1149) |
+| Một khóa bị loại | "Introduction to Data Analytics" đứng thứ 4 theo điểm (0,0864) nhưng bị loại: thiếu 2/3 kỹ năng đầu vào (*Web Development*, *Computer Literacy*). Khóa đứng thứ 5 (*SQL for Data Science*) lên #4 |
 
 Phản hồi API đầy đủ của ví dụ này: [API.md](API.md).
 
@@ -584,10 +584,11 @@ Mỗi thẻ gợi ý có panel giải thích. Mọi câu được dựng từ co
 
 | Câu | Nội dung |
 |---|---|
-| Xếp hạng | Điểm Hybrid = 23.89; cao nhất trong các khóa bạn đủ điều kiện học → xếp #1. |
-| Mục tiêu nghề | Mục tiêu nghề "Data Scientists" (mô tả nghề O\*NET): khá sát … (hạng 220/4.110, cosine BGE-M3 0.70) |
-| Khóa đã học (Markov) | Sau "Excel Skills for Business: Intermediate II", 424/932 lượt học tiếp (45%) chọn khóa này – đứng thứ 1 trong 211 khóa được học tiếp |
-| Khóa đã học (BM25) | Từ khóa chung giữa nội dung chương trình của "Excel Skills for Business: Intermediate II" và của khóa này: formulas, excel, lookups, formatting |
+| Xếp hạng | Điểm Hybrid = 0.6507; cao nhất trong các khóa bạn đủ điều kiện học → xếp #1. |
+| Mục tiêu nghề | Mục tiêu nghề "Data Scientists" (mô tả nghề O\*NET): khá sát – … hơn 93% số khóa chưa học (hạng 18/275, cosine BGE-M3 0.70); từ khóa chung: analytics, visualization software, processing, data |
+| Khóa đã học (nội dung) | Bạn đã học "Excel Skills for Business: Intermediate II": nội dung gần với khóa này (cosine 0.89); cùng kỹ năng: Microsoft Excel, Spreadsheet Software, Excel Formulas, Excel Macros |
+| Khóa đã học (Markov) | Sau "Excel Skills for Business: Intermediate II", 338/664 lượt học tiếp (51%) trên hệ thống đã chọn khóa này |
+| Chuỗi khóa học | Khóa thứ 4/4 của chuỗi "Excel Skills for Business". Khóa trước (thứ 3) là "Excel Skills for Business: Intermediate II" – bạn đã học, nên đủ điều kiện học khóa này |
 
 Đặc tả đầy đủ từng câu: [WHY_THIS_COURSE.md](WHY_THIS_COURSE.md).
 
@@ -622,15 +623,41 @@ flowchart TD
 
 ## 8. Quản trị
 
-Chỉ tài khoản `role = admin` vào được `/admin` (FE) và `/api/admin/*` (backend; người khác nhận `403 forbidden`). Trang có 3 tab: *Users*, *Courses*, *Activity*.
+Chỉ tài khoản `role = admin` vào được `/admin` (FE) và `/api/admin/*` (backend; người khác nhận `403 forbidden`). Trang có 4 tab: *Users*, *Courses*, *Activity*, *Performance*.
 
 | Chức năng | Endpoint | Tác động |
 |---|---|---|
 | Danh sách người dùng | `GET /api/admin/users?q=&kind=web\|dataset` | Tìm theo email / tên, lọc người dùng web hoặc của bộ dữ liệu, kèm số lượt học, phân trang |
+| Thêm người dùng | `POST /api/admin/users` | Drawer *Add user*: họ tên, email, mật khẩu (có nút tạo ngẫu nhiên), vai trò User / Admin. Tạo `users` + `learner_profiles` trống; người dùng tự điền hồ sơ khi đăng nhập |
 | Đổi quyền / khóa tài khoản | `PATCH /api/admin/users/{id}` `{role?, is_active?}` | Tài khoản bị khóa không đăng nhập được, token cũ bị từ chối ở request kế tiếp. Admin không tự hạ quyền hay tự khóa mình được (`400 self_demote`) |
 | Danh sách khóa học | `GET /api/admin/courses?q=` | Kèm số lượt học, số lần được gợi ý, `vector_index` |
 | Ẩn / hiện khóa học | `PATCH /api/admin/courses/{id}` `{is_active}` | Xem bên dưới |
-| Nhật ký gợi ý | `GET /api/admin/activity?kind=recommendations` | Các lần gợi ý: người dùng, chế độ, số khóa lịch sử, số ứng viên, độ trễ |
+| Thêm khóa học | `POST /api/admin/courses` | Drawer *Add course*, xem mục *Thêm một khóa học* bên dưới |
+| Nhật ký gợi ý | `GET /api/admin/activity?kind=recommendations` | Các lần gợi ý: người dùng, chế độ, số khóa lịch sử, số ứng viên, thời gian xếp hạng (cột *ms*, không gồm tạo câu Why) |
+| Hiệu suất | `GET /api/admin/performance`, `POST /api/admin/performance/benchmark` | Xem bên dưới |
+
+**Thêm một khóa học:** form gồm 5 nhóm (Basics, Content, Skills, Classification, Visibility). Ô *Recommender input* cho biết 6 chunk mô hình dùng (title, skills, learn, prereq, description, syllabus) đã điền chưa. Khi lưu, backend:
+
+1. Kiểm tra trùng tên (`409 course_exists`) và trùng thứ tự trong chuỗi (`409 series_order_taken`).
+2. Tạo 6 chunk như lúc build mô hình. BM25 dùng **thống kê cố định của catalog** trong phiên bản mô hình đang chạy: cùng từ vựng (`rec_model_versions.vocab`), IDF khôi phục từ ma trận trọng số đã lưu, `avgdl` theo từng chunk (trung bình `course_chunks.bm25_doc_len`), cùng `k1`, `b`. Đánh chỉ mục lại các khóa có sẵn bằng cách này cho ra đúng trọng số đã lưu (sai lệch tối đa 0).
+3. Mã hóa các chunk bằng BGE-M3 (cùng mô hình embedding của phiên bản).
+4. Khóa bảng `courses`, gán `vector_index = max + 1`, ghi `courses`, `course_tags`, `course_chunks` (văn bản + `embedding` + `bm25`) trong một transaction.
+5. Engine tự nạp lại ở request kế tiếp (nhận ra số khóa thay đổi). Khóa mới có ngay điểm Semantic và Lexical. Điểm Markov bằng 0 cho tới khi có người học hoàn thành khóa này. Mô hình không cần huấn luyện lại.
+
+Lưu ý: thêm khóa làm catalog không còn đúng 278 khóa của notebook. Chưa có chức năng sửa hay xóa khóa học; muốn bỏ một khóa thì ẩn nó.
+
+**Tab Performance** (tự làm mới mỗi 5 s, có nút tạm dừng). Mọi con số là số đo thật của tiến trình backend đang chạy:
+
+| Khối | Nội dung | Nguồn |
+|---|---|---|
+| 3 chỉ số | p50 / p95 thời gian xếp hạng, đọc dữ liệu; số lần gợi ý 1 giờ / 24 giờ | `recommendation_runs.timings` của 120 lần gần nhất |
+| Recent recommendation runs | Cột chồng cho từng lần gợi ý: Database, BM25 (54 ô + XGBoost), BGE-M3 (54 ô + XGBoost), Markov (gồm chuẩn hóa z, công thức λ, lọc). Không gồm phần tạo câu Why. Rê chuột xem chi tiết | như trên |
+| Ranking time by courses learned | p50 / p95 thời gian xếp hạng theo nhóm số khóa đã học (0, 1–3, 4–9, 10–29, 30+) | như trên |
+| System | Trạng thái engine, số khóa / chunk, thời gian nạp engine và BGE-M3, thời gian chạy, PostgreSQL / pgvector, ping DB, dung lượng DB, số người dùng, số luồng CPU / BLAS | trạng thái tiến trình, truy vấn DB (đệm 30 s) |
+| API endpoints | Số request, p50, p95, max, số lỗi 5xx, lần gần nhất của từng endpoint; số request mỗi phút trong 15 phút | middleware, 3.000 request gần nhất trong RAM (mất khi khởi động lại) |
+| Engine benchmark | Bấm *Run benchmark*: đo ngay engine với 6 kiểu người học, lặp 3 / 5 / 10 lần, trung vị từng bước | `perf_service.benchmark`, không ghi DB |
+
+Thời gian xếp hạng (`rank_ms`) = thời gian engine trừ phần tạo câu Why. Mỗi lần gợi ý ghi thời gian từng bước vào cột `recommendation_runs.timings` (JSONB, thêm ngày 25/12/2026 bằng `scripts/migrate_run_timings.py`); các lượt cũ có `timings = NULL` nên cột *ms* ở tab Activity hiện —.
 
 **Ẩn một khóa học:**
 

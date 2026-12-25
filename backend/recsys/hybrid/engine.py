@@ -290,6 +290,10 @@ class HybridEngine:
         return X, rows
 
     def compute(self, ctx: HybridContext, need_ncf: bool = False) -> dict:
+        # T: thời gian từng bước (ms) cho trang Admin › Performance; đo bằng perf_counter, không đổi kết quả tính.
+        T: dict[str, float] = {}
+        clock = time.perf_counter
+        t = clock()
         hidx, hw, hdates = self._history(ctx)
         Wd = np.zeros((1, self.n), np.float32)
         if hidx:
@@ -298,23 +302,45 @@ class HybridEngine:
         mk = self._markov
         s_m, n_u = mk.score(hidx, hw)
         raw = {"markov": s_m}
+        T["markov_ms"] = (clock() - t) * 1000
+        t = clock()
         Z = {"markov": ztk(s_m[None], seen)[0]}
+        T["zscore_ms"] = (clock() - t) * 1000
         G = {"lexical": {}, "semantic": {}}
         cells, rows = {}, {}
         for fam in C.CONTENT:
+            t = clock()
             Xf, rows[fam] = self._cells(fam, Wd, seen, ctx, hidx, G[fam])
+            T[f"{fam}_cells_ms"] = (clock() - t) * 1000
+            t = clock()
             cells[fam] = Xf
             raw[fam] = self.B.content[fam].predict(Xf)
+            T[f"{fam}_xgb_ms"] = (clock() - t) * 1000
+            t = clock()
             Z[fam] = ztk(raw[fam][None], seen)[0]
+            T["zscore_ms"] += (clock() - t) * 1000
+        t = clock()
+        # z → khoảng mở (-1, 1): chia cả ba thành phần của công thức cho cùng D = max |z| (khóa chưa học) rồi nhân 0,998.
+        # Cùng hệ số dương cho cả ba → λ, β và thứ tự không đổi; điểm Hybrid (trung bình có trọng số) cũng trong (-1, 1).
+        blend = ("markov", *C.CONTENT)
+        uns = ~seen[0]
+        z_unit = max((float(np.abs(Z[c][uns]).max()) for c in blend), default=0.0) if uns.any() else 0.0
+        z_scale = C.Z_DISPLAY_MAX / z_unit if z_unit > 1e-9 else 1.0
+        for c in blend:
+            Z[c] = (Z[c] * z_scale).astype(np.float32)
+        T["zscore_ms"] += (clock() - t) * 1000
         cf_mode = "skipped"
         if need_ncf:
+            t = clock()
             raw["ncf"], cf_mode = self._ncf(ctx, hidx)
             Z["ncf"] = ztk(raw["ncf"][None], seen)[0]
+            T["ncf_ms"] = (clock() - t) * 1000
         lam_u = float(lam(n_u, self.B.mu, self.B.lam_max))
         return {"hidx": hidx, "hw": hw, "hdates": hdates, "Wd": Wd, "seen": seen, "raw": raw, "Z": Z, "G": G,
+                "z_unit": z_unit, "z_scale": z_scale,
                 "cells": cells, "rows": rows, "cf_mode": cf_mode, "pop": self._pop, "n_u": n_u, "lambda": lam_u,
                 "markov_rows": (mk.P[hidx].toarray(), mk.M[hidx].toarray(), mk.t[hidx]) if hidx else None,
-                "cf_cold": np.arange(self.n) >= (self.B.n_cf or self.n)}
+                "cf_cold": np.arange(self.n) >= (self.B.n_cf or self.n), "timings": T}
 
     def weights(self, X: dict, mode: str) -> dict[str, float]:
         """Trọng số của từng thành phần trong điểm của chế độ (công thức λ: phụ thuộc người học)."""
@@ -383,6 +409,8 @@ class HybridEngine:
         T: dict[str, float] = {}
         X = precomputed if precomputed is not None else self.compute(ctx)
         T["scoring_ms"] = (time.perf_counter() - t0) * 1000
+        if precomputed is None:                          # các bước con của compute() (Markov, 54 ô, XGBoost, z)
+            T.update(X.get("timings", {}))
         t1 = time.perf_counter()
         s = self.mode_score(X, mode)
         hist = set(X["hidx"])
@@ -450,6 +478,7 @@ class HybridEngine:
             items.append(it)
         T["explain_ms"] = (time.perf_counter() - t2) * 1000
         T["total_ms"] = (time.perf_counter() - t0) * 1000
+        T["rank_ms"] = T["total_ms"] - T["explain_ms"]   # xếp hạng, KHÔNG gồm tạo câu Why / SHAP
         comps = C.MODES[mode]["components"]
         wts = self.weights(X, mode)
         out = {
@@ -461,6 +490,8 @@ class HybridEngine:
             "weights": {c: round(wts[c], 4) for c in comps},
             "formula": {"mu": self.B.mu, "beta": self.B.beta, "lambda_max": self.B.lam_max, "n_u": round(X["n_u"], 3), "lambda": round(X["lambda"], 4)}
             if mode == "hybrid" else None,
+            # z đã chuẩn hóa về (-1, 1): z hiển thị = z gốc · scale; z_unit = |z gốc| lớn nhất (ứng với ±0,998)
+            "z_norm": {"max": C.Z_DISPLAY_MAX, "z_unit": round(float(X["z_unit"]), 4), "scale": round(float(X["z_scale"]), 6)},
             "active_components": [c for c in comps if c in X["Z"] and np.ptp(X["Z"][c][~X["seen"][0]]) > 1e-6] if m else [],
             "timings": T, "cold_start": len(X["hidx"]) == 0, "popularity_only": pure_pop, "has_profile_vector": has_profile,
             "has_profile": has_profile, "profile_chunks": [h for h in self.B.profile_keys if ctx.profile_chunks.get(h)],

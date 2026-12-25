@@ -63,24 +63,38 @@ CREATE INDEX ix_courses_level ON courses (level);
 
 CREATE INDEX ix_courses_series ON courses (series, series_order);
 
-CREATE TABLE embedding_models (
-	id SMALLSERIAL NOT NULL, 
-	name VARCHAR(100) NOT NULL, 
-	dim INTEGER NOT NULL, 
-	text_prefix VARCHAR(40) NOT NULL, 
-	max_tokens INTEGER NOT NULL, 
-	normalized BOOLEAN NOT NULL, 
-	created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
-	PRIMARY KEY (id), 
-	UNIQUE (name)
+CREATE TABLE data_versions (
+	name VARCHAR(40) NOT NULL, 
+	version BIGINT NOT NULL, 
+	updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
+	PRIMARY KEY (name)
 );
 
-CREATE TABLE skills (
+CREATE TABLE rec_model_versions (
 	id SERIAL NOT NULL, 
-	name VARCHAR(200) NOT NULL, 
+	version VARCHAR(60) NOT NULL, 
+	method VARCHAR(120) NOT NULL, 
+	embedding_model VARCHAR(100) NOT NULL, 
+	embedding_dim INTEGER NOT NULL, 
+	bm25_k1 FLOAT NOT NULL, 
+	bm25_b FLOAT NOT NULL, 
+	vocab_size INTEGER NOT NULL, 
+	vocab TEXT[] NOT NULL, 
+	features JSONB NOT NULL, 
+	tokenizer JSONB NOT NULL, 
+	config JSONB NOT NULL, 
+	metrics JSONB NOT NULL, 
+	artifact_dir VARCHAR(300) NOT NULL, 
+	artifact_sha256 JSONB NOT NULL, 
+	is_active BOOLEAN NOT NULL, 
+	created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
 	PRIMARY KEY (id), 
-	UNIQUE (name)
+	CONSTRAINT ck_rec_model_vocab_size CHECK (cardinality(vocab) = vocab_size), 
+	CONSTRAINT ck_rec_model_embedding_dim CHECK (embedding_dim = 1024), 
+	UNIQUE (version)
 );
+
+CREATE UNIQUE INDEX ux_rec_model_active ON rec_model_versions (is_active) WHERE is_active;
 
 CREATE TABLE soc_major_groups (
 	code VARCHAR(7) NOT NULL, 
@@ -126,17 +140,6 @@ CREATE INDEX ix_activity_type_time ON activity_logs (event_type, created_at);
 
 CREATE INDEX ix_activity_user_time ON activity_logs (user_id, created_at);
 
-CREATE TABLE course_categories (
-	course_id INTEGER NOT NULL, 
-	kind VARCHAR(10) NOT NULL, 
-	name VARCHAR(150) NOT NULL, 
-	PRIMARY KEY (course_id, kind, name), 
-	CONSTRAINT ck_course_category_kind CHECK (kind IN ('domain', 'subdomain')), 
-	FOREIGN KEY(course_id) REFERENCES courses (id) ON DELETE CASCADE
-);
-
-CREATE INDEX ix_course_categories_name ON course_categories (kind, name);
-
 CREATE TABLE course_chunks (
 	id SERIAL NOT NULL, 
 	course_id INTEGER NOT NULL, 
@@ -144,26 +147,29 @@ CREATE TABLE course_chunks (
 	content TEXT NOT NULL, 
 	n_chars INTEGER NOT NULL, 
 	content_sha1 VARCHAR(40) NOT NULL, 
+	embedding VECTOR(1024), 
+	bm25 SPARSEVEC, 
+	bm25_doc_len FLOAT, 
 	PRIMARY KEY (id), 
 	CONSTRAINT uq_course_chunk UNIQUE (course_id, chunk_key), 
 	CONSTRAINT ck_course_chunk_key CHECK (chunk_key IN ('title', 'skills', 'learn', 'prereq', 'description', 'syllabus')), 
 	CONSTRAINT ck_course_chunk_nonempty CHECK (length(content) > 0), 
+	CONSTRAINT ck_course_chunk_bm25 CHECK ((bm25 IS NULL) = (bm25_doc_len IS NULL)), 
 	FOREIGN KEY(course_id) REFERENCES courses (id) ON DELETE CASCADE
 );
 
 CREATE INDEX ix_course_chunks_key ON course_chunks (chunk_key);
 
-CREATE TABLE course_skills (
+CREATE TABLE course_tags (
 	course_id INTEGER NOT NULL, 
-	skill_id INTEGER NOT NULL, 
 	kind VARCHAR(10) NOT NULL, 
-	PRIMARY KEY (course_id, skill_id, kind), 
-	CONSTRAINT ck_course_skill_kind CHECK (kind IN ('gained', 'required')), 
-	FOREIGN KEY(course_id) REFERENCES courses (id) ON DELETE CASCADE, 
-	FOREIGN KEY(skill_id) REFERENCES skills (id) ON DELETE CASCADE
+	name VARCHAR(200) NOT NULL, 
+	PRIMARY KEY (course_id, kind, name), 
+	CONSTRAINT ck_course_tag_kind CHECK (kind IN ('gained', 'required', 'domain', 'subdomain')), 
+	FOREIGN KEY(course_id) REFERENCES courses (id) ON DELETE CASCADE
 );
 
-CREATE INDEX ix_course_skills_skill ON course_skills (skill_id, kind);
+CREATE INDEX ix_course_tags_kind_name ON course_tags (kind, name);
 
 CREATE TABLE interactions (
 	id SERIAL NOT NULL, 
@@ -194,6 +200,7 @@ CREATE TABLE learner_profile_chunks (
 	content TEXT NOT NULL, 
 	content_sha1 VARCHAR(40) NOT NULL, 
 	source VARCHAR(60) NOT NULL, 
+	embedding VECTOR(1024), 
 	updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
 	PRIMARY KEY (user_id, chunk_key), 
 	CONSTRAINT ck_profile_chunk_key CHECK (chunk_key IN ('field', 'career', 'interests', 'field_2', 'field_3', 'field_4', 'field_5', 'career_2', 'career_3', 'career_4', 'career_5')), 
@@ -215,30 +222,6 @@ CREATE TABLE onet_occupations (
 
 CREATE INDEX ix_onet_occupations_major ON onet_occupations (soc_major);
 
-CREATE TABLE rec_model_versions (
-	id SERIAL NOT NULL, 
-	version VARCHAR(60) NOT NULL, 
-	method VARCHAR(120) NOT NULL, 
-	embedding_model_id SMALLINT NOT NULL, 
-	bm25_k1 FLOAT NOT NULL, 
-	bm25_b FLOAT NOT NULL, 
-	vocab_size INTEGER NOT NULL, 
-	tokenizer JSONB NOT NULL, 
-	config JSONB NOT NULL, 
-	metrics JSONB NOT NULL, 
-	artifact_dir VARCHAR(300) NOT NULL, 
-	artifact_sha256 JSONB NOT NULL, 
-	is_active BOOLEAN NOT NULL, 
-	created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
-	PRIMARY KEY (id), 
-	UNIQUE (version), 
-	FOREIGN KEY(embedding_model_id) REFERENCES embedding_models (id)
-);
-
-CREATE INDEX ix_rec_model_versions_em ON rec_model_versions (embedding_model_id);
-
-CREATE UNIQUE INDEX ux_rec_model_active ON rec_model_versions (is_active) WHERE is_active;
-
 CREATE TABLE recommendation_runs (
 	id BIGSERIAL NOT NULL, 
 	user_id INTEGER NOT NULL, 
@@ -249,6 +232,7 @@ CREATE TABLE recommendation_runs (
 	has_profile_vector BOOLEAN NOT NULL, 
 	ncf_available BOOLEAN NOT NULL, 
 	latency_ms FLOAT NOT NULL, 
+	timings JSONB, 
 	artifact_version VARCHAR(60) NOT NULL, 
 	created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
 	PRIMARY KEY (id), 
@@ -267,64 +251,6 @@ CREATE TABLE saved_courses (
 );
 
 CREATE INDEX ix_saved_courses_course ON saved_courses (course_id);
-
-CREATE TABLE course_chunk_embeddings (
-	chunk_id INTEGER NOT NULL, 
-	model_id SMALLINT NOT NULL, 
-	vector VECTOR NOT NULL, 
-	content_sha1 VARCHAR(40) NOT NULL, 
-	created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
-	PRIMARY KEY (chunk_id, model_id), 
-	FOREIGN KEY(chunk_id) REFERENCES course_chunks (id) ON DELETE CASCADE, 
-	FOREIGN KEY(model_id) REFERENCES embedding_models (id)
-);
-
-CREATE INDEX ix_cce_model ON course_chunk_embeddings (model_id);
-
-CREATE TABLE course_chunk_lexical (
-	chunk_id INTEGER NOT NULL, 
-	model_version_id INTEGER NOT NULL, 
-	weights SPARSEVEC NOT NULL, 
-	n_terms INTEGER NOT NULL, 
-	doc_len FLOAT NOT NULL, 
-	PRIMARY KEY (chunk_id, model_version_id), 
-	FOREIGN KEY(chunk_id) REFERENCES course_chunks (id) ON DELETE CASCADE, 
-	FOREIGN KEY(model_version_id) REFERENCES rec_model_versions (id) ON DELETE CASCADE
-);
-
-CREATE INDEX ix_ccl_version ON course_chunk_lexical (model_version_id);
-
-CREATE TABLE fusion_weights (
-	model_version_id INTEGER NOT NULL, 
-	family VARCHAR(10) NOT NULL, 
-	query_side VARCHAR(8) NOT NULL, 
-	query_chunk VARCHAR(12) NOT NULL, 
-	doc_chunk VARCHAR(12) NOT NULL, 
-	position SMALLINT NOT NULL, 
-	aggregation VARCHAR(6), 
-	coef FLOAT NOT NULL, 
-	fill_value FLOAT, 
-	PRIMARY KEY (model_version_id, family, query_side, query_chunk, doc_chunk), 
-	CONSTRAINT ck_fusion_family CHECK (family IN ('lexical', 'semantic')), 
-	CONSTRAINT ck_fusion_side CHECK (query_side IN ('course', 'profile')), 
-	CONSTRAINT ck_fusion_agg CHECK ((query_side = 'course') = (aggregation IS NOT NULL)), 
-	CONSTRAINT ck_fusion_doc_chunk CHECK (doc_chunk IN ('title', 'skills', 'learn', 'prereq', 'description', 'syllabus')), 
-	FOREIGN KEY(model_version_id) REFERENCES rec_model_versions (id) ON DELETE CASCADE
-);
-
-CREATE TABLE learner_profile_chunk_embeddings (
-	user_id INTEGER NOT NULL, 
-	chunk_key VARCHAR(12) NOT NULL, 
-	model_id SMALLINT NOT NULL, 
-	vector VECTOR NOT NULL, 
-	content_sha1 VARCHAR(40) NOT NULL, 
-	created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('UTC', now()) NOT NULL, 
-	PRIMARY KEY (user_id, chunk_key, model_id), 
-	FOREIGN KEY(user_id, chunk_key) REFERENCES learner_profile_chunks (user_id, chunk_key) ON DELETE CASCADE, 
-	FOREIGN KEY(model_id) REFERENCES embedding_models (id)
-);
-
-CREATE INDEX ix_lpce_model ON learner_profile_chunk_embeddings (model_id);
 
 CREATE TABLE learner_profiles (
 	user_id INTEGER NOT NULL, 
@@ -357,15 +283,6 @@ CREATE INDEX ix_learner_profiles_cip ON learner_profiles (field_cip_code);
 CREATE INDEX ix_learner_profiles_onet ON learner_profiles (career_onet_code);
 
 CREATE INDEX ix_learner_profiles_soc_major ON learner_profiles (career_soc_major);
-
-CREATE TABLE lexical_terms (
-	model_version_id INTEGER NOT NULL, 
-	term_id INTEGER NOT NULL, 
-	term VARCHAR(200) NOT NULL, 
-	PRIMARY KEY (model_version_id, term_id), 
-	CONSTRAINT uq_lexical_term UNIQUE (model_version_id, term), 
-	FOREIGN KEY(model_version_id) REFERENCES rec_model_versions (id) ON DELETE CASCADE
-);
 
 CREATE TABLE onet_alt_titles (
 	id SERIAL NOT NULL, 
@@ -439,37 +356,31 @@ CREATE TABLE learner_profile_extras (
 );
 
 -- Trigger kiểm tra số chiều vector (app/db/ddl_extras.py)
-CREATE OR REPLACE FUNCTION check_embedding_dim() RETURNS trigger AS $$
-DECLARE d integer;
-BEGIN
-    SELECT dim INTO d FROM embedding_models WHERE id = NEW.model_id;
-    IF d IS NULL THEN
-        RAISE EXCEPTION 'embedding model % không tồn tại', NEW.model_id;
-    END IF;
-    IF vector_dims(NEW.vector) <> d THEN
-        RAISE EXCEPTION 'vector % chiều, mô hình % yêu cầu % chiều', vector_dims(NEW.vector), NEW.model_id, d;
-    END IF;
-    RETURN NEW;
-END $$ LANGUAGE plpgsql;
-
-CREATE OR REPLACE FUNCTION check_lexical_dim() RETURNS trigger AS $$
+CREATE OR REPLACE FUNCTION check_bm25_dim() RETURNS trigger AS $$
 DECLARE v integer;
 BEGIN
-    SELECT vocab_size INTO v FROM rec_model_versions WHERE id = NEW.model_version_id;
-    IF (NEW.weights::text ~ ('/' || v || '$')) IS NOT TRUE THEN
-        RAISE EXCEPTION 'sparsevec không khớp vocab_size % của phiên bản %', v, NEW.model_version_id;
+    IF NEW.bm25 IS NULL THEN
+        RETURN NEW;
+    END IF;
+    SELECT vocab_size INTO v FROM rec_model_versions WHERE is_active;
+    IF v IS NOT NULL AND (NEW.bm25::text ~ ('/' || v || '$')) IS NOT TRUE THEN
+        RAISE EXCEPTION 'course_chunks.bm25 không khớp vocab_size % của phiên bản đang hoạt động', v;
     END IF;
     RETURN NEW;
 END $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS trg_cce_dim ON course_chunk_embeddings;
+CREATE OR REPLACE FUNCTION bump_data_version() RETURNS trigger AS $$
+BEGIN
+    UPDATE data_versions SET version = version + 1, updated_at = timezone('UTC', now()) WHERE name = TG_TABLE_NAME;
+    RETURN NULL;
+END $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trg_cce_dim BEFORE INSERT OR UPDATE ON course_chunk_embeddings FOR EACH ROW EXECUTE FUNCTION check_embedding_dim();
+DROP TRIGGER IF EXISTS trg_course_chunk_bm25_dim ON course_chunks;
 
-DROP TRIGGER IF EXISTS trg_lpce_dim ON learner_profile_chunk_embeddings;
+CREATE TRIGGER trg_course_chunk_bm25_dim BEFORE INSERT OR UPDATE OF bm25 ON course_chunks FOR EACH ROW EXECUTE FUNCTION check_bm25_dim();
 
-CREATE TRIGGER trg_lpce_dim BEFORE INSERT OR UPDATE ON learner_profile_chunk_embeddings FOR EACH ROW EXECUTE FUNCTION check_embedding_dim();
+INSERT INTO data_versions (name, version) VALUES ('interactions', 0) ON CONFLICT (name) DO NOTHING;
 
-DROP TRIGGER IF EXISTS trg_ccl_dim ON course_chunk_lexical;
+DROP TRIGGER IF EXISTS trg_interactions_version ON interactions;
 
-CREATE TRIGGER trg_ccl_dim BEFORE INSERT OR UPDATE ON course_chunk_lexical FOR EACH ROW EXECUTE FUNCTION check_lexical_dim();
+CREATE TRIGGER trg_interactions_version AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON interactions FOR EACH STATEMENT EXECUTE FUNCTION bump_data_version();

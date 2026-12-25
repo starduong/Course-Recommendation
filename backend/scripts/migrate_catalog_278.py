@@ -15,9 +15,10 @@ apply (DỪNG backend trước):
        lần gợi ý cũ có khóa này bị xóa, nhật ký hoạt động giữ dòng nhưng bỏ liên kết khóa; kỹ năng mồ côi bị xóa;
      - kiểm tra: 278 khóa, 97.719 lượt train/val/test, 20.544 người học dataset, khóa khớp khoa_hoc.csv của notebook.
   Tài khoản không phải dataset (admin, tài khoản web) và lượt `web` của họ được giữ.
-Sau apply: đặt DATA_DIR=../../data_Final_can_bang trong backend/.env rồi chạy
-  python -m scripts.extend_hybrid_catalog --from-build logs/hybrid_eval_<ts>.pkl     (bản build --notebook-grid)
-  python -m scripts.migrate_db_optimize prune --keep 0
+Script chạy trên lược đồ CŨ (27 bảng, như bản dump của nhánh main). Sau apply: đặt DATA_DIR=../../data_Final_can_bang
+trong backend/.env rồi chạy
+  python -m scripts.migrate_schema_compact apply                                     (gọn lược đồ 27 → 19 bảng)
+  python -m scripts.extend_hybrid_catalog --from-build logs/hybrid_eval_<ts>.pkl     (bản build --lambda-max 0.55)
 Quay lại 4.114 khóa: `git switch main` + `rollback --dump …` + DATA_DIR=../../data_app_can_bang (docs/CATALOG_278.md).
 """
 from __future__ import annotations
@@ -117,7 +118,9 @@ def apply() -> None:
         n_logs = _q(c, f"UPDATE activity_logs SET course_id = NULL WHERE course_id IN ({gone})").rowcount
         n_saved = _q(c, f"DELETE FROM saved_courses WHERE course_id IN ({gone})").rowcount
         n_courses = _q(c, f"DELETE FROM courses WHERE vector_index >= {N_COURSES}").rowcount
-        n_skills = _q(c, "DELETE FROM skills s WHERE NOT EXISTS (SELECT 1 FROM course_skills cs WHERE cs.skill_id = s.id)").rowcount
+        # lược đồ cũ (27 bảng) mới có bảng skills; lược đồ 19 bảng: nhãn đi theo khóa (course_tags, CASCADE)
+        n_skills = (_q(c, "DELETE FROM skills s WHERE NOT EXISTS (SELECT 1 FROM course_skills cs WHERE cs.skill_id = s.id)")
+                    .rowcount if _q(c, "SELECT to_regclass('skills')").scalar() else 0)
         chk = {
             "courses": _q(c, "SELECT count(*) FROM courses").scalar(),
             "split_rows": _q(c, "SELECT count(*) FROM interactions WHERE dataset_split IN ('train', 'val', 'test')").scalar(),
@@ -129,8 +132,8 @@ def apply() -> None:
              "%d dòng nhật ký bỏ liên kết khóa. Còn: %s", n_users, n_cf, n_courses, n_runs, n_skills, n_saved, n_logs, chk)
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as c:
         _q(c, "VACUUM ANALYZE")
-    log.info("Tiếp theo: DATA_DIR=../../data_Final_can_bang trong backend/.env → extend_hybrid_catalog --from-build "
-             "<build --notebook-grid>.pkl → migrate_db_optimize prune --keep 0. Quay lại: rollback --dump %s", dump)
+    log.info("Tiếp theo: DATA_DIR=../../data_Final_can_bang trong backend/.env → migrate_schema_compact apply → "
+             "extend_hybrid_catalog --from-build <build --lambda-max 0.55>.pkl. Quay lại: rollback --dump %s", dump)
 
 
 def rollback(dump: Path) -> None:

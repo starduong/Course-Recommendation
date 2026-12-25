@@ -1,16 +1,17 @@
 """Phía ứng dụng của mô hình lai (công thức λ · Markov + BGE-M3 + BM25): nạp phiên bản đang hoạt động từ PostgreSQL,
 Markov / độ phổ biến trực tuyến, chunk hồ sơ người học.
 
-- Vector BGE-M3 / trọng số BM25 / thứ tự 54 ô đọc từ DB (rec_model_versions.is_active); XGBoost (xgb_*.json) và NCF
-  (ncf.pt, chế độ CF) đọc từ artifacts (kiểm sha256).
+- Vector BGE-M3 / trọng số BM25 (cột của course_chunks), từ điển và thứ tự 54 ô (cột của rec_model_versions đang hoạt
+  động) đọc từ DB; XGBoost (xgb_*.json) đọc từ artifacts (kiểm sha256).
 - Markov: ma trận lượt chuyển đếm từ bảng interactions (chỉ lượt "đã học") – dựng lại khi có lượt học mới; độ phổ biến
   (phá hòa điểm) cũng vậy.
-- Chunk hồ sơ (ngành, sở thích, mục tiêu nghề = MÔ TẢ nghề O*NET) lưu ở learner_profile_chunks; vector BGE-M3 lưu ở
-  learner_profile_chunk_embeddings, chỉ mã hóa lại khi văn bản đổi (so content_sha1).
+- Chunk hồ sơ (ngành, sở thích, mục tiêu nghề = MÔ TẢ nghề O*NET) và vector BGE-M3 của nó lưu ở learner_profile_chunks
+  (cột embedding); chỉ mã hóa lại khi văn bản đổi (so content_sha1).
 """
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import logging
 import threading
@@ -19,7 +20,7 @@ import time
 import numpy as np
 import scipy.sparse as sp
 import torch
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy import text as sql_text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -64,7 +65,6 @@ def load_bundle(db: Session) -> HybridBundle:
     if (mv.config or {}).get("method") != "lambda":
         raise HybridUnavailable(f"Phiên bản {mv.version} dùng phương pháp cũ ({mv.method}) – engine hiện phục vụ công thức λ; "
                                 "kích hoạt một phiên bản hybrid-lambda-* (scripts/build_hybrid → extend_hybrid_catalog)")
-    em = db.get(M.EmbeddingModel, mv.embedding_model_id)
     courses = db.execute(select(M.Course.id, M.Course.course_key, M.Course.vector_index).order_by(M.Course.vector_index)).all()
     n = len(courses)
     if [vi for _, _, vi in courses] != list(range(n)):
@@ -73,46 +73,39 @@ def load_bundle(db: Session) -> HybridBundle:
     V = mv.vocab_size
     text = {k: [""] * n for k in C.COURSE_KEYS}
     HAS = {k: np.zeros(n, bool) for k in C.COURSE_KEYS}
-    E = {k: np.zeros((n, em.dim), np.float32) for k in C.COURSE_KEYS}
-    rows = db.execute(select(M.CourseChunk.id, M.CourseChunk.course_id, M.CourseChunk.chunk_key, M.CourseChunk.content,
-                             M.CourseChunk.content_sha1, M.CourseChunkEmbedding.vector, M.CourseChunkEmbedding.content_sha1)
-                      .outerjoin(M.CourseChunkEmbedding, (M.CourseChunkEmbedding.chunk_id == M.CourseChunk.id)
-                                 & (M.CourseChunkEmbedding.model_id == em.id))).all()
+    E = {k: np.zeros((n, mv.embedding_dim), np.float32) for k in C.COURSE_KEYS}
+    parts = {k: ([], [], []) for k in C.COURSE_KEYS}     # hàng, cột, giá trị → CSR (lil từng phần tử chậm khi n lớn)
+    rows = db.execute(select(M.CourseChunk.course_id, M.CourseChunk.chunk_key, M.CourseChunk.content,
+                             M.CourseChunk.embedding, M.CourseChunk.bm25)).all()
     stale = 0
-    for _, cid, key, content, sha, vec, vsha in rows:
+    for cid, key, content, vec, w in rows:
         i = pos[cid]
         text[key][i], HAS[key][i] = content, True
-        if vec is None or vsha != sha:
+        if vec is None or w is None:
             stale += 1
             continue
         E[key][i] = np.asarray(vec, np.float32)
-    if stale:
-        raise HybridUnavailable(f"{stale} chunk khóa học chưa có vector {em.name} hoặc vector đã cũ – chạy lại build_hybrid")
-    parts = {k: ([], [], []) for k in C.COURSE_KEYS}     # hàng, cột, giá trị → CSR (lil từng phần tử chậm khi n lớn)
-    for cid, key, w in db.execute(select(M.CourseChunk.course_id, M.CourseChunk.chunk_key, M.CourseChunkLexical.weights)
-                                  .join(M.CourseChunkLexical, M.CourseChunkLexical.chunk_id == M.CourseChunk.id)
-                                  .where(M.CourseChunkLexical.model_version_id == mv.id)):
+        if w.dimensions() != V:
+            raise HybridUnavailable(f"Vector BM25 {w.dimensions()} chiều, từ điển của {mv.version} có {V} thuật ngữ")
         coo = w.to_coo()
         r_, c_, v_ = parts[key]
-        r_.append(np.full(coo.nnz, pos[cid], np.int64)); c_.append(coo.col.astype(np.int64)); v_.append(coo.data.astype(np.float32))
+        r_.append(np.full(coo.nnz, i, np.int64)); c_.append(coo.col.astype(np.int64)); v_.append(coo.data.astype(np.float32))
+    if stale:
+        raise HybridUnavailable(f"{stale} chunk khóa học chưa có vector {mv.embedding_model} / BM25 – chạy lại "
+                                "extend_hybrid_catalog")
     D = {k: sp.csr_matrix((np.concatenate(v) if v else np.zeros(0, np.float32),
                            (np.concatenate(r) if r else np.zeros(0, np.int64), np.concatenate(c) if c else np.zeros(0, np.int64))),
                           shape=(n, V), dtype=np.float32) for k, (r, c, v) in parts.items()}
-    vocab = [t for (t,) in db.execute(select(M.LexicalTerm.term).where(M.LexicalTerm.model_version_id == mv.id)
-                                     .order_by(M.LexicalTerm.term_id))]
-    if len(vocab) != V:
-        raise HybridUnavailable(f"Từ điển có {len(vocab)} thuật ngữ, phiên bản yêu cầu {V}")
-    feats = {"lexical": [], "semantic": []}
-    for f in db.scalars(select(M.FusionWeight).where(M.FusionWeight.model_version_id == mv.id).order_by(M.FusionWeight.position)):
-        feats[f.family].append({"side": f.query_side, "q": f.query_chunk, "d": f.doc_chunk, "agg": f.aggregation,
-                                "importance": f.coef})
+    vocab = list(mv.vocab)                               # CHECK cardinality(vocab) = vocab_size
+    feats = {fam: [dict(f) for f in (mv.features or {}).get(fam, [])] for fam in C.CONTENT}
     # CF học máy (artifacts, kiểm tra sha256)
     adir = get_settings().artifacts_dir / mv.artifact_dir
     for name, h in mv.artifact_sha256.items():
         p = adir / name
         if not p.exists() or _sha256(p) != h:
             raise HybridUnavailable(f"Artifact {p} thiếu hoặc không khớp sha256")
-    users = {int(k): v for k, v in json.loads((adir / "cf_users.json").read_text()).items()}
+    cf_users = adir / "cf_users.json"          # tệp NCF tham chiếu – có thể vắng (chế độ CF đã gỡ)
+    users = {int(k): v for k, v in json.loads(cf_users.read_text()).items()} if cf_users.exists() else {}
     cfi = mv.config.get("cf") or {}
     n_cf = int(cfi.get("n_items") or n)
     if n_cf > n:
@@ -132,7 +125,7 @@ def load_bundle(db: Session) -> HybridBundle:
                         course_ids=[k for _, k, _ in courses], chunk_text=text, HAS=HAS, E=E, D=D, vocab=vocab,
                         k1=mv.bm25_k1, b=mv.bm25_b, features=feats, content=content, mu=float(fm["mu"]),
                         beta=float(fm["beta"]), ncf=None, cf_users=users, tokenizer=mv.tokenizer,
-                        embedding_model=em.name, pair_fill=pair_fill,
+                        embedding_model=mv.embedding_model, pair_fill=pair_fill,
                         lam_max=float(fm.get("lambda_max", 1.0)))
 
 
@@ -157,7 +150,45 @@ def markov_model(db: Session, n: int) -> MarkovModel:
     return MarkovModel.from_history(df, n)
 
 
+def online_state(db: Session, n: int) -> tuple[np.ndarray, MarkovModel]:
+    """(độ phổ biến, Markov) từ MỘT truy vấn chỉ lấy số nguyên, đã sắp theo (người, ngày, id) trong PostgreSQL.
+
+    Thay cho popularity() + markov_model() lúc phục vụ (25/12/2026): kết quả giống hệt (kiểm thử so từng phần tử) nhưng
+    không dựng đối tượng ngày / DataFrame cho từng dòng – phần chiếm ~90% thời gian dựng lại trước đây."""
+    # con trỏ của driver (psycopg) + np.fromiter: tránh dựng đối tượng Row / mảng object (np.array trên Row ≈ 1,3 s
+    # cho 98 nghìn dòng, fromiter ≈ 6 ms)
+    cur = db.connection().connection.dbapi_connection.cursor()
+    try:
+        cur.execute("SELECT i.user_id, c.vector_index FROM interactions i JOIN courses c ON c.id = i.course_id "
+                    "WHERE i.status = ANY(%(s)s) ORDER BY i.user_id, i.interaction_date, i.id",
+                    {"s": list(M.LEARNED_STATUSES)})
+        rows = cur.fetchall()
+    finally:
+        cur.close()
+    a = np.fromiter(itertools.chain.from_iterable(rows), dtype=np.int64, count=2 * len(rows)).reshape(-1, 2)
+    pop = np.log1p(np.bincount(a[:, 1], minlength=n)[:n].astype(np.float32)).astype(np.float32)
+    return pop, MarkovModel.from_sequences(a[:, 0], a[:, 1], n)
+
+
+def catalog_stamp(db: Session) -> tuple:
+    """(số khóa, id lớn nhất): đổi khi quản trị viên thêm khóa học (catalog_admin_service) – kể cả từ tiến trình khác."""
+    return tuple(db.execute(select(func.count(), func.max(M.Course.id))).one())
+
+
+_HAS_DATA_VERSIONS: bool | None = None
+
+
 def interactions_stamp(db: Session) -> tuple:
+    """Dấu thay đổi của bảng interactions. Từ 25/12/2026 đọc 1 dòng data_versions (trigger tăng sau mỗi câu lệnh ghi,
+    scripts/migrate_perf_tuning.py) thay vì đếm cả bảng ở mọi request. DB chưa chạy migration → cách cũ."""
+    global _HAS_DATA_VERSIONS
+    if _HAS_DATA_VERSIONS is None:
+        _HAS_DATA_VERSIONS = bool(db.scalar(sql_text(
+            "SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_interactions_version')")))
+    if _HAS_DATA_VERSIONS:
+        v = db.scalar(select(M.DataVersion.version).where(M.DataVersion.name == "interactions"))
+        if v is not None:
+            return ("v", v)
     return tuple(db.execute(select(func.count(), func.max(M.Interaction.updated_at), func.max(M.Interaction.id))
                             .where(M.Interaction.status.in_(M.LEARNED_STATUSES))).one())
 
@@ -182,24 +213,28 @@ class HybridRuntime:
     def __init__(self):
         self._engine: HybridEngine | None = None
         self._stamp: tuple | None = None
+        self._catalog: tuple | None = None
         self._lock = threading.Lock()
         self.error: str | None = None
         self.loaded_at: float | None = None
+        self.load_s: float | None = None             # thời gian nạp bundle + dựng engine lần gần nhất (giây)
 
     def engine(self, db: Session) -> HybridEngine:
         mv_ver = db.scalar(select(M.RecModelVersion.version).where(M.RecModelVersion.is_active))
         stamp = interactions_stamp(db)
+        cat = catalog_stamp(db)
         with self._lock:
             try:
-                if self._engine is None or self._engine.B.version != mv_ver:
+                if self._engine is None or self._engine.B.version != mv_ver or cat != self._catalog:
                     t = time.time()
                     B = load_bundle(db)
-                    self._engine = HybridEngine(B, catalog(db), popularity(db, B.n_items), markov_model(db, B.n_items))
-                    self._stamp, self.loaded_at, self.error = stamp, time.time(), None
+                    self._engine = HybridEngine(B, catalog(db), *online_state(db, B.n_items))
+                    self._stamp, self._catalog, self.loaded_at, self.error = stamp, cat, time.time(), None
+                    self.load_s = round(time.time() - t, 2)
                     log.info("Nạp mô hình lai %s trong %.1fs", B.version, time.time() - t)
                 elif stamp != self._stamp:
                     e = self._engine
-                    e.set_online(popularity(db, e.n), markov_model(db, e.n))
+                    e.set_online(*online_state(db, e.n))
                     self._stamp = stamp
             except HybridUnavailable as ex:
                 self.error = str(ex)
@@ -306,19 +341,19 @@ def sync_profile_chunks(db: Session, user_id: int, encode: bool = True) -> tuple
                                                             source=src[key])
                        .on_conflict_do_update(index_elements=["user_id", "chunk_key"],
                                               set_={"content": t, "content_sha1": sha, "source": src[key],
+                                                    "embedding": None,       # văn bản đổi → vector cũ hết hiệu lực
                                                     "updated_at": func.timezone("UTC", func.now())}))
     db.flush()
     vecs: dict[str, np.ndarray] = {}
-    em = db.scalar(select(M.EmbeddingModel).where(M.EmbeddingModel.name == C.SEM_MODEL))
-    if em is None or not texts:
+    if not texts:
         db.commit()
         return texts, vecs
-    have = {r.chunk_key: r for r in db.scalars(select(M.LearnerProfileChunkEmbedding).where(
-        M.LearnerProfileChunkEmbedding.user_id == user_id, M.LearnerProfileChunkEmbedding.model_id == em.id))}
-    todo = [k for k, t in texts.items() if k not in have or have[k].content_sha1 != _sha1(t)]
+    have = dict(db.execute(select(M.LearnerProfileChunk.chunk_key, M.LearnerProfileChunk.embedding)
+                           .where(M.LearnerProfileChunk.user_id == user_id)).all())
+    todo = [k for k in texts if have.get(k) is None]
     for k in texts:
         if k not in todo:
-            vecs[k] = np.asarray(have[k].vector, np.float32)
+            vecs[k] = np.asarray(have[k], np.float32)
     if todo and encode:
         try:
             V = semantic_encoder.encode([texts[k] for k in todo])
@@ -326,11 +361,10 @@ def sync_profile_chunks(db: Session, user_id: int, encode: bool = True) -> tuple
             db.commit()
             raise ServiceUnavailable(f"Mô hình {C.SEM_MODEL} không tải được: {e}", "model_unavailable") from e
         for k, v in zip(todo, V):
-            db.execute(insert(M.LearnerProfileChunkEmbedding).values(user_id=user_id, chunk_key=k, model_id=em.id, vector=v,
-                                                                     content_sha1=_sha1(texts[k]))
-                       .on_conflict_do_update(index_elements=["user_id", "chunk_key", "model_id"],
-                                              set_={"vector": v, "content_sha1": _sha1(texts[k]),
-                                                    "created_at": func.timezone("UTC", func.now())}))
+            db.execute(update(M.LearnerProfileChunk)
+                       .where(M.LearnerProfileChunk.user_id == user_id, M.LearnerProfileChunk.chunk_key == k,
+                              M.LearnerProfileChunk.content_sha1 == _sha1(texts[k]))
+                       .values(embedding=v, updated_at=func.timezone("UTC", func.now())))
             vecs[k] = v
     db.commit()
     return texts, vecs

@@ -5,7 +5,7 @@ import re
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 
 class ORM(BaseModel):
@@ -222,3 +222,81 @@ class AdminUserUpdate(BaseModel):
 
 class AdminCourseUpdate(BaseModel):
     is_active: bool
+
+
+class AdminUserCreate(RegisterIn):
+    """Quản trị viên tạo tài khoản web (cùng ràng buộc email / mật khẩu / họ tên như đăng ký)."""
+    role: Literal["user", "admin"] = "user"
+
+
+def _clean_text(v: str | None) -> str | None:
+    if v is None:
+        return None
+    v = v.strip()
+    return v or None
+
+
+def _clean_list(v: list[str], max_len: int) -> list[str]:
+    """Bỏ khoảng trắng thừa, mục rỗng, mục trùng (không phân biệt hoa thường); không cho ';' vì DB lưu dạng 'a; b'."""
+    out, seen = [], set()
+    for x in v:
+        x = " ".join(str(x).split())
+        if not x:
+            continue
+        if ";" in x:
+            raise ValueError("Mỗi mục không được chứa dấu ';'")
+        if len(x) > max_len:
+            raise ValueError(f"Mỗi mục tối đa {max_len} ký tự")
+        if x.lower() not in seen:
+            seen.add(x.lower())
+            out.append(x)
+    return out
+
+
+class AdminCourseCreate(BaseModel):
+    """Khóa học mới do quản trị viên thêm. 6 trường văn bản (tên, kỹ năng đạt được, mục tiêu, kỹ năng đầu vào, mô tả,
+    nội dung) chính là 6 chunk của mô hình gợi ý; lĩnh vực / cấp độ / chuỗi dùng cho bộ lọc và luật chuỗi."""
+    title: str = Field(min_length=3, max_length=300)
+    description: str = Field(min_length=20, max_length=20000)
+    learning_objectives: str | None = Field(default=None, max_length=20000)
+    content: str | None = Field(default=None, max_length=50000)
+    skills: list[str] = Field(default_factory=list, max_length=40)
+    required_skills: list[str] = Field(default_factory=list, max_length=40)
+    level: Literal["BEGINNER", "INTERMEDIATE", "ADVANCED", "MIXED"]
+    domains: list[str] = Field(default_factory=list, max_length=5)
+    subdomains: list[str] = Field(default_factory=list, max_length=8)
+    partner: str | None = Field(default=None, max_length=300)
+    instructors: str | None = Field(default=None, max_length=1000)
+    language: str = Field(default="en", min_length=2, max_length=10)
+    duration_hours: float | None = Field(default=None, gt=0, le=1000)
+    n_modules: int | None = Field(default=None, ge=1, le=500)
+    series: str | None = Field(default=None, max_length=300)
+    series_order: int | None = Field(default=None, ge=1, le=50)
+    is_active: bool = True
+
+    @field_validator("title", "description", "learning_objectives", "content", "partner", "instructors", "series")
+    @classmethod
+    def strip_text(cls, v: str | None) -> str | None:
+        return _clean_text(v)
+
+    @field_validator("skills", "required_skills")
+    @classmethod
+    def clean_skills(cls, v: list[str]) -> list[str]:
+        return _clean_list(v, 200)
+
+    @field_validator("domains", "subdomains")
+    @classmethod
+    def clean_categories(cls, v: list[str]) -> list[str]:
+        return _clean_list(v, 150)
+
+    @model_validator(mode="after")
+    def series_pair(self) -> "AdminCourseCreate":
+        if self.series_order is not None and not self.series:
+            raise ValueError("Thứ tự trong chuỗi chỉ dùng khi có tên chuỗi")
+        if self.series and self.series_order is None:
+            raise ValueError("Khóa thuộc chuỗi phải có thứ tự trong chuỗi")
+        if self.title is None or len(self.title) < 3:
+            raise ValueError("Tên khóa học tối thiểu 3 ký tự")
+        if self.description is None or len(self.description) < 20:
+            raise ValueError("Mô tả khóa học tối thiểu 20 ký tự")
+        return self

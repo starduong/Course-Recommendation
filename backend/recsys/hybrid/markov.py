@@ -55,6 +55,22 @@ class MarkovModel:
         U.data[:] = 1                    # (người, khóa) lặp → vẫn 1
         return cls.from_counts(count_matrix(q.a.values, q.b.values, n_items), U)
 
+    @classmethod
+    def from_sequences(cls, u: np.ndarray, i: np.ndarray, n_items: int) -> "MarkovModel":
+        """Như from_history nhưng không qua pandas (lúc phục vụ, 25/12/2026): u, i ĐÃ sắp theo (người, ngày, id) ngay
+        trong SQL → lượt chuyển = hai dòng liền nhau của cùng một người. Cho ra đúng M, t, P, U như from_history
+        (test_hybrid.py::test_markov_from_sequences_matches_pandas) mà nhanh hơn ~10 lần vì không dựng đối tượng ngày /
+        DataFrame cho từng dòng."""
+        u = np.asarray(u, np.int64)
+        i = np.asarray(i, np.int64)
+        same = u[1:] == u[:-1]
+        M = count_matrix(i[:-1][same], i[1:][same], n_items)
+        uc = np.unique(u, return_inverse=True)[1].ravel() if len(u) else np.zeros(0, np.int64)
+        U = sp.csc_matrix((np.ones(len(i), np.float32), (uc, i)),
+                          shape=(int(uc.max()) + 1 if len(uc) else 0, n_items))
+        U.data[:] = 1
+        return cls.from_counts(M, U)
+
     def co_learners(self, a: list[int], b: list[int]) -> np.ndarray:
         """|a| × |b|: số người đã học cả khóa a[r] lẫn khóa b[c] (đếm trên bảng interactions)."""
         if self.U is None or not a or not b:

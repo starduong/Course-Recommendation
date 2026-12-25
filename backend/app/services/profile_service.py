@@ -6,7 +6,7 @@ import logging
 import re
 
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
@@ -161,10 +161,8 @@ def update(db: Session, user: M.User, data: ProfileIn) -> dict:
 
 def _chunk_status(db: Session, user_id: int) -> dict:
     from recsys.hybrid import config as HC
-    rows = db.execute(select(M.LearnerProfileChunk.chunk_key, M.LearnerProfileChunkEmbedding.created_at)
-                      .outerjoin(M.LearnerProfileChunkEmbedding,
-                                 (M.LearnerProfileChunkEmbedding.user_id == M.LearnerProfileChunk.user_id)
-                                 & (M.LearnerProfileChunkEmbedding.chunk_key == M.LearnerProfileChunk.chunk_key))
+    has_vec = M.LearnerProfileChunk.embedding.is_not(None)
+    rows = db.execute(select(M.LearnerProfileChunk.chunk_key, case((has_vec, M.LearnerProfileChunk.updated_at)))
                       .where(M.LearnerProfileChunk.user_id == user_id)).all()
     done = [t for _, t in rows if t is not None]
     return {"has_vector": bool(done), "vector_model": HC.SEM_MODEL if done else None,

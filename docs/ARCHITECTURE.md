@@ -18,7 +18,7 @@ Ba điểm thành phần được chuẩn hóa z rồi trộn theo **công thứ
 score(u, i) = λ_u · z_Markov + (1 − λ_u) · [β · z_BGE-M3 + (1 − β) · z_BM25],   λ_u = n_u / (n_u + μ)
 ```
 
-Nhánh `catalog-278` dùng đúng tham số notebook mục 3b: μ = 50, β = 0,5, **không trần** (nhánh `main`, 4.114 khóa, thêm trần λmax = 0,4). Chuyển giữa hai bản: [CATALOG_278.md](CATALOG_278.md).
+Nhánh `catalog-278` dùng **λmax = 0,55**, μ = 100, β = 0,5 (μ, β chọn theo giao thức ô 25 của notebook trên lưới μ 1–1.000) và hiển thị z chuẩn hóa về (−1; 1) (nhánh `main`, 4.114 khóa: λmax = 0,4, μ = 50). Chuyển giữa hai bản: [CATALOG_278.md](CATALOG_278.md).
 
 Sau đó hệ thống lọc khóa không đủ điều kiện (đã học, bị ẩn, chưa học khóa trước trong chuỗi, thiếu kỹ năng đầu vào, trùng tên) và giải thích từng khóa được gợi ý bằng bằng chứng lấy từ chính phép tính. Chi tiết: [HYBRID_RECOMMENDER.md](HYBRID_RECOMMENDER.md).
 
@@ -99,7 +99,7 @@ flowchart LR
 | `api/deps.py` | Phụ thuộc dùng chung: phiên DB, người dùng hiện tại từ JWT, kiểm tra quyền admin |
 | `services/` | Nghiệp vụ, mỗi file một nhóm chức năng (bảng ở mục 3.3) |
 | `schemas.py` | Mô hình Pydantic cho request / response |
-| `db/` | `models.py` (26 bảng SQLAlchemy, nguồn của `database/schema.sql`), `session.py`, `ddl_extras.py` (trigger kiểm số chiều vector) |
+| `db/` | `models.py` (19 bảng SQLAlchemy, nguồn của `database/schema.sql`), `session.py`, `ddl_extras.py` (trigger kiểm số chiều vector BM25; trigger tăng `data_versions` khi `interactions` đổi) |
 | `core/` | `config.py` (cấu hình đọc từ `.env`), `security.py` (bcrypt, JWT), `errors.py` (định dạng lỗi chung), `logging.py` |
 
 ### 3.3 Service
@@ -136,7 +136,7 @@ Gói Python độc lập với FastAPI. Cả script huấn luyện và backend d
 
 ### 3.5 Cơ sở dữ liệu
 
-PostgreSQL 17.10 với pgvector 0.8.7, 26 bảng, khoảng 440 MB. Có 4 nhóm bảng: người học và hoạt động, khóa học, danh mục chuẩn, mô hình lai. Vector dense (BGE-M3, 1.024 chiều) và vector thưa BM25 (`sparsevec`) đều nằm trong DB. Chi tiết: [DATABASE.md](DATABASE.md).
+PostgreSQL 17.10 với pgvector 0.8.7, 19 bảng, 182 MB trên nhánh `catalog-278` (rút gọn từ 27 bảng ngày 25/12/2026; nhánh `main` 4.114 khóa: 27 bảng, 439 MB). Có 4 nhóm bảng: người học và hoạt động (8), khóa học (2), mô hình gợi ý (4), danh mục chuẩn (5). Vector dense (BGE-M3, `vector(1024)`) và vector thưa BM25 (`sparsevec`) là cột của bảng chunk; từ điển BM25 và 54 ô XGBoost là cột của `rec_model_versions`. Chi tiết: [DATABASE.md](DATABASE.md).
 
 ### 3.6 Script offline (`backend/scripts`)
 
@@ -145,10 +145,10 @@ Chạy bằng `python -m scripts.<tên>` trong `backend/`. Không chạy khi ph�
 | Nhóm | Script |
 |---|---|
 | Khởi tạo | `init_db` (tạo DB, extension, bảng), `import_data` (nạp khóa học, người học, lượt học, tài khoản admin), `migrate_taxonomy` (CIP 2020, O\*NET) |
-| Mô hình lai | `migrate_hybrid` (bảng chunk / vector), `encode_bge_m3_chunks`, `build_hybrid` (học và đánh giá; `--notebook-grid` cho lưới mục 3b), `extend_hybrid_catalog` (xuất bản trên danh mục trong CSDL), `backfill_profile_chunks`, `publish_cf_kaggle` |
+| Mô hình lai | `encode_bge_m3_chunks`, `build_hybrid` (học và đánh giá; `--lambda-max 0.55` cho nhánh `catalog-278`, `--no-cap` = không trần, `--notebook-grid` cho đúng lưới gốc mục 3b), `extend_hybrid_catalog` (xuất bản trên danh mục trong CSDL, xóa phiên bản cũ), `backfill_profile_chunks` |
 | Dữ liệu bổ sung | `migrate_cf_history`, `migrate_cf_users` (nạp đủ `data_cf_4114`, chỉ dùng ở bản 4.114 khóa) |
 | Chuyển bản | `migrate_catalog_278` (`status`, `apply`, `rollback`): thu CSDL về 278 khóa của notebook, sao lưu và khôi phục bản 4.114 |
-| Bảo trì | `migrate_db_optimize` (`status`, `apply`, `prune`), `migrate_drop_in_progress` |
+| Bảo trì | `migrate_schema_compact` (`status`, `apply`: 27 → 19 bảng), `migrate_perf_tuning`, `migrate_run_timings`, `migrate_drop_in_progress` |
 | Đánh giá / kiểm thử | `eval_catalog`, `manual_rec_test` |
 
 Thứ tự chạy đầy đủ nằm trong [README](../README.md#xây-dựng-dữ-liệu-và-mô-hình).
@@ -160,7 +160,7 @@ Thứ tự chạy đầy đủ nằm trong [README](../README.md#xây-dựng-d�
 flowchart LR
   subgraph BG2[" "]
     direction LR
-    A["data_Final_can_bang<br/>20.544 người · 278 khóa"] -->|build_hybrid| B["Chọn k1/b BM25, cách gộp ô,<br/>XGBoost, μ · β trên val<br/>(lưới notebook, không trần)<br/>đo trên test"]
+    A["data_Final_can_bang<br/>20.544 người · 278 khóa"] -->|build_hybrid| B["Chọn k1/b BM25, cách gộp ô,<br/>XGBoost, μ · β trên val<br/>(giao thức notebook,<br/>λmax = 0,55)<br/>đo trên test"]
     B -->|"logs/hybrid_eval_&lt;ts&gt;.pkl"| C["extend_hybrid_catalog"]
     C -->|"một giao dịch"| D[("rec_model_versions (is_active)<br/>chunk · vector · BM25 · 54 ô")]
     C --> E[["artifacts/hybrid/&lt;version&gt;"]]

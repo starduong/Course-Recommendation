@@ -9,9 +9,11 @@
 > - Huấn luyện / xuất bản: `scripts/build_hybrid.py` → `scripts/extend_hybrid_catalog.py` →
 >   `scripts/backfill_profile_chunks.py`.
 > - Giao diện: `frontend/src/pages/Recommendations.tsx` (tab Compare có bảng λ formula · z-score blend).
-> > **Nhánh `catalog-278` (24/12/2026):** bản phục vụ dùng đúng công thức notebook, **λ_u = n_u/(n_u + μ), μ = 50, β = 0,5,
-> không trần**, trên đúng 278 khóa / 20.544 người của `data_Final_can_bang` (phiên bản `hybrid-lambda-20261224-234649`,
-> test nDCG@10 0,5507). Trần λmax = 0,4 ở mục 5.1 là của nhánh `main` (4.114 khóa), giữ lại làm tham chiếu.
+> > **Nhánh `catalog-278` (25/12/2026):** bản phục vụ dùng **λ_u = 0,55 · n_u/(n_u + μ), μ = 100, β = 0,5**, trên đúng
+> 278 khóa / 20.544 người của `data_Final_can_bang` (phiên bản `hybrid-lambda-20261225-141451`, test nDCG@10 0,5548).
+> Trần λmax = 0,55 do nhóm chọn; μ, β chọn theo đúng giao thức ô 25 trên lưới μ 1–1.000. Lưới gốc của notebook
+> (μ ≤ 50, không trần) cho test 0,5507; không trần lưới rộng (μ = 150) cho 0,5533. Điểm hiển thị là z chuẩn hóa về
+> (−1; 1) (mục 1). Trần λmax = 0,4 ở mục 5.1 là của nhánh `main` (4.114 khóa), giữ lại làm tham chiếu.
 > Chi tiết và cách chuyển bản: [CATALOG_278.md](CATALOG_278.md).
 > **Lưu trữ chunk, vector, BM25 và phiên bản mô hình:** [DATABASE.md](DATABASE.md) §5 (ví dụ cụ thể) và §6 (chi tiết từng bảng). Luồng một request: [FUNCTIONAL_FLOWS.md](FUNCTIONAL_FLOWS.md) §5.
 
@@ -20,20 +22,28 @@
 ```
 điểm(u, i) = λ_u · z_Markov(u, i) + (1 − λ_u) · [ β · z_BGE-M3(u, i) + (1 − β) · z_BM25(u, i) ]
 
-λ_u = λmax · n_u / (n_u + μ)        n_u = Σ_j w_j · t_j        (nhánh catalog-278: λmax = 1)        w_j = 0,5^k  (k = 0 cho khóa học gần nhất)
+λ_u = λmax · n_u / (n_u + μ)        n_u = Σ_j w_j · t_j        (nhánh catalog-278: λmax = 0,55)        w_j = 0,5^k  (k = 0 cho khóa học gần nhất)
 ```
 
 - `t_j` là tổng số lượt chuyển đi từ khóa `j` trong ma trận Markov. `n_u` đo **lượng bằng chứng chuỗi** đứng sau lịch
   sử của người học. Lịch sử toàn khóa ít người đi tiếp, hoặc người mới chưa học gì, cho n_u nhỏ, nên λ_u → 0 và điểm dựa
   vào nội dung. Lịch sử có nhiều lượt chuyển cho λ_u tăng dần nhưng **không vượt λmax**, nên nội dung (BGE‑M3 + BM25)
   luôn giữ ít nhất 1 − λmax của điểm.
-- **Nhánh `catalog-278`: μ = 50, β = 0,5, λmax = 1 (không trần)**, chọn trên 5.000 người val (`uw`), lấy trung bình qua
-  6 mức thưa dữ liệu Markov, trên đúng lưới ô 25 của notebook: μ ∈ {1, 2, 5, 10, 20, 50} × β ∈ {0 … 1}
-  (`build_hybrid --notebook-grid`).
+- **Nhánh `catalog-278`: λmax = 0,55, μ = 100, β = 0,5.** λmax do nhóm cố định (Markov không quá 55% trọng số); μ, β chọn
+  trên 5.000 người val (`uw`), lấy trung bình qua 6 mức thưa dữ liệu Markov như ô 25 của notebook, trên lưới
+  μ ∈ {1, 2, 5, 10, 20, 50, 100, 150, 200, 300, 500, 1000} × β ∈ {0 … 1} (`build_hybrid --lambda-max 0.55`). Val theo μ
+  (β = 0,5) phẳng quanh đỉnh: μ 50 0,5383, **μ 100 0,5384**, μ 150 0,5382. Không trần (`--no-cap`) thì val chọn μ = 150;
+  lưới gốc của notebook (μ ≤ 50, `--notebook-grid`) chọn μ = 50 ở biên – [CATALOG_278.md](CATALOG_278.md) §1.1.
 - Nhánh `main`: μ = 50, β = 0,5, λmax = 0,4, trên lưới mở rộng μ ∈ {1 … 1000} × β × λmax ∈ {0,2 … 1}; lý do thêm trần ở
   mục 5.1.
   App học lại theo đúng quy trình, không chép số.
 - `z` dùng `ztk`: z-score trên các khóa chưa học, không kẹp, nên thang đo của ba thành phần so được với nhau.
+- **z chuẩn hóa về (−1; 1)** (nhánh `catalog-278`, `engine.py`, `Z_DISPLAY_MAX = 0,998` trong `config.py`): sau `ztk`, cả
+  ba cột z của một người được nhân cùng một hệ số `0,998 / D`, với D = max|z| trên các khóa chưa học của cả ba thành
+  phần. Vì cùng một hệ số dương cho mọi khóa và mọi thành phần, thứ hạng, λ, β và tỉ lệ đóng góp giữ nguyên; giá trị
+  lớn nhất là ±0,998 (không bao giờ đúng ±1), điểm hybrid cũng nằm trong (−1; 1). API trả `z_norm` = {max, z_unit = D,
+  scale}. Đã kiểm tra các phép bị chặn khác trong công thức: min‑max tương đương (−0,0004, KTC chứa 0), percentile kém
+  hẳn (−0,0159), tanh phụ thuộc thêm một hệ số – nên chỉ chia chung một số.
 
 ### Ba thành phần
 
@@ -66,7 +76,7 @@ phiên bản (có kiểm sha256) để tham chiếu, nhưng engine không nạp.
 ## 3. Các bước cho một người học
 
 1. **Lịch sử:** các khóa "đã học" (completed), sắp theo thời gian, với trọng số wⱼ = 0,5^k.
-2. **Hồ sơ:** 3 chunk. Vector BGE‑M3 của mỗi chunk được lưu cache trong `learner_profile_chunk_embeddings`.
+2. **Hồ sơ:** 3 chunk. Vector BGE‑M3 của mỗi chunk được lưu cache trong cột `learner_profile_chunks.embedding`.
 3. **Điểm thành phần:** gồm Markov, 54 ô BM25 và 54 ô BGE‑M3. Mỗi họ được XGBoost cho ra một điểm, rồi tính `ztk` trên
    các khóa chưa học.
 4. **Công thức λ:** tính `n_u`, `λ_u`, rồi điểm hybrid. Nếu hòa điểm, khóa phổ biến hơn đứng trước.
@@ -99,14 +109,16 @@ phiên bản (có kiểm sha256) để tham chiếu, nhưng engine không nạp.
 
 ## 5. Kết quả đánh giá
 
-**Thiết lập** (`build_hybrid.py`). Nhánh `catalog-278`: `build_hybrid --notebook-grid`, báo cáo `logs/hybrid_eval_20261224_234504.json`, phiên bản `hybrid-lambda-20261224-234649`. Các dòng có trần / μ = 200 lấy từ báo cáo `logs/hybrid_eval_20261220_213352.json` của nhánh `main` (cùng dữ liệu, cùng giao thức):
+**Thiết lập** (`build_hybrid.py`). Nhánh `catalog-278`: `build_hybrid --lambda-max 0.55`, báo cáo `logs/hybrid_eval_20261225_141435.json`, phiên bản `hybrid-lambda-20261225-141451`; dòng không trần μ = 150 từ cùng báo cáo; dòng μ = 50 từ `logs/hybrid_eval_20261224_234504.json` (`--notebook-grid`). Các dòng có trần / μ = 200 lấy từ báo cáo `logs/hybrid_eval_20261220_213352.json` của nhánh `main` (cùng dữ liệu, cùng giao thức):
 - Dữ liệu `data_Final_can_bang`: 20.544 người học, 278 khóa (178 Coursera + 100 Udemy), 97.719 lượt.
 - Khóa cuối của mỗi người là đáp án test, khóa kế cuối là đáp án val. Xếp hạng mọi khóa chưa học.
 - Test gồm **toàn bộ 20.544 người**. Markov và độ phổ biến được tính sạch theo thời gian, chia theo 46 quý.
 
 | Phương pháp | val nDCG@10 (uw) | **test nDCG@10** | HR@10 | MRR | Notebook test nDCG@10 |
 |---|---:|---:|---:|---:|---:|
-| **Hybrid λ, bản phục vụ nhánh `catalog-278`** (μ = 50, β = 0,5, không trần = notebook) | 0,5512 | **0,5507** | 0,7004 | 0,5130 | – |
+| **Hybrid λ, bản phục vụ nhánh `catalog-278`** (λmax = 0,55, μ = 100, β = 0,5) | 0,5540 | **0,5548** | 0,6973 | 0,5191 | – |
+| Hybrid λ không trần, lưới rộng (μ = 150, β = 0,5) | 0,5538 | 0,5533 | **0,7022** | 0,5158 | – |
+| Hybrid λ, lưới gốc notebook (μ = 50, β = 0,5, không trần) | 0,5512 | 0,5507 | 0,7004 | 0,5130 | 0,5507 |
 | Hybrid λ có trần, nhánh `main` (μ = 50, β = 0,5, λmax = 0,4) | 0,5556 | 0,5548 | 0,6942 | 0,5200 | – |
 | Hybrid λ không trần, lưới mở rộng (μ = 200, β = 0,5) | 0,5530 | 0,5534 | 0,7017 | 0,5159 | – |
 | Trọng số cố định (nội dung 0,9, β = 0,5) | 0,5501 | 0,5457 | 0,6765 | 0,5136 | – |
@@ -119,15 +131,19 @@ phiên bản (có kiểm sha256) để tham chiếu, nhưng engine không nạp.
 
 | So sánh | Chênh | KTC 95% |
 |---|---:|---|
-| Hybrid λ (notebook) − Markov | +0,0114 | [+0,0102; +0,0128] |
-| Hybrid λ (notebook) − trọng số cố định | +0,0050 | [+0,0027; +0,0074] |
-| Hybrid λ (notebook) − BGE‑M3 | +0,0497 | [+0,0460; +0,0533] |
-| Hybrid λ (notebook) − BM25 | +0,0500 | [+0,0462; +0,0535] |
+| Hybrid λ (λmax 0,55) − Markov | +0,0156 | [+0,0135; +0,0178] |
+| Hybrid λ (λmax 0,55) − trọng số cố định | +0,0092 | [+0,0075; +0,0108] |
+| Hybrid λ (λmax 0,55) − không trần (μ 150) | +0,0015 | [+0,0004; +0,0025] |
+| Hybrid λ (λmax 0,55) − lưới gốc notebook (μ 50) | +0,0041 | [+0,0027; +0,0055] |
+| Hybrid λ (λmax 0,55) − BGE‑M3 | +0,0538 | [+0,0505; +0,0569] |
+| Hybrid λ (λmax 0,55) − BM25 | +0,0541 | [+0,0508; +0,0572] |
 | BGE‑M3 − BM25 | +0,0003 | [−0,0026; +0,0033] |
 
-Theo mức thưa dữ liệu Markov, bản notebook (μ = 50, không trần) đạt 0,5135 / 0,5144 / 0,5172 / 0,5300 / 0,5403 / 0,5507 ở
-mức 0 / 0,1 / 1 / 5 / 25 / 100%; so với trọng số cố định: hơn ở 0,1%, 1%, 100%, thua ở 5% (−0,0029 [−0,0045; −0,0015]),
-ngang ở 25%.
+Theo mức thưa dữ liệu Markov (0 / 0,1 / 1 / 5 / 25 / 100%), bản phục vụ (λmax 0,55, μ = 100) đạt 0,5135 / 0,5141 / 0,5167 /
+0,5304 / 0,5454 / 0,5548; so với trọng số cố định: bằng ở 0%, hơn ở 0,1%, 1%, 25%, 100%, kém ở 5% (−0,0025 [−0,0038; −0,0012]).
+So với không trần μ = 150 (0,5135 / 0,5142 / 0,5167 / 0,5314 / 0,5442 / 0,5533): hơn ở 25% (+0,0012) và 100% (+0,0015),
+kém ở 5% (−0,0010 [−0,0017; −0,0004]), ngang ở các mức còn lại. Lưới gốc (μ = 50) đạt 0,5135 / 0,5144 / 0,5172 / 0,5300 /
+0,5403 / 0,5507. λ test của bản phục vụ: p10 0,24, trung vị 0,46, p90 0,51 (không trần μ = 150: 0,34 / 0,76 / 0,91).
 
 **So cặp, phiên bản có trần của nhánh `main`** (tham chiếu, test, KTC 95% bootstrap):
 
@@ -234,7 +250,7 @@ lập đã được chạy (khi đó ứng dụng còn chế độ CF, nên có 
 
 | Điểm | Notebook | Ứng dụng |
 |---|---|---|
-| Tham số học được | Học trên Colab (GPU) | **Học lại** bằng cùng quy trình trên CPU (không chép số). μ và β trùng (50; 0,5). Nhánh `catalog-278`: cùng lưới, không trần; nhánh `main` thêm trần λmax = 0,4 (mục 5.1). BM25 cao hơn 0,0027, BGE‑M3 thấp hơn 0,0042 |
+| Tham số học được | Học trên Colab (GPU) | **Học lại** bằng cùng quy trình trên CPU (không chép số). Với lưới gốc, μ và β trùng notebook (50; 0,5). Nhánh `catalog-278`: cùng giao thức, trần λmax = 0,55, lưới μ rộng hơn → μ = 100, β = 0,5; nhánh `main` thêm trần λmax = 0,4 (mục 5.1). BM25 cao hơn 0,0027, BGE‑M3 thấp hơn 0,0042 |
 | `zt` (z từng ô) | Hàng hằng số khi sd ≤ 1e‑6 (ngưỡng tuyệt đối) | Ngưỡng **tương đối** sd ≤ 1e‑6·max(1, \|mean\|). Hàng mà mọi ứng viên cùng giá trị fill (vd. mọi khóa đã học thiếu chunk `learn`, điểm ≈ 11,4) lệch 1–2 ulp float32, nên ngưỡng tuyệt đối biến nhiễu làm tròn thành z = ±1 |
 | Thứ tự lịch sử cùng ngày | Thứ tự dòng dữ liệu (`ord`) | (ngày, id lượt học), trùng thứ tự dòng của build cho cả 20.544 người. **Đã sửa 13/12/2026:** trước đó engine phá hòa theo mã khóa, làm lệch trọng số 0,5^k của 26% người (5.254 người có khóa cùng ngày) |
 | Catalog phục vụ | 278 khóa | Nhánh `catalog-278`: **đúng 278 khóa**, từ điển BM25 trùng lúc build (17.041 thuật ngữ). Nhánh `main`: XGBoost học trên 278 khóa, rồi **phục vụ 4.114 khóa**: từ điển BM25, vector BGE‑M3 và giá trị fill (`config.pair_fill`) được tính lại, tham số giữ nguyên. Mỗi request chỉ tính các hàng của khóa trong lịch sử (`HybridBundle.pair_rows`) thay vì ma trận 4.114 × 4.114 ([DATABASE.md](DATABASE.md) §7) |

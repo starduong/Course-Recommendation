@@ -14,6 +14,10 @@ from __future__ import annotations
 SEED = 0
 VAL_USERS = 5000          # uv: 5.000 người val để học (XGBoost); uw: 5.000 người val KHÁC để chọn (μ, β, mô hình)
 Z_CLIP = 10.0             # zt: kẹp z trong [-10, 10]; khóa đã học = -10
+# Chuẩn hóa z của 3 thành phần (Markov, BGE-M3, BM25) về khoảng mở (-1, 1) khi phục vụ (25/12/2026): chia cả ba cho CÙNG
+# một số của từng người, D = max |z| trên mọi khóa chưa học của cả ba thành phần, rồi nhân Z_DISPLAY_MAX. Cùng một hệ số
+# dương cho cả ba nên λ, β, thứ hạng và Top-K giữ nguyên; giá trị lớn nhất là ±0,998 (không bao giờ đúng ±1).
+Z_DISPLAY_MAX = 0.998
 
 # ---- chunk khóa học (ô 4: CH) – mỗi key một chunk, chỉ giữ GIÁ TRỊ (không ghép tên key vào văn bản)
 COURSE_CHUNKS: tuple[tuple[str, str, str], ...] = (
