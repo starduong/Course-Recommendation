@@ -409,7 +409,7 @@ erDiagram
     text cross_references
     text examples
     bool selectable "false = không chọn được"
-    vector(1024) vector "BGE-M3, tìm ngành gần nghĩa"
+    vector(1024) vector "BGE-M3 (không còn dùng khi tra cứu)"
   }
   soc_major_groups {
     varchar(7) code PK "15-0000"
@@ -741,9 +741,9 @@ thường) để cùng một kỹ năng luôn có cùng cách viết.
 
 | Bảng | Dòng | Dung lượng | Vai trò |
 |---|---:|---:|---|
-| `cip_programs` | 2.325 | 13,5 MB | CIP 2020. `definition` là văn bản chunk `field`; `vector` (BGE-M3) để gợi ý ngành gần nghĩa |
+| `cip_programs` | 2.325 | 13,5 MB | CIP 2020. `definition` là văn bản chunk `field`; `vector` (BGE-M3) không còn dùng khi tra cứu |
 | `soc_major_groups` | 23 | – | 23 nhóm nghề lớn SOC 2018 |
-| `onet_occupations` | 1.016 | 11,8 MB | Nghề O\*NET-SOC 2019. `description` là văn bản chunk `career`; `vector_doc`, `vector_title` để gợi ý nghề gần nghĩa |
+| `onet_occupations` | 1.016 | 11,8 MB | Nghề O\*NET-SOC 2019. `description` là văn bản chunk `career`; `vector_doc`, `vector_title` không còn dùng khi tra cứu |
 | `onet_alt_titles` | 58.575 | 12,3 MB | Chức danh thay thế để tra nghề |
 | `taxonomy_aliases` | 162 | – | Bảng tra tất định "chữ đã chuẩn hóa → mã" |
 
@@ -760,7 +760,7 @@ thường) để cùng một kỹ năng luôn có cùng cách viết.
 | `cross_references` | text | có | | Mã liên quan |
 | `examples` | text | có | | Ví dụ chương trình đào tạo |
 | `selectable` | boolean | | mặc định true | true ở 2.143 mã chọn được; false ở 182 mã *Reserved* / đã dời / đã xóa |
-| `vector` | vector(1024) | có | | BGE-M3 của "tên. Field of study: …", gợi ý ngành gần nghĩa khi gõ (có ở 2.143 mã) |
+| `vector` | vector(1024) | có | | BGE-M3 của "tên. Field of study: …", có ở 2.143 mã; ô tìm ngành không còn đọc (bỏ gợi ý gần nghĩa 26/12/2026) |
 
 **`soc_major_groups`**: nhóm nghề lớn SOC 2018
 
@@ -949,7 +949,7 @@ PostgreSQL không tự tạo chỉ mục cho khóa ngoại, nên mọi cột kh�
 
 - Engine nạp toàn bộ vector khóa học vào RAM một lần và tính cosine **chính xác** cho mọi khóa bằng NumPy; không có truy vấn
   láng giềng gần nào chạy trong PostgreSQL khi gợi ý.
-- Tra ngành / nghề gần nghĩa dùng `<=>` trên vài nghìn dòng, quét tuần tự đủ nhanh.
+- Ô tìm ngành / nghề chỉ khớp chữ trong bộ nhớ, không truy vấn vector (bỏ gợi ý gần nghĩa 26/12/2026).
 - Chỉ mục HNSW cũ (152 MB) chưa từng được dùng và đã gỡ ngày 17/12/2026. Test lược đồ kiểm tra không còn chỉ mục HNSW.
 
 ## 5. Vector: khái niệm, cách lưu và cách dùng
@@ -1485,9 +1485,9 @@ Với quy mô hiện tại, cách thứ nhất đơn giản và đủ nhanh. Khi
 
 | Cột | Kiểu | Dùng cho |
 |---|---|---|
-| `cip_programs.vector` | `vector(1024)` | Gợi ý ngành gần nghĩa khi người học gõ |
-| `onet_occupations.vector_doc`, `vector_title` | `vector(1024)` | Gợi ý nghề gần nghĩa |
-| `onet_alt_titles.vector` | `halfvec(1024)` (tùy chọn) | Gợi ý theo chức danh thay thế |
+| `cip_programs.vector` | `vector(1024)` | Không còn dùng: ô tìm ngành chỉ khớp chữ từ 26/12/2026 (cột giữ lại, `migrate_taxonomy` vẫn ghi) |
+| `onet_occupations.vector_doc`, `vector_title` | `vector(1024)` | Không còn dùng (như trên) |
+| `onet_alt_titles.vector` | `halfvec(1024)` (tùy chọn) | Không còn dùng (như trên) |
 
 ### 6.6 Truy vấn mẫu
 

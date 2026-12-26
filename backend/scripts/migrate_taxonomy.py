@@ -4,6 +4,7 @@
     python -m scripts.migrate_taxonomy apply                  # backup → tạo bảng danh mục → nạp dữ liệu → vector → gán mã
     python -m scripts.migrate_taxonomy apply --alt-vectors    # + mã hóa ~62 nghìn chức danh thay thế (≈70 phút CPU)
     python -m scripts.migrate_taxonomy sync                   # chỉ đồng bộ văn bản hồ sơ theo mã (có backup)
+    python -m scripts.migrate_taxonomy curate                 # áp curated_texts.json lên DB (backup + vector mã đổi)
     python -m scripts.migrate_taxonomy rollback               # khôi phục văn bản từ backup, gỡ cột + bảng danh mục
 
 Nguồn dữ liệu (backend/data/taxonomy/):
@@ -15,6 +16,9 @@ Nguồn dữ liệu (backend/data/taxonomy/):
                                  + 149 nghề con O*NET; nạp mã, tên, mô tả, nghề chi tiết SOC, nhóm lớn SOC (23)
 - onet_job_titles.txt            Job Titles (54.269 dòng, trước đây gọi là Alternate Titles)  ┐ chức danh thay thế,
 - onet_reported_titles.txt       Sample of Reported Titles (8.189 dòng)                      ┘ chỉ dùng để tra mã
+- curated_texts.json             văn bản bổ sung (scripts/build_curated_taxonomy.py): định nghĩa mới của 236 mã CIP
+                                 "Other" / chip Suggested và mô tả nghề bổ sung của 2 nghề – áp lên bản gốc khi nạp
+                                 (load_sources) hoặc bằng lệnh curate; file NCES / O*NET gốc giữ nguyên
 - mo_ta_nghe.json                bảng tra mục tiêu → nghề O*NET của notebook BaoCao54_Final_can_bang (67 giá trị gốc,
                                  2.212/2.284 người) – ưu tiên trước mọi cách khớp khác, như nganh_cip.json.
                                  Bảng tra gom nhóm cũ (Kaggle, LLM đoán) không dùng: notebook không lấy các dòng đó.
@@ -137,7 +141,72 @@ def load_sources() -> dict:
     alts = [(c, t) for c, t in alt if c in codes and t and t.lower() not in ("n/a", "na", "none") and len(t) <= 255]
     map_field = json.loads((DATA / "nganh_cip.json").read_text(encoding="utf-8"))
     map_career_nb = json.loads((DATA / "mo_ta_nghe.json").read_text(encoding="utf-8"))
+    cur = curated()
+    for r in cip:
+        if r["code"] in cur["cip"]:
+            r["definition"] = cur["cip"][r["code"]]["text"]
+    for r in occ:
+        if r["onet_code"] in cur["onet"]:
+            r["mo_ta"] = cur["onet"][r["onet_code"]]["text"]
     return {"cip": cip, "occ": occ, "alts": alts, "map_field": map_field, "map_career_nb": map_career_nb}
+
+
+def curated() -> dict:
+    """curated_texts.json → {"cip": {mã: mục}, "onet": {mã: mục}}; không có file → rỗng (dùng nguyên bản gốc)."""
+    p = DATA / "curated_texts.json"
+    if not p.exists():
+        return {"cip": {}, "onet": {}}
+    d = json.loads(p.read_text(encoding="utf-8"))
+    return {"cip": d.get("cip", {}), "onet": d.get("onet", {})}
+
+
+def curate() -> None:
+    """Áp curated_texts.json lên cip_programs.definition / onet_occupations.description đang có trong DB, không nạp lại
+    danh mục. Backup văn bản + vector cũ của mọi mã sẽ đổi (backups/taxonomy_curate_<ts>.json), rồi mã hóa lại vector
+    bge-m3 của đúng các mã đó (cùng văn bản như encode_vectors). Chunk hồ sơ của người học tự mã hóa lại ở lần gợi ý sau
+    (hybrid_service.sync_profile_chunks so văn bản). Văn bản đích = bản gốc + curated_texts.json cho MỌI mã, nên mã bị bỏ
+    khỏi file sẽ về lại văn bản gốc. Chạy lại nhiều lần vẫn an toàn: mã đã đúng văn bản thì bỏ qua."""
+    from app.services.ai_runtime import runtime
+    cur = curated()
+    want_cip = {r["code"]: (cur["cip"].get(r["code"]) or {}).get("text") or r["definition"] for r in _csv("cip_2020.csv")}
+    want_occ = {r["onet_code"]: (cur["onet"].get(r["onet_code"]) or {}).get("text") or r["mo_ta"] or None
+                for r in _csv("onet_soc_2019_occupations.csv")}
+    with SessionLocal() as db:
+        cips = [r for r in db.execute(select(M.CipProgram)).scalars()
+                if r.code in want_cip and (r.definition or "") != (want_cip[r.code] or "")]
+        occs = [r for r in db.execute(select(M.OnetOccupation)).scalars()
+                if r.code in want_occ and (r.description or "") != (want_occ[r.code] or "")]
+        if not cips and not occs:
+            log.info("curate: DB đã khớp curated_texts.json – không có gì để đổi")
+            return
+        BACKUP_DIR.mkdir(exist_ok=True)
+        path = BACKUP_DIR / f"taxonomy_curate_{datetime.now():%Y%m%d_%H%M%S}.json"
+        path.write_text(json.dumps({
+            "created_at": datetime.now().isoformat(),
+            "note": "Khôi phục: ghi lại definition / description và vector của từng mã.",
+            "cip": [{"code": r.code, "definition": r.definition,
+                     "vector": None if r.vector is None else [float(x) for x in r.vector]} for r in cips],
+            "onet": [{"code": r.code, "description": r.description,
+                      "vector_doc": None if r.vector_doc is None else [float(x) for x in r.vector_doc]} for r in occs],
+        }, ensure_ascii=False), encoding="utf-8")
+        log.info("Backup %d CIP + %d O*NET → %s", len(cips), len(occs), path)
+        for r in cips:
+            r.definition = want_cip[r.code]
+        for r in occs:
+            r.description = want_occ[r.code]
+        t = time.time()
+        if cips:
+            E = runtime.encoder.encode([T.cip_doc(r.title, r.series_title, r.family_title, r.definition) for r in cips],
+                                       batch_size=16).astype(np.float32)
+            for r, v in zip(cips, E):
+                r.vector = v
+        if occs:
+            E = runtime.encoder.encode([f"{r.title}. {r.description or ''}" for r in occs], batch_size=16).astype(np.float32)
+            for r, v in zip(occs, E):
+                r.vector_doc = v
+        db.commit()
+        log.info("curate: %d định nghĩa CIP, %d mô tả O*NET, vector %.0f s", len(cips), len(occs), time.time() - t)
+    T.reset_index()
 
 
 # ---------------------------------------------------------------- lược đồ
@@ -404,7 +473,7 @@ def rollback(backup_file: str | None) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("action", choices=["status", "apply", "sync", "rollback"])
+    ap.add_argument("action", choices=["status", "apply", "sync", "curate", "rollback"])
     ap.add_argument("--alt-vectors", action="store_true", help="mã hóa cả chức danh thay thế (lâu)")
     ap.add_argument("--skip-vectors", action="store_true", help="không mã hóa (chỉ gợi ý theo chữ)")
     ap.add_argument("--backup-file", help="file backup dùng cho rollback (mặc định: bản sớm nhất)")
@@ -413,6 +482,8 @@ def main() -> None:
         print(json.dumps(state(), ensure_ascii=False, indent=2, default=str))
     elif a.action == "apply":
         apply(a.alt_vectors, a.skip_vectors)
+    elif a.action == "curate":
+        curate()
     elif a.action == "sync":
         backup()
         sync_text()

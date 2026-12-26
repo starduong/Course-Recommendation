@@ -256,8 +256,9 @@ def test_why_one_sentence_per_filled_profile_field(eng, keys):
         for w in it["why"]:
             if w["kind"] in keys:
                 ev = w["evidence"]
-                assert "cosine BGE-M3" in w["text"] and f"hơn {ev['beat_percent']}% số khóa chưa học" in w["text"]
-                assert 1 <= ev["rank"] <= ev["n"]
+                # câu không chứa số – cosine nằm ở evidence (thanh dưới câu)
+                assert not any(c.isdigit() for c in w["text"]) and "cosine" not in w["text"]
+                assert 0 < ev["cosine"] <= 1 and 1 <= ev["rank"] <= ev["n"]
 
 
 @needs_db
@@ -289,15 +290,18 @@ def test_why_only_cites_models_of_the_mode(eng, mode):
             assert "cosine" not in texts and not markov_line
             for w in body:
                 if w["kind"] in ("field", "career", "interests"):
-                    assert "điểm BM25" in w["text"] or "không có từ khóa chung" in w["text"]
+                    assert "khớp từ khóa" in w["text"] or "không có từ khóa chung" in w["text"]
+                    assert "điểm BM25" not in w["text"]
                     if "beat_percent" in w["evidence"]:
-                        assert 1 <= w["evidence"]["rank"] <= w["evidence"]["n"]
+                        ev = w["evidence"]
+                        assert 1 <= ev["rank"] <= ev["n"] and 0 < ev["bm25"] <= ev["bm25_max"]
         if mode == "semantic":
             assert {"field", "career", "interests"} <= kinds
             assert "BM25" not in texts and "từ khóa" not in texts and "trùng chủ đề" not in texts and not markov_line
-            assert all("cosine" in w["text"] for w in body)
+            assert all("cosine" in w["evidence"] for w in body)
         if mode == "hybrid":
-            assert {"field", "career", "interests", "history"} <= kinds and "cosine BGE-M3" in texts
+            assert {"field", "career", "interests", "history"} <= kinds
+            assert all("cosine" in w["evidence"] for w in body if w["kind"] in ("field", "career", "interests"))
         assert "…." not in " ".join(w["text"] for w in why)
     assert seen_markov == (mode in ("hybrid", "markov"))
 
@@ -550,7 +554,7 @@ def test_multi_choice_why_names_best_matching_choice(eng):
         ev = w["evidence"]
         assert ev["n_choices"] == 2 and ev["profile_variant"] in ("field", "field_2")
         assert ev["name"] == {"field": "Ngành A", "field_2": "Ngành B"}[ev["profile_variant"]]
-        assert f"Ngành học “{ev['name']}” – khớp nhất trong 2 ngành bạn chọn" in w["text"]
+        assert f"Ngành học “{ev['name']}” (định nghĩa CIP) – khớp nhất trong 2 ngành bạn chọn" in w["text"]
         # lựa chọn được nêu đúng là lựa chọn có cosine cao nhất với khóa (cùng phép MAX của ô hồ sơ)
         i = it["idx"]
         best = {k: max(float(eng.B.E[b][i] @ v) for b in C.COURSE_KEYS if eng.B.HAS[b][i])

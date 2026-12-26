@@ -20,16 +20,16 @@ export interface TokenResponse {
 }
 
 /** Ngành CIP 2020 (NCES), mã 6 chữ số; thứ bậc family (2 số) › series (4 số). definition chỉ có ở kết quả tìm / hồ sơ. */
-export interface CipProgram { code: string; title: string; series_code: string; series_title: string; family_code: string; family_title: string; definition?: string }
+export interface CipProgram { code: string; title: string; series_code: string; series_title: string; family_code: string; family_title: string; definition?: string; /** Chỉ ở chi tiết 1 mã: định nghĩa đã bổ sung từ đâu (null = bản gốc NCES). */ definition_basis?: string | null }
 export interface CipFamily { code: string; title: string; n_programs: number }
-export interface OnetOccupation { code: string; title: string; soc_major: string; soc_major_name: string | null; description: string | null }
+export interface OnetOccupation { code: string; title: string; soc_major: string; soc_major_name: string | null; description: string | null; /** Chỉ ở chi tiết 1 mã: mô tả đã bổ sung từ đâu (null = bản gốc O*NET). */ description_basis?: string | null }
 export interface SocMajor { code: string; name: string; n_occupations?: number }
-export type TaxonomyMatch = 'rule' | 'exact_name' | 'exact_title' | 'alt_title' | 'dataset_map' | 'code' | 'lexical' | 'semantic' | 'browse' | 'user_pick'
+export type TaxonomyMatch = 'rule' | 'exact_name' | 'exact_title' | 'alt_title' | 'dataset_map' | 'code' | 'lexical' | 'browse' | 'user_pick'
 interface Candidate { match: TaxonomyMatch; match_label: string; score: number; via: string | null; needs_review: boolean }
 export type CipCandidate = CipProgram & Candidate
 export type OnetCandidate = OnetOccupation & Candidate
-export interface CipSearch { query: string; items: CipCandidate[]; semantic_used: boolean }
-export interface OnetSearch { query: string; items: OnetCandidate[]; semantic_used: boolean }
+export interface CipSearch { query: string; items: CipCandidate[] }
+export interface OnetSearch { query: string; items: OnetCandidate[] }
 
 /** Ngành → CIP 2020, mục tiêu → O*NET-SOC 2019 (docs/TAXONOMY.md). */
 export interface ProfileTaxonomy {
@@ -179,13 +179,23 @@ export interface CourseDetail extends CourseCard {
   learners_count: number
   predecessor: CourseCard | null
   series_courses: CourseCard[]
+  /** Đề cương theo module (Coursera); rỗng khi nguồn chỉ có đoạn tóm tắt */
   modules: CourseModule[]
+  /** Đề cương dạng tóm tắt, không chia module (Udemy, khóa admin nhập văn bản tự do) */
+  syllabus_summary: string | null
 }
 
-export interface Paged<T> { items: T[]; total: number; page: number; page_size: number; pages: number }
+export interface Paged<T> { items: T[]; total: number; page: number; page_size: number; pages: number; corrected_q?: string | null }
 
 export interface Facet { value: string; count: number }
-export interface Facets { domains: Facet[]; subdomains: Facet[]; levels: Facet[]; series: Facet[]; skills: Facet[] }
+/** Lĩnh vực con kèm lĩnh vực cha (Domain → Subdomain) */
+export interface SubdomainFacet extends Facet { domain: string | null }
+/** Chuyên ngành (chương trình / chứng chỉ) kèm các lĩnh vực của các khóa trong đó */
+export interface SpecializationFacet extends Facet { domains: string[] }
+export interface Facets {
+  domains: Facet[]; subdomains: SubdomainFacet[]; specializations: SpecializationFacet[]
+  levels: Facet[]; series: Facet[]; skills: Facet[]
+}
 
 /** Thành phần: Markov, BGE-M3 (semantic), BM25 (lexical) – 3 thành phần của công thức λ; NCF – chế độ CF riêng. */
 export type ComponentKey = 'markov' | 'ncf' | 'lexical' | 'semantic'

@@ -3,7 +3,8 @@ import { CheckCircle2, Star, Users } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { CourseCard as Course } from '@/types'
 import { Badge, LevelBadge, clsx, fmt } from './ui'
-import { CourseThumb, PartnerMark, domainTheme } from './visual'
+import { CourseThumb, PartnerMark } from './visual'
+import { TaxonomyLines } from './CourseTaxonomy'
 
 export function StatusBadge({ status }: { status: Course['status'] }) {
   if (status === 'completed') return <Badge color="green"><CheckCircle2 />Completed</Badge>
@@ -26,17 +27,19 @@ export function CourseMeta({ course, className, learners = true }: { course: Cou
   )
 }
 
-/** Thẻ khóa học: ảnh bìa màu theo lĩnh vực → đơn vị → tên → kỹ năng → rating · cấp độ. */
+/** Thẻ khóa học: ảnh bìa → phân loại (lĩnh vực › lĩnh vực con · chuyên ngành) → đơn vị → tên → kỹ năng → rating · cấp độ. */
 export function CourseCard({ course, top, footer, compact }: { course: Course; top?: ReactNode; footer?: ReactNode; compact?: boolean }) {
   return (
     <Link to={`/courses/${course.id}`}
       className="group flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lift">
       <CourseThumb domain={course.domain} title={course.title} seed={course.id} className="h-32 shrink-0">
         <div className="absolute left-3 top-3 flex items-center gap-1.5">{top}<StatusBadge status={course.status} /></div>
-        <span className="absolute bottom-3 right-3 rounded-full bg-black/25 px-2 py-0.5 text-2xs font-semibold text-white backdrop-blur-sm">{domainTheme(course.domain).name}</span>
       </CourseThumb>
       <div className="flex flex-1 flex-col p-4">
-        <p className="flex min-w-0 items-center gap-2 text-xs font-medium text-slate-600" title={course.series ?? undefined}>
+        <div className="mb-3 border-b border-slate-100 pb-3">
+          <TaxonomyLines domain={course.domain} subdomain={course.subdomain} specialization={course.specialization} />
+        </div>
+        <p className="flex min-w-0 items-center gap-2 text-xs font-medium text-slate-600">
           <PartnerMark name={course.partner} className="h-5 w-5 text-[9px]" />
           <span className="truncate">{course.partner ?? '—'}</span>
         </p>

@@ -72,16 +72,18 @@ Cột **Quyền**: `–` công khai, `tùy chọn` có token thì trả thêm tr
 
 | Method & path | Quyền | Mô tả |
 |---|---|---|
-| `GET /api/courses?q=&domain=&subdomain=&level=&series=&skill=&sort=&page=&page_size=` | tùy chọn | Danh sách có lọc, sắp xếp (`popular`, `rating`, `enrollment`, `duration_asc`, `title`), phân trang (`page_size` ≤ 60). Không trả khóa bị ẩn |
-| `GET /api/courses/facets` | – | Giá trị lọc: lĩnh vực, lĩnh vực con, cấp độ, chuỗi, kỹ năng |
-| `GET /api/courses/{course_id}` | tùy chọn | Chi tiết khóa, các khóa cùng chuỗi theo thứ tự (`series_courses`), khóa liền trước (`predecessor`), trạng thái của người dùng |
+| `GET /api/courses?q=&domain=&subdomain=&specialization=&level=&series=&skill=&sort=&page=&page_size=` | tùy chọn | Danh sách có lọc (`specialization` = chuyên ngành / chương trình của khóa), sắp xếp (`popular`, `rating`, `enrollment`, `duration_asc`, `title`), phân trang (`page_size` ≤ 60). Không trả khóa bị ẩn. Có `q` (khớp tên, mô tả, kỹ năng, đối tác) thì khi `sort=popular` thứ tự là: khóa có `q` là **từ nguyên vẹn trong tên** → `q` nằm trong tên → chỉ khớp phần khác; trong mỗi nhóm, khóa mở đầu chuỗi / khóa đứng riêng trước, rồi theo số lượt học. `q` không ra kết quả thì tìm lại với từ gần nhất trong tên khóa (difflib, độ giống ≥ 0,8, từ ≥ 4 ký tự) và trả `corrected_q` (ví dụ `marketting` → `marketing`); không sửa được thì `corrected_q = null` |
+| `GET /api/courses/facets` | – | Giá trị lọc: lĩnh vực; lĩnh vực con kèm lĩnh vực cha (`subdomains[].domain`); chuyên ngành kèm các lĩnh vực của nó (`specializations[].domains`); cấp độ, chuỗi, kỹ năng |
+| `GET /api/courses/{course_id}` | tùy chọn | Chi tiết khóa: đủ 6 phần thông tin mô hình dùng (`title`, `skills`, `learning_objectives`, `required_skills`, `description`, đề cương). Đề cương: `modules` (Coursera, tách đúng `n_modules` / `n_lessons`) hoặc `syllabus_summary` (nguồn chỉ có tóm tắt + số bài, như Udemy). Kèm các khóa cùng chuỗi theo thứ tự (`series_courses`), khóa liền trước (`predecessor`), trạng thái của người dùng |
 | `GET /api/meta/profile-options` | – | Gợi ý cho form hồ sơ: sở thích, ngành / nghề phổ biến, cấp độ |
 | `GET /api/meta/taxonomy/cip?family=` | – | Mã CIP 2020 chọn được (2.143 mã 6 chữ số), lọc theo nhóm 2 chữ số |
 | `GET /api/meta/taxonomy/cip/families` | – | Các nhóm CIP kèm số mã |
-| `GET /api/meta/taxonomy/cip/search?q=&k=` | – | Ứng viên ngành cho chữ người học gõ |
+| `GET /api/meta/taxonomy/cip/search?q=&k=` | – | Ứng viên ngành cho chữ người học gõ |
+| `GET /api/meta/taxonomy/cip/{code}` | – | Một mã CIP 2020 kèm định nghĩa đầy đủ (popover khi rê chuột vào thẻ ngành học); `definition_basis` ≠ null khi định nghĩa là văn bản bổ sung (mã "Other", chip *Suggested* – nêu nguồn, [TAXONOMY.md](TAXONOMY.md) §9); không có → 404 |
 | `GET /api/meta/taxonomy/onet?major=` | – | Nghề O\*NET-SOC 2019 (1.016 nghề), lọc theo nhóm lớn |
 | `GET /api/meta/taxonomy/soc-majors` | – | 23 nhóm nghề lớn SOC 2018 kèm số nghề |
-| `GET /api/meta/taxonomy/onet/search?q=&k=` | – | Ứng viên nghề cho chữ người học gõ |
+| `GET /api/meta/taxonomy/onet/search?q=&k=` | – | Ứng viên nghề cho chữ người học gõ |
+| `GET /api/meta/taxonomy/onet/{code}` | – | Một nghề O*NET-SOC 2019 kèm mô tả đầy đủ, không cắt 300 ký tự (popover thẻ mục tiêu nghề); `description_basis` ≠ null khi mô tả có phần bổ sung (hiện chỉ Web Developers); không có → 404 |
 
 Cách tra cứu ngành / nghề: [TAXONOMY.md](TAXONOMY.md).
 
@@ -147,7 +149,8 @@ Ví dụ thật, rút gọn: người học `users.id = 1068`, `mode=hybrid`, `k
       {"kind": "score", "label": "Xếp hạng",
        "text": "Điểm Hybrid = 23.89; cao nhất trong các khóa bạn đủ điều kiện học → xếp #1.", "evidence": {/* … */}},
       {"kind": "career", "label": "Mục tiêu nghề",
-       "text": "Mục tiêu nghề “Data Scientists” (mô tả nghề O*NET): khá sát – … (hạng 220/4.110, cosine BGE-M3 0.70) …",
+       "text": "Mục tiêu nghề “Data Scientists” (mô tả nghề O*NET): khá sát – kỹ năng đạt được của khóa gần mục tiêu nghề của bạn; từ khóa chung: …",
+       // câu hồ sơ không chứa số; web vẽ thanh từ evidence.cosine (chế độ Lexical: evidence.bm25 / evidence.bm25_max)
        "evidence": {"profile_chunk": "career", "cosine": 0.705, "rank": 220, "n": 4110, "beat_percent": 94, "doc_chunk": "skills"}}
       /* field, interests, history, prereq, series … */
     ],

@@ -11,9 +11,11 @@ trong danh sách ứng viên (không có LLM phân xử).
        mã → quy ước dự án (QUY_TAC_NGANH) → bảng      mã → bảng tra notebook (mo_ta_nghe.json) → trùng
        tra notebook (nganh_cip.json) → trùng tên CIP   tên nghề → trùng đúng một chức danh thay thế
     3. Gợi ý theo chữ (tên / series / định nghĩa)  3. Gợi ý theo chữ (tên nghề, chức danh thay thế)
-    4. Gợi ý ngữ nghĩa bge-m3 top-6 (pgvector)     4. Gợi ý ngữ nghĩa bge-m3 top-12 = max(tên+mô tả, tên)
-    5. Người học chọn 1 mã 6 chữ số (mã Reserved /  5. Người học chọn 1 trong 1.016 nghề (23 nhóm SOC
+    4. Người học chọn 1 mã 6 chữ số (mã Reserved /  4. Người học chọn 1 trong 1.016 nghề (23 nhóm SOC
        đã dời / đã xóa ở bản 2020 không chọn được)     major chỉ để duyệt, không lưu riêng)
+
+Ô tìm chỉ gợi ý khi chữ gõ vào thật sự khớp (bước 2–3). Không còn gợi ý gần nghĩa bằng vector (bge-m3): gõ bừa thì danh
+sách trống, người học duyệt danh mục theo nhóm thay vì nhận các mục không liên quan.
 
 Mọi mã lưu vào hồ sơ đều là khóa ngoại tới bảng danh mục → không thể lưu mã ngoài danh mục. Chữ tự do chỉ được nhận
 khi khớp tất định đúng một mục (trùng tên / mã / chức danh / bảng tra). Văn bản hồ sơ luôn là tên chuẩn của mã (CHECK
@@ -21,24 +23,24 @@ ck_profile_field_coded / ck_profile_career_onet); giá trị không có mã khô
 """
 from __future__ import annotations
 
+import functools
+import json
 import logging
 import re
 import threading
 import unicodedata
 from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
 
-import numpy as np
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.errors import AppError
+from app.core.errors import AppError, NotFound
 from app.db import models as M
 
 log = logging.getLogger(__name__)
 
-TOPK_CIP = 6        # như bước gợi ý ngành của notebook gom nhóm
-TOPK_ONET = 12      # như notebook
 
 # ---------------------------------------------------------------- chuẩn hóa chữ (giữ nguyên notebook, cell 16)
 ABBR = {
@@ -140,26 +142,18 @@ SOC_MAJOR = {
     "55": "Military Specific Occupations",
 }
 
-# Văn bản đưa vào bge-m3 để gợi ý gần nghĩa (cùng mẫu "tên. Field of education: …" của notebook gom nhóm)
+# Văn bản mã hóa CIP của scripts/migrate_taxonomy.py (cùng mẫu "tên. Field of education: …" của notebook gom nhóm)
 def cip_doc(title: str, series: str, family: str, definition: str | None) -> str:
     return f"{title}. Field of education: {series}; {family}. {definition or ''}".strip()
-
-
-def field_query(text: str) -> str:
-    return f"Field of study / academic major: {text}"
-
-
-def career_query(text: str) -> str:
-    return f"Career goal / target job: {text}"
 
 
 MATCH_LABELS = {
     "rule": "Quy ước dự án", "exact_name": "Trùng tên CIP", "exact_title": "Trùng tên nghề O*NET",
     "alt_title": "Trùng chức danh thay thế", "dataset_map": "Bảng tra từ dữ liệu", "code": "Nhập đúng mã",
-    "lexical": "Khớp theo chữ", "semantic": "Gần nghĩa (bge-m3)",
+    "lexical": "Khớp theo chữ",
     "browse": "Chọn từ danh mục", "user_pick": "Người học chọn",
 }
-CLIENT_MATCH_HINTS = {"lexical", "semantic", "browse"}
+CLIENT_MATCH_HINTS = {"lexical", "browse"}
 
 _CODE_CIP = re.compile(r"^(\d{2})\.?(\d{4})$")
 _CODE_ONET = re.compile(r"^\d{2}-\d{4}(\.\d{2})?$")
@@ -221,9 +215,6 @@ class _Index:
         self.career_alias: dict[str, SimpleNamespace] = {}
         for a in _rows(db, A.kind, A.key, A.raw_example, A.cip_code, A.onet_code, A.method, A.needs_review):
             (self.field_alias if a.kind == "field" else self.career_alias)[a.key] = a
-        self.n_alt_vectors = db.scalar(select(func.count()).select_from(M.OnetAltTitle)
-                                       .where(M.OnetAltTitle.vector.is_not(None))) or 0
-        self.has_vectors = bool(db.scalar(select(func.count()).select_from(I).where(I.vector.is_not(None))))
 
     @property
     def ready(self) -> bool:
@@ -244,8 +235,8 @@ def index(db: Session) -> _Index:
                     raise AppError(503, "taxonomy_missing",
                                    "Chưa nạp danh mục CIP / O*NET. Chạy: python -m scripts.migrate_taxonomy apply")
                 _index = ix
-                log.info("Taxonomy: %d CIP, %d O*NET, %d chức danh thay thế, %d alias, vector=%s",
-                         len(ix.cip), len(ix.onet), len(ix.alt), len(ix.field_alias) + len(ix.career_alias), ix.has_vectors)
+                log.info("Taxonomy: %d CIP, %d O*NET, %d chức danh thay thế, %d alias",
+                         len(ix.cip), len(ix.onet), len(ix.alt), len(ix.field_alias) + len(ix.career_alias))
     return _index
 
 
@@ -256,6 +247,19 @@ def reset_index() -> None:
 
 
 # ---------------------------------------------------------------- mô tả 1 mã
+CURATED_FILE = Path(__file__).resolve().parents[2] / "data" / "taxonomy" / "curated_texts.json"
+
+
+@functools.lru_cache(maxsize=1)
+def curated_basis() -> dict[tuple[str, str], str]:
+    """(cip|onet, mã) → câu nói văn bản bổ sung lấy từ đâu (curated_texts.json, scripts/build_curated_taxonomy.py).
+    Popover định nghĩa hiện câu này để người dùng biết văn bản không còn là bản gốc NCES / O*NET."""
+    if not CURATED_FILE.exists():
+        return {}
+    d = json.loads(CURATED_FILE.read_text(encoding="utf-8"))
+    return {(kind, code): v.get("basis") or "" for kind in ("cip", "onet") for code, v in d.get(kind, {}).items()}
+
+
 def cip_out(ix: _Index, code: str | None, definition: bool = True) -> dict | None:
     r = ix.cip.get(code) if code else None
     if r is None:
@@ -273,6 +277,24 @@ def onet_out(ix: _Index, code: str | None) -> dict | None:
         return None
     return {"code": r.code, "title": r.title, "soc_major": r.soc_major, "soc_major_name": ix.majors.get(r.soc_major),
             "description": (r.description or "")[:300] or None}
+
+
+def cip_detail(db: Session, code: str) -> dict:
+    """Một mã CIP 2020 kèm định nghĩa đầy đủ – thẻ ngành học hiện khi rê chuột (Profile)."""
+    out = cip_out(index(db), code)
+    if out is None:
+        raise NotFound(f"mã CIP {code}")
+    return {**out, "definition_basis": curated_basis().get(("cip", code))}
+
+
+def onet_detail(db: Session, code: str) -> dict:
+    """Một nghề O*NET-SOC 2019 kèm mô tả ĐẦY ĐỦ (onet_out cắt 300 ký tự cho danh sách) – thẻ mục tiêu nghề khi rê chuột."""
+    ix = index(db)
+    out = onet_out(ix, code)
+    if out is None:
+        raise NotFound(f"nghề O*NET {code}")
+    return {**out, "description": ix.onet[code].description or None,
+            "description_basis": curated_basis().get(("onet", code))}
 
 
 def major_out(ix: _Index, code: str | None) -> dict | None:
@@ -347,17 +369,8 @@ def _lex_score(q_tokens: list[str], q_key: str, text_key: str) -> float:
     return 0.0
 
 
-def _encode(text: str) -> np.ndarray | None:
-    from app.services.ai_runtime import runtime
-    try:
-        return runtime.encode([text])[0].astype(np.float32)
-    except AppError as e:
-        log.warning("Bỏ qua gợi ý ngữ nghĩa: %s", e.message)
-        return None
-
-
 # ---------------------------------------------------------------- tìm ứng viên (API autocomplete)
-def search_fields(db: Session, q: str, k: int = 10, semantic: bool = True) -> dict:
+def search_fields(db: Session, q: str, k: int = 10) -> dict:
     ix = index(db)
     q = (q or "").strip()[:200]
     out: dict[str, dict] = {}
@@ -369,7 +382,7 @@ def search_fields(db: Session, q: str, k: int = 10, semantic: bool = True) -> di
                      "score": round(float(score), 3), "via": via, "needs_review": review}
 
     if not q:
-        return {"query": q, "items": [], "semantic_used": False}
+        return {"query": q, "items": []}
     m = resolve_field(ix, q)
     if m:
         add(m.cip_code, m.method, 1.0, m.via, m.needs_review)
@@ -381,20 +394,10 @@ def search_fields(db: Session, q: str, k: int = 10, semantic: bool = True) -> di
             lex.append((s, code))
     for s, c in sorted(lex, key=lambda x: (-x[0], x[1]))[:k]:
         add(c, "lexical", s)
-    used = False
-    if semantic and ix.has_vectors and len(q) >= 2:
-        v = _encode(field_query(q))
-        if v is not None:
-            used = True
-            dist = M.CipProgram.vector.cosine_distance(v)
-            rows = db.execute(select(M.CipProgram.code, (1 - dist).label("s"))
-                              .where(M.CipProgram.selectable.is_(True)).order_by(dist).limit(TOPK_CIP)).all()
-            for c, s in rows:
-                add(c, "semantic", s)
-    return {"query": q, "items": list(out.values())[: max(k, TOPK_CIP + 1)], "semantic_used": used}
+    return {"query": q, "items": list(out.values())[:k]}
 
 
-def search_careers(db: Session, q: str, k: int = 12, semantic: bool = True) -> dict:
+def search_careers(db: Session, q: str, k: int = 12) -> dict:
     ix = index(db)
     q = (q or "").strip()[:200]
     out: dict[str, dict] = {}
@@ -406,7 +409,7 @@ def search_careers(db: Session, q: str, k: int = 12, semantic: bool = True) -> d
                      "score": round(float(score), 3), "via": via, "needs_review": review}
 
     if not q:
-        return {"query": q, "items": [], "semantic_used": False}
+        return {"query": q, "items": []}
     m = resolve_career(ix, q)
     if m:
         add(m.onet_code, m.method, 1.0, m.via, m.needs_review)
@@ -423,25 +426,7 @@ def search_careers(db: Session, q: str, k: int = 12, semantic: bool = True) -> d
                 best[c] = (s, title)
     for c, (s, via) in sorted(best.items(), key=lambda x: (-x[1][0], ix.onet[x[0]].title))[:k]:
         add(c, "lexical", s, via)
-    used = False
-    if semantic and ix.has_vectors and len(q) >= 2:
-        v = _encode(career_query(q))
-        if v is not None:
-            used = True
-            sim = func.greatest(1 - M.OnetOccupation.vector_doc.cosine_distance(v),
-                                1 - M.OnetOccupation.vector_title.cosine_distance(v)).label("s")
-            rows = list(db.execute(select(M.OnetOccupation.code, sim).order_by(sim.desc()).limit(TOPK_ONET)).all())
-            if ix.n_alt_vectors:   # (c) chức danh thay thế gần nhất – chỉ khi đã mã hóa (--alt-vectors)
-                hv = M.OnetAltTitle.vector.cosine_distance(v.astype(np.float16))
-                near = db.execute(select(M.OnetAltTitle.onet_code, (1 - hv).label("s"))
-                                  .order_by(hv).limit(200)).all()
-                agg: dict[str, float] = {c: float(s) for c, s in rows}
-                for c, s in near:
-                    agg[c] = max(agg.get(c, -1.0), float(s))
-                rows = sorted(agg.items(), key=lambda x: -x[1])[:TOPK_ONET]
-            for c, s in rows:
-                add(c, "semantic", s)
-    return {"query": q, "items": list(out.values())[: max(k, TOPK_ONET + 1)], "semantic_used": used}
+    return {"query": q, "items": list(out.values())[:k]}
 
 
 def list_cip(db: Session, family: str | None = None) -> list[dict]:

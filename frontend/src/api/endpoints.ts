@@ -24,9 +24,11 @@ export const api = {
   cipFamilies: () => get<CipFamily[]>('/api/meta/taxonomy/cip/families'),
   cipByFamily: (family: string) => get<CipProgram[]>('/api/meta/taxonomy/cip', { family }),
   cipSearch: (q: string) => get<CipSearch>('/api/meta/taxonomy/cip/search', { q }),
+  cipOne: (code: string) => get<CipProgram>(`/api/meta/taxonomy/cip/${code}`),
   socMajors: () => get<SocMajor[]>('/api/meta/taxonomy/soc-majors'),
   onetByMajor: (major: string) => get<OnetOccupation[]>('/api/meta/taxonomy/onet', { major }),
   onetSearch: (q: string) => get<OnetSearch>('/api/meta/taxonomy/onet/search', { q }),
+  onetOne: (code: string) => get<OnetOccupation>(`/api/meta/taxonomy/onet/${code}`),
 
   // courses
   courses: (params: Record<string, string | number | undefined>) => get<Paged<CourseCard>>('/api/courses', params),

@@ -147,7 +147,7 @@ Trạng thái mô hình **không độc lập** với dữ liệu nghiệp vụ:
 
 | Kiểu | Dùng cho | Ghi chú |
 |---|---|---|
-| `vector` | Vector BGE-M3 1.024 chiều của chunk khóa học, chunk hồ sơ, ngành CIP, nghề O\*NET | Toán tử `<=>` (khoảng cách cosine) cho phép tìm ngành / nghề gần nghĩa ngay bằng SQL |
+| `vector` | Vector BGE-M3 1.024 chiều của chunk khóa học, chunk hồ sơ, ngành CIP, nghề O\*NET | Lưu vector đã mã hóa; engine nạp vào RAM và tính cosine bằng NumPy. Ô tìm ngành / nghề không dùng vector (chỉ khớp chữ từ 26/12/2026) |
 | `sparsevec` | Trọng số BM25 của chunk trên từ điển 210.215 chiều | Chỉ lưu các phần tử khác 0, nên một vector có hàng trăm nghìn chiều vẫn gọn; toán tử `<#>` cho tích vô hướng |
 | `halfvec` | Vector tùy chọn của 58.575 chức danh nghề | Số thực 16 bit, giảm một nửa dung lượng |
 
@@ -174,7 +174,7 @@ Chi tiết lược đồ: [DATABASE.md](DATABASE.md).
 
 | Thành phần | Phiên bản | Dùng để |
 |---|---|---|
-| BAAI/bge-m3 | – | Mã hóa văn bản thành vector 1.024 chiều (CLS, chuẩn hóa L2, tối đa 2.048 token, không tiền tố). Dùng cho chunk khóa học, chunk hồ sơ và tra cứu ngành / nghề gần nghĩa |
+| BAAI/bge-m3 | – | Mã hóa văn bản thành vector 1.024 chiều (CLS, chuẩn hóa L2, tối đa 2.048 token, không tiền tố). Dùng cho chunk khóa học và chunk hồ sơ |
 | sentence-transformers | 6.3.0 | Nạp và chạy BGE-M3 |
 | transformers | 5.23.0 | Thư viện nền của sentence-transformers |
 | PyTorch (CPU) | 2.15.0 | Suy luận BGE-M3. Cài từ `https://download.pytorch.org/whl/cpu` |

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { AlertCircle, Check, RefreshCw, Sparkles } from 'lucide-react'
@@ -14,6 +14,12 @@ const MODE_INFO: Record<RecMode, string> = {
   semantic: 'Ngữ nghĩa: BGE-M3 trên cùng 6 chunk – 36 ô + 18 ô hồ sơ, ghép bằng XGBoost LambdaMART.',
 }
 const MODES: RecMode[] = ['hybrid', 'markov', 'lexical', 'semantic']
+/** Chế độ có dữ liệu để chạy: chưa có lịch sử học → ẩn Markov; chưa có cả hồ sơ lẫn lịch sử → ẩn luôn BM25 và BGE-M3
+ *  (mọi điểm cá nhân bằng 0, chỉ còn thứ tự theo số lượt học của Hybrid). Chưa biết (đang tải) → hiện đủ. */
+function availableModes(info?: { n_history: number; has_profile: boolean }): RecMode[] {
+  if (!info) return MODES
+  return MODES.filter((m) => m === 'hybrid' || (m === 'markov' ? info.n_history > 0 : info.n_history > 0 || info.has_profile))
+}
 /** Số khóa gợi ý cố định: luôn Top-10. */
 const K = 10
 
@@ -22,6 +28,10 @@ export default function Recommendations() {
   const q = useQuery({ queryKey: ['recs', K, mode], queryFn: () => api.recommendations(K, mode as RecMode),
     enabled: mode !== 'compare', placeholderData: keepPreviousData })
   const d = mode === 'compare' ? undefined : q.data
+  // n_history / has_profile lấy từ danh sách Hybrid (cùng cache với tab Hybrid) để biết chế độ nào có dữ liệu
+  const info = useQuery({ queryKey: ['recs', K, 'hybrid'], queryFn: () => api.recommendations(K, 'hybrid'), placeholderData: keepPreviousData })
+  const modes = availableModes(info.data)
+  useEffect(() => { if (mode !== 'compare' && !modes.includes(mode)) setMode('hybrid') }, [mode, modes])
 
   return (
     <div>
@@ -34,16 +44,16 @@ export default function Recommendations() {
 
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <Tabs value={mode} onChange={(v) => setMode(v as RecMode | 'compare')}
-          items={[...MODES.map((m) => ({ value: m, label: MODE_LABEL[m] })),
+          items={[...modes.map((m) => ({ value: m, label: MODE_LABEL[m] })),
             { value: 'compare', label: 'Compare' }]} />
       </div>
 
-      {mode === 'compare' ? <CompareView k={K} /> : <>
-        {d && (d.cold_start || !d.has_profile) && (
+      {mode === 'compare' ? <CompareView k={K} modes={modes} /> : <>
+        {d && !d.has_profile && (
           <div className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-amber-200/70 bg-amber-50/60 px-4 py-3 text-[13px] text-amber-900">
             <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
             <span className="flex-1">
-              {d.cold_start ? 'Cold start' : 'Chưa có hồ sơ — thêm ngành / mục tiêu nghề để có tín hiệu hồ sơ.'}
+              No profile yet — add a field of study or career goal to get profile-based recommendations.
             </span>
             <Link to="/profile" className="font-medium text-amber-900 underline-offset-2 hover:underline">Update profile</Link>
           </div>
@@ -61,7 +71,7 @@ export default function Recommendations() {
 }
 
 /** Tab Compare: các chế độ cạnh nhau cho cùng người học + bảng công thức λ (cùng phép tính với danh sách Hybrid). */
-function CompareView({ k }: { k: number }) {
+function CompareView({ k, modes }: { k: number; modes: RecMode[] }) {
   const q = useQuery({ queryKey: ['recs-compare', k], queryFn: () => api.compareModes(Math.min(k, 20)) })
   if (q.isLoading) return <div className="grid gap-4 lg:grid-cols-4">{[1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-96" />)}</div>
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />
@@ -69,8 +79,8 @@ function CompareView({ k }: { k: number }) {
   const hyb = new Set(d.lists.hybrid.map((x) => x.course.id))
   return (
     <div className="space-y-6">
-    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-      {MODES.map((m) => (
+    <div className={clsx('grid gap-4', { 1: 'max-w-md', 2: 'md:grid-cols-2', 3: 'md:grid-cols-3', 4: 'md:grid-cols-2 xl:grid-cols-4' }[modes.length])}>
+      {modes.map((m) => (
         <Card key={m} className="min-w-0">
           <CardHeader title={MODE_LABEL[m]} meta={m === 'hybrid' ? `Top-${d.k}` : `${d.overlap_with_hybrid[m] ?? 0}/${d.k} Hybrid`} info={MODE_INFO[m]} />
           <ol className="divide-y divide-slate-100">
@@ -95,7 +105,7 @@ function CompareView({ k }: { k: number }) {
         </Card>
       ))}
     </div>
-    <BlendTable d={d} />
+    <BlendTable d={d} comps={FORMULA_COMPS.filter((c) => modes.includes(c as RecMode))} />
     </div>
   )
 }
@@ -113,7 +123,7 @@ const shortName = (c: ComponentKey) => COMP_SHORT[c].replace(/ \(.*\)/, '')
  * cùng số chữ số thập phân; di chuột vào dòng để xem đúng câu "Xếp hạng" của panel Why.
  * Màu luôn theo thành phần (Markov / BGE-M3 / BM25); dấu của z thể hiện bằng hướng thanh quanh vạch 0.
  */
-function BlendTable({ d }: { d: CompareResponse }) {
+function BlendTable({ d, comps }: { d: CompareResponse; comps: ComponentKey[] }) {
   const pop = d.popularity_only
   const rows = d.ranking
   // Thang chung cho thanh điểm: điểm lớn nhất trong bảng (tài khoản trống: số lượt học lớn nhất).
@@ -124,7 +134,7 @@ function BlendTable({ d }: { d: CompareResponse }) {
         <h2 className="text-[15px] font-semibold text-slate-900">λ formula · z-score blend</h2>
         {!pop && d.formula && <WeightSplit d={d} />}
       </div>
-      {pop && <p className="border-b border-slate-100 bg-amber-50/60 px-5 py-2.5 text-[13px] text-amber-800">Chưa có hồ sơ và lịch sử học: điểm cá nhân của mọi khóa bằng 0, thứ tự theo số lượt học.</p>}
+      {pop && <p className="border-b border-slate-100 bg-amber-50/60 px-5 py-2.5 text-[13px] text-amber-800">No profile or learning history yet: every course has a personal score of 0, so courses are ordered by number of learners.</p>}
       <div className="max-h-[640px] overflow-auto">
         <table className="w-full min-w-[900px] border-separate border-spacing-0 text-[13px]">
           <thead className="sticky top-0 z-10 bg-white/95 backdrop-blur">
@@ -132,7 +142,7 @@ function BlendTable({ d }: { d: CompareResponse }) {
               <th className={clsx(th, 'w-[92px] pl-5 text-left')}>Rank</th>
               <th className={clsx(th, 'w-[60px] text-right')} title="Vị trí theo điểm trong mọi khóa chưa học (trước khi loại khóa không đủ điều kiện)">Order</th>
               <th className={clsx(th, 'text-left')}>Course</th>
-              {FORMULA_COMPS.map((c) => (
+              {comps.map((c) => (
                 <th key={c} className={clsx(th, 'w-[150px] text-right')} title={`z (${COMP_SHORT[c]}) – trọng số ${W_LABEL[c]}`}>
                   <span className="inline-flex items-center gap-1.5 normal-case tracking-normal text-slate-600"><CompDot c={c} />{COMP_SHORT[c]}</span>
                 </th>
@@ -160,7 +170,7 @@ function BlendTable({ d }: { d: CompareResponse }) {
                   <td className="max-w-[320px] px-3 py-2.5">
                     <Link to={`/courses/${r.id}`} className={clsx('block truncate hover:text-brand-700', sel ? 'font-medium text-slate-800' : 'text-slate-400 line-through decoration-slate-300')}>{r.title}</Link>
                   </td>
-                  {FORMULA_COMPS.map((c) => <td key={c} className="px-3 py-2.5 text-right"><ZCell z={r.z[c] ?? 0} w={d.weights[c]} muted={!sel} /></td>)}
+                  {comps.map((c) => <td key={c} className="px-3 py-2.5 text-right"><ZCell z={r.z[c] ?? 0} w={d.weights[c]} muted={!sel} /></td>)}
                   <td className="py-2.5 pl-3 pr-5"><ScoreCell r={r} pop={pop} top={top} muted={!sel} strong={first} /></td>
                 </tr>
               )

@@ -116,7 +116,7 @@ Ngoài mô hình lai (chế độ mặc định), ứng dụng còn cho xem riê
 | Trang             | Chức năng                                                                                                       |
 | ----------------- | --------------------------------------------------------------------------------------------------------------- |
 | Trang chủ         | Giới thiệu hệ thống, duyệt theo lĩnh vực, đăng ký / đăng nhập / dùng tài khoản demo                             |
-| Courses           | Tìm kiếm, lọc (lĩnh vực, lĩnh vực con, cấp độ, chuỗi, kỹ năng), sắp xếp 4.114 khóa học                          |
+| Courses           | Tìm kiếm, lọc theo phân cấp lĩnh vực › lĩnh vực con › chuyên ngành, cấp độ, kỹ năng; sắp xếp 278 khóa học       |
 | Chi tiết khóa học | Thông tin đầy đủ, đề cương, yêu cầu đầu vào, chuỗi khóa học; đánh dấu _Completed_                               |
 | User Profile      | Khai báo ngành (CIP 2020), mục tiêu nghề (O\*NET-SOC), sở thích; xem Knowledge & Skills tích lũy                |
 | Learning History  | Danh sách khóa đã học                                                                                           |
@@ -488,7 +488,7 @@ Nút _Why this course_ mở danh sách **bằng chứng của hệ thống** (Sy
 | Dòng                 | Khi nào xuất hiện                    | Nội dung                                                                                                                                       |
 | -------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Xếp hạng**         | Luôn có, đứng đầu                    | Điểm của chế độ (vd. "Điểm Hybrid = 1.09") và vị trí so với khóa liền trên; phân rã trọng số × z xem ở tab Compare                              |
-| Ngành học            | Đã khai báo ngành                    | Mức gần giữa định nghĩa ngành và nội dung khóa: % khóa chưa học bị vượt, hạng, cosine BGE-M3, từ khóa BM25 chung                               |
+| Ngành học            | Đã khai báo ngành                    | Mức gần giữa định nghĩa ngành và nội dung khóa bằng chữ (rất sát / khá sát …), từ khóa BM25 chung; thanh bên dưới ghi cosine BGE-M3           |
 | Mục tiêu nghề        | Đã khai báo mục tiêu nghề            | Như trên, với mô tả nghề O\*NET                                                                                                                |
 | Sở thích             | Đã khai báo sở thích                 | Như trên, kèm chủ đề của khóa trùng với sở thích                                                                                                |
 | Khóa đã học          | Có lịch sử học                       | Khóa đã học gần nhất về nội dung (cosine, kỹ năng chung); nếu có, thêm câu Markov: số lượt học tiếp từ một khóa đã học sang khóa này           |
@@ -506,8 +506,8 @@ Phân rã điểm (xem ở bảng z của tab Compare) là 0,392 × 55,87 (z_Mar
 (z_BM25) = 21,92 + 0,69 + 1,69 = 24,30. Markov đóng góp phần lớn vì 181/741 lượt học tiếp sau một khóa người học đã học
 chọn khóa này. Các dòng tiếp theo là bằng chứng cụ thể:
 
-- Kỹ năng đạt được của khóa gần ngành _Computer Science_ hơn 99% số khóa chưa học (hạng 22/4.102, cosine 0,73).
-- Gần mục tiêu nghề _Software Developers_ hơn 98% và gần sở thích hơn 96% số khóa chưa học.
+- Kỹ năng đạt được của khóa "rất sát" ngành _Computer Science_ (thanh cosine BGE-M3 0,73).
+- Khóa cũng "rất sát" mục tiêu nghề _Software Developers_ và sở thích của người học.
 - Khóa có nội dung gần với _Introduction to the Internet of Things and Embedded Systems_ mà người học đã học (cosine 0,72).
 - Sau _Introduction to the Internet of Things and Embedded Systems_, 181 / 741 lượt học tiếp (24%) chọn khóa này.
 - Khóa yêu cầu 10 kỹ năng đầu vào, người học đã đáp ứng đủ 10/10.

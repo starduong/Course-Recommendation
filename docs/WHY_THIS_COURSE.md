@@ -53,8 +53,8 @@ Mỗi dòng của danh sách gồm:
 |---|---|
 | Biểu tượng | Loại câu: 🏆 Xếp hạng · 📈 Phổ biến · 🎓 Ngành học · 💼 Mục tiêu nghề · ♥ Sở thích · 🕘 Khóa đã học · ☑ Kỹ năng tiên quyết · ▤ Chuỗi khóa học |
 | Màu nền biểu tượng | Chỉ dòng *Kỹ năng tiên quyết* và *Chuỗi khóa học* có trạng thái: **xanh** = đã đáp ứng, **vàng** = chưa. Các dòng khác nền trắng. |
-| Nhãn đậm + một câu | Câu tiếng Việt do engine sinh ra, chứa số liệu thật |
-| Thanh mức *(chỉ các dòng hồ sơ)* | Thanh xanh dài bằng **% khóa chưa học mà khóa này vượt** về cosine, kèm chữ "hơn X% khóa chưa học · hạng r/N". Thanh càng đầy, khóa càng gần hồ sơ so với phần còn lại của catalog. |
+| Nhãn đậm + một câu | Câu tiếng Việt do engine sinh ra. Từ 26/12/2026, **câu hồ sơ không chứa số**: chỉ ghi mức bằng chữ (mục 5.3) và từ khóa chung |
+| Thanh *(chỉ các dòng hồ sơ)* | Chế độ Hybrid / Semantic: thanh xanh dài bằng **cosine BGE-M3** trên thang 0–1, kèm chữ "cosine BGE-M3 0.54". Chế độ Lexical: thanh = điểm BM25 của khóa ÷ điểm của khóa khớp từ khóa nhất, kèm chữ "điểm BM25 53.09". |
 
 Ngoài panel, thẻ gợi ý vẫn giữ:
 
@@ -155,8 +155,8 @@ dùng. Khóa đã học có tổng lớn nhất được nêu, kèm các từ kh
 | Chế độ | Khóa | Câu (rút gọn) |
 |---|---|---|
 | Markov | #1 Applied Data Science Capstone | Xếp hạng: Điểm Markov = 49.96 … · Khóa đã học: Sau "Databases and SQL for Data Science with Python", 39/1.043 lượt học tiếp (3.7%) … · Tiên quyết 6/6 |
-| Lexical | #1 IBM Data Analyst Capstone Project | Mục tiêu nghề: rất sát – nội dung chương trình của khóa khớp từ khóa với mục tiêu nghề của bạn hơn 99% số khóa chưa học (hạng 11/4.105, điểm BM25 53.09); từ khóa chung: data, analytics, visualization software, analyze · Khóa đã học: "Data Visualization with Python": chung từ khóa với khóa này (điểm BM25 114.52; …) |
-| Semantic | #1 SQL: A Practical Introduction for Querying Databases | Mục tiêu nghề: khá sát – mục tiêu học tập của khóa gần mục tiêu nghề của bạn hơn 86% số khóa chưa học (hạng 558/4.105, cosine BGE-M3 0.67) · Khóa đã học: "Databases and SQL for Data Science with Python": nội dung gần với khóa này (cosine 0.90) … |
+| Lexical | #1 IBM Data Analyst Capstone Project | Mục tiêu nghề: rất sát – nội dung chương trình của khóa khớp từ khóa với mục tiêu nghề của bạn; từ khóa chung: data, analytics, visualization software, analyze · Khóa đã học: "Data Visualization with Python": chung từ khóa với khóa này (điểm BM25 114.52; …) |
+| Semantic | #1 SQL: A Practical Introduction for Querying Databases | Mục tiêu nghề: khá sát – mục tiêu học tập của khóa gần mục tiêu nghề của bạn (thanh: cosine BGE-M3 0.67) · Khóa đã học: "Databases and SQL for Data Science with Python": nội dung gần với khóa này (cosine 0.90) … |
 
 ## 4. Nguyên liệu chung
 
@@ -240,13 +240,14 @@ hoặc bị admin ẩn. Đây là mẫu số N của "hơn X%" và "hạng r/N" 
 
 Hàm `_why_profile(h, i)`, với `h ∈ {field, career, interests}`. Mẫu câu:
 
-> **Ngành học**: Ngành học "Data Science, General": khá sát – kỹ năng đạt được của khóa gần ngành của bạn hơn 94% số
-> khóa chưa học (hạng 220/4.110, cosine BGE-M3 0.70); từ khóa chung: analytics, mathematics, data, analysis.
+> **Ngành học**: Ngành học "Data Science, General": khá sát – kỹ năng đạt được của khóa gần ngành của bạn; từ khóa chung:
+> analytics, mathematics, data, analysis.
 >
-> ▬▬▬▬▬▬▬▬▬▭ hơn **94%** khóa chưa học · hạng 220/4.110
+> ▬▬▬▬▬▬▬▭▭▭ cosine BGE-M3 **0.70**
 
-Từ ngày 13/12/2026, câu không còn ghi "top 6%". Cách ghi đó khó hiểu và khó trình bày. Câu nay ghi **"hơn X% số khóa
-chưa học"** kèm **hạng r/N**, và web vẽ thêm một thanh mức (mục 1).
+Từ ngày 26/12/2026, **câu không chứa số**. "Hơn X% số khóa chưa học (hạng r/N)" vẫn được tính (mục 5.2) và vẫn quyết định
+mức chữ "khá sát" (mục 5.3), nhưng chỉ nằm trong `evidence` của API, không in ra câu. Con số hiển thị là **cosine BGE-M3**,
+nằm trên thanh dưới câu: thanh dài bằng cosine trên thang 0–1.
 
 Câu gồm 5 phần (riêng Sở thích có thêm phần 0):
 
@@ -254,8 +255,8 @@ Câu gồm 5 phần (riêng Sở thích có thêm phần 0):
 |---|---|---|
 | (0) Chủ đề trùng *(chỉ Sở thích)* | trùng chủ đề của khóa (Data Analysis) | mục 5.5 |
 | (1) Chunk khóa gần nhất | "kỹ năng đạt được của khóa" | mục 5.1 |
-| (2) Cosine | "cosine BGE-M3 0.70" | mục 5.1 |
-| (3) Vượt bao nhiêu % khóa, hạng và mẫu số | "hơn 94% số khóa chưa học (hạng 220/4.110)" | mục 5.2 |
+| (2) Cosine *(trên thanh, không trong câu)* | "cosine BGE-M3 0.70" | mục 5.1 |
+| (3) Vượt bao nhiêu % khóa, hạng *(chỉ trong evidence)* | `beat_percent` 94, `rank` 220, `n` 4.110 | mục 5.2 |
 | (4) Mức liên quan bằng chữ | "khá sát" | mục 5.3 |
 | (5) Từ khóa chung | "analytics, mathematics, data, analysis" | mục 5.4 |
 
@@ -313,7 +314,7 @@ Cách đọc từng phần:
   thành "hơn 94%".
 - Mọi khóa được so bằng cùng một đại lượng `best_h` (cosine chunk gần nhất), nên công bằng giữa khóa nhiều chunk và khóa
   ít chunk.
-- **Thanh mức** trên web dài đúng X% (thanh đầy = khóa gần hồ sơ nhất catalog).
+- X% và hạng không in ra câu (từ 26/12/2026); chúng chỉ dùng để chọn mức chữ (mục 5.3) và có trong `evidence`.
 
 **Ví dụ 1: có lịch sử học, N = 4.110.** Ngành "Data Science, General" × *Excel Skills for Business: Advanced*:
 
@@ -321,7 +322,7 @@ Cách đọc từng phần:
 best(i) = 0,7028       N = 4.110
 cao  = 219  →  hạng r = 220
 thấp = 4.110 − 1 − 219 = 3.890   →   100 · 3.890 / 4.109 = 94,67  →  ⌊94,67⌋ = 94
-→ "gần ngành của bạn hơn 94% số khóa chưa học (hạng 220/4.110, cosine BGE-M3 0.70)"
+→ mức "khá sát" (94 < 95); thanh: cosine BGE-M3 0.70
 ```
 
 **Ví dụ 2: chưa có lịch sử, N = 4.114.** Sở thích "Data Analysis, Business Essentials, Math and Logic" × *Math behind
@@ -335,7 +336,7 @@ Moneyball*. Khóa này có 4 chunk; `learn` và `prereq` thiếu nên bị bỏ 
 best(i) = 0,6740       N = 4.114
 cao  = 163  →  hạng 164
 thấp = 4.114 − 1 − 163 = 3.950   →   100 · 3.950 / 4.113 = 96,04  →  96
-→ "gần sở thích của bạn hơn 96% số khóa chưa học (hạng 164/4.114, cosine BGE-M3 0.67)"
+→ mức "rất sát" (96 ≥ 95); thanh: cosine BGE-M3 0.67
 ```
 
 **Quan hệ với cách ghi "top %" cũ:** "top 6%" trước đây chính là ⌈100 · cao / N⌉. Hai cách ghi cùng một thông tin
@@ -614,9 +615,9 @@ Người học `users.id = 1068` (dataset):
 | | Câu | Nguồn số liệu |
 |---|---|---|
 | 🏆 | Điểm Hybrid = 23.89; cao nhất trong các khóa bạn đủ điều kiện học → xếp #1. | 11.1–11.2 |
-| 🎓 | Ngành học "Data Science, General": khá sát – kỹ năng đạt được của khóa gần ngành của bạn hơn 94% số khóa chưa học (hạng 220/4.110, cosine BGE-M3 0.70); từ khóa chung: analytics, mathematics, data, analysis. | 5.1: best 0,7028 ở `skills`; 5.2: cao = 219, thấp = 3.890; 5.4 |
-| 💼 | Mục tiêu nghề "Data Scientists" (mô tả nghề O*NET): khá sát – kỹ năng đạt được của khóa gần mục tiêu nghề của bạn hơn 94% số khóa chưa học (hạng 220/4.110, cosine BGE-M3 0.70); từ khóa chung: analytics, visualization software, processing, data. | best 0,7046 |
-| ♥ | Sở thích "Data Analysis, Business Essentials, Math and Logic": trùng chủ đề của khóa (Business Essentials, Data Analysis); rất sát – kỹ năng đạt được của khóa gần sở thích của bạn hơn 97% số khóa chưa học (hạng 106/4.110, cosine BGE-M3 0.68); từ khóa chung: business, data analysis, essentials, logic. | best 0,6840; cao = 105 |
+| 🎓 | Ngành học "Data Science, General": khá sát – kỹ năng đạt được của khóa gần ngành của bạn; từ khóa chung: analytics, mathematics, data, analysis. | 5.1: best 0,7028 ở `skills`; 5.2: cao = 219, thấp = 3.890; 5.4 |
+| 💼 | Mục tiêu nghề "Data Scientists" (mô tả nghề O*NET): khá sát – kỹ năng đạt được của khóa gần mục tiêu nghề của bạn; từ khóa chung: analytics, visualization software, processing, data. | best 0,7046 |
+| ♥ | Sở thích "Data Analysis, Business Essentials, Math and Logic": trùng chủ đề của khóa (Business Essentials, Data Analysis); rất sát – kỹ năng đạt được của khóa gần sở thích của bạn; từ khóa chung: business, data analysis, essentials, logic. | best 0,6840; cao = 105 |
 | 🕘 | Bạn đã học "Excel Skills for Business: Intermediate II": nội dung gần với khóa này (cosine 0.89); cùng kỹ năng: Microsoft Excel, Spreadsheet Software, Excel Formulas, Excel Macros. | 6.1 |
 | 🕘 | Sau "Excel Skills for Business: Intermediate II", 424/932 lượt học tiếp (45%) trên hệ thống đã chọn khóa này. | 6.2 |
 | ☑ ✅ | Khóa yêu cầu 14 kỹ năng đầu vào (…) – bạn đã đáp ứng đủ 14/14 (theo kỹ năng của các khóa bạn đã học). | 7: 44 kỹ năng đã có ⊇ 14 yêu cầu |
@@ -783,7 +784,7 @@ câu bổ sung cho nhau:
 {
   "kind": "field",
   "label": "Ngành học",
-  "text": "Ngành học “Data Science, General”: khá sát với …",
+  "text": "Ngành học “Data Science, General” (định nghĩa CIP): khá sát với …",
   "evidence": { "profile_chunk": "field", "name": "Data Science, General",
                 "cosine": 0.703, "rank": 220, "n": 4110, "beat_percent": 94, "doc_chunk": "skills",
                 "terms": ["analytics", "mathematics", "data", "analysis"] }
@@ -834,8 +835,8 @@ Các số trong mục 5, 6 và 10 được in lại từ engine đang phục v�
 
 ## 15. Hạn chế đã biết
 
-- **Cosine tuyệt đối khó đọc.** Cosine BGE-M3 dồn trong khoảng 0,37–0,76, nên mức chữ dựa vào "hơn X%". X% và hạng là
-  vị trí **tương đối trong catalog hiện tại**: thêm hoặc bớt khóa thì X% đổi dù cosine không đổi.
+- **Cosine tuyệt đối khó đọc.** Cosine BGE-M3 dồn trong khoảng 0,37–0,76, nên thanh cosine hiếm khi đầy hoặc rỗng; mức
+  chữ vì vậy dựa vào "hơn X%" (không in ra). X% và hạng là vị trí **tương đối trong catalog hiện tại**: thêm hoặc bớt khóa thì X% đổi dù cosine không đổi.
 - **Bỏ khóa thay thế, MMR và ưu tiên cấp độ (13/12/2026)** để hạng hiển thị luôn trùng thứ tự điểm. Hệ quả: danh sách
   có thể lặp chủ đề (vd. nhiều khóa Excel liền nhau) và có thể có khóa Advanced trước khóa Beginner. Các chỉ số
   nDCG/HR báo cáo không đổi vì được đo trên thứ tự điểm, trước bước lọc.

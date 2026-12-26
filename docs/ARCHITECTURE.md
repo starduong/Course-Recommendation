@@ -112,7 +112,7 @@ flowchart LR
 | `course_service` | Danh sách khóa (lọc, sắp xếp, phân trang), bộ lọc, chi tiết khóa, tùy chọn cho form hồ sơ |
 | `recommendation_service` | Gọi engine, ghép thẻ khóa học, lưu lần gợi ý, tab Compare |
 | `hybrid_service` | Nạp mô hình lai từ DB + artifacts, đếm Markov / độ phổ biến từ DB, đồng bộ chunk và vector hồ sơ |
-| `ai_runtime` | Bộ mã hóa BGE-M3 cho tra cứu ngành / nghề gần nghĩa |
+| `ai_runtime` | Bộ mã hóa BGE-M3 cho `migrate_taxonomy` và health check (ô tìm ngành / nghề chỉ khớp chữ từ 26/12/2026) |
 | `dashboard_service` | Số liệu tổng hợp cho `GET /api/me/dashboard` |
 | `admin_service` | Quản lý người dùng, ẩn / hiện khóa học, nhật ký gợi ý |
 | `manual_test_service` | Kịch bản kiểm thử thủ công "gợi ý lại khóa cuối" ([TESTING.md](TESTING.md)) |

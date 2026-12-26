@@ -4,6 +4,7 @@ Chạy: pytest -q  (yêu cầu SQL Server đang chạy, đã chạy init_db + im
 """
 from __future__ import annotations
 
+import re
 import uuid
 
 import pytest
@@ -129,6 +130,62 @@ def test_dataset_user_hybrid_and_compare(client):
     assert client.get("/api/recommendations/insights?k=5", headers=h).status_code == 404
 
 
+@pytest.mark.parametrize("pos, rank_drop1", [(0, 1), (1, 1), (2, 2)])
+def test_demo_accounts_recover_dropped_courses(client, pos, rank_drop1):
+    """Kịch bản DEMO.md Phần 2 trên 3 tài khoản demo (đúng thao tác trên web, Markov dựng lại sau mỗi lần đổi):
+    - Not Learned khóa cuối → khóa đó quay lại hạng ghi trong DEMO (#1, #1, #2);
+    - Not Learned thêm khóa liền trước (2 khóa liền kề) → khóa gần khóa còn lại nhất nằm trong top 3.
+    Luôn khôi phục (Mark completed giữ ngày gốc) để không đổi dữ liệu demo."""
+    acc = client.get("/api/auth/demo-accounts").json()["accounts"][pos]
+    t = client.post("/api/auth/demo-login", json={"user_id": acc["user_id"]}).json()["access_token"]
+    h = {"Authorization": f"Bearer {t}"}
+    hist = [m for m in client.get("/api/me/courses?status=completed", headers=h).json()]
+    last, prev = hist[0]["course"]["id"], hist[1]["course"]["id"]     # mới nhất trước (ngày, rồi id)
+    rank = lambda r, cid: next((it["rank"] for it in r["items"] if it["course"]["id"] == cid), None)
+    try:
+        assert client.patch(f"/api/me/courses/{last}", headers=h, json={"status": "not_learned"}).status_code == 200
+        r1 = client.get("/api/recommendations?k=10", headers=h).json()
+        assert rank(r1, last) == rank_drop1
+        assert client.patch(f"/api/me/courses/{prev}", headers=h, json={"status": "not_learned"}).status_code == 200
+        r2 = client.get("/api/recommendations?k=10", headers=h).json()
+        assert r2["n_history"] == r1["n_history"] - 1
+        assert rank(r2, prev) is not None and rank(r2, prev) <= 3
+    finally:
+        for cid in (prev, last):
+            client.patch(f"/api/me/courses/{cid}", headers=h, json={"status": "completed"})
+    after = client.get("/api/me/courses?status=completed", headers=h).json()
+    assert [(m["course"]["id"], m["date"]) for m in after] == [(m["course"]["id"], m["date"]) for m in hist]
+
+
+def test_demo_ux_learner_follows_series_order(client):
+    """DEMO.md §2.2: người học 2 đã học khóa 1 → 5 chuỗi Google UX Design theo đúng thứ tự ngày, chưa học khóa 6, 7.
+    #1 phải là khóa 6; học khóa 6 (nút Completed, bản ghi web ngày hôm nay) → #1 là khóa 7 (khóa 7 không xuất hiện trước
+    đó vì luật chuỗi); xóa bản ghi web của khóa 6 → lịch sử và #1 trở lại như cũ."""
+    acc = next(a for a in client.get("/api/auth/demo-accounts").json()["accounts"]
+               if a["email"] == "learner217905611@dataset.local")
+    t = client.post("/api/auth/demo-login", json={"user_id": acc["user_id"]}).json()["access_token"]
+    h = {"Authorization": f"Bearer {t}"}
+    hist = client.get("/api/me/courses?status=completed", headers=h).json()[::-1]     # cũ nhất trước
+    assert [(m["course"]["series"], m["course"]["series_order"]) for m in hist] == [("Google UX Design", i) for i in range(1, 6)]
+    assert all(a["date"] < b["date"] for a, b in zip(hist, hist[1:]))                 # ngày tăng dần, không trùng
+    recs = lambda: client.get("/api/recommendations?k=10", headers=h).json()["items"]
+    first = recs()
+    top = first[0]["course"]
+    assert (top["series"], top["series_order"]) == ("Google UX Design", 6)
+    assert all(it["course"]["series_order"] != 7 or it["course"]["series"] != "Google UX Design" for it in first)
+    kinds = {w["kind"] for w in first[0]["why"]}
+    assert {"series", "prereq"} <= kinds
+    r = client.post("/api/me/courses", headers=h, json={"course_id": top["id"], "status": "completed"})
+    assert r.status_code == 201
+    try:
+        nxt = recs()[0]["course"]
+        assert (nxt["series"], nxt["series_order"]) == ("Google UX Design", 7)
+    finally:
+        assert client.delete(f"/api/me/courses/{top['id']}", headers=h).status_code == 204
+    after = client.get("/api/me/courses?status=completed", headers=h).json()[::-1]
+    assert [(m["course"]["id"], m["date"]) for m in after] == [(m["course"]["id"], m["date"]) for m in hist]
+    assert recs()[0]["course"]["id"] == top["id"]
+
 def test_dataset_history_cannot_be_deleted(client):
     acc = client.get("/api/auth/demo-accounts").json()["accounts"][0]
     t = client.post("/api/auth/demo-login", json={"user_id": acc["user_id"]}).json()["access_token"]
@@ -187,11 +244,154 @@ def test_semantic_search_removed(client):
     assert "recent_searches" not in d and "searches" not in d["stats"]
 
 
+def test_course_detail_shows_all_six_course_chunks(client):
+    """Trang chi tiết hiện đủ 6 phần thông tin = 6 chunk mô hình dùng (Tên, Kỹ năng, Mục tiêu, Yêu cầu, Mô tả, Đề cương);
+    đề cương tách đúng số module / bài học của dữ liệu, kể cả module không có bài học và tên bài học chứa ' | '."""
+    from sqlalchemy import select
+    from app.db.session import SessionLocal
+    from app.services.course_service import _syllabus
+
+    # đơn vị: 3 dạng dữ liệu đề cương
+    s = _syllabus("A. Intro.. Lessons: x; y | Final Assessment", 2)          # module không có bài học
+    assert [m["title"] for m in s["modules"]] == ["A", "Final Assessment"] and s["modules"][1]["lessons"] == []
+    s = _syllabus("A. d.. Lessons: Def | Lecture 1; Add | Lecture 2 | B. e.. Lessons: z", 2)
+    assert [len(m["lessons"]) for m in s["modules"]] == [2, 1] and s["modules"][0]["lessons"][0] == "Def | Lecture 1"
+    s = _syllabus("Build three websites. Lessons: 78.", None)
+    assert s == {"modules": [], "syllabus_summary": "Build three websites."}
+    assert _syllabus(None) == {"modules": [], "syllabus_summary": None}
+
+    with SessionLocal() as db:
+        rows = db.execute(select(M.Course.id, M.Course.content, M.Course.n_modules, M.Course.n_lessons)
+                          .where(M.Course.is_active)).all()
+    for cid, content, n_mod, n_les in rows:
+        s = _syllabus(content, n_mod)
+        assert s["modules"] or s["syllabus_summary"], cid
+        if s["modules"]:
+            assert len(s["modules"]) == n_mod and sum(len(m["lessons"]) for m in s["modules"]) == n_les, cid
+
+    cid = next(r[0] for r in rows if r[2] and " | Lecture" in (r[1] or ""))   # Matrix Algebra for Engineers
+    d = client.get(f"/api/courses/{cid}").json()
+    assert d["title"] and d["description"] and d["skills"] and d["learning_objectives"] and d["required_skills"]
+    assert len(d["modules"]) == d["n_modules"] and d["syllabus_summary"] is None
+    ud = next(r[0] for r in rows if not r[2])
+    d = client.get(f"/api/courses/{ud}").json()
+    assert d["modules"] == [] and d["syllabus_summary"] and "Lessons:" not in d["syllabus_summary"]
+
+
 def test_courses_filters_and_pagination(client):
     r = client.get("/api/courses?level=BEGINNER&page=2&page_size=5").json()
     assert r["page"] == 2 and len(r["items"]) == 5 and all(c["level"] == "BEGINNER" for c in r["items"])
     assert client.get("/api/courses?q=khong-co-khoa-nay-xyz").json()["total"] == 0
     assert client.get("/api/courses/999999").status_code == 404
+
+
+_DATA = {"Data Analysis", "Data Management", "Machine Learning", "Data Science", "Math and Logic", "Algorithms",
+         "Software Development", "Programming Languages", "Probability and Statistics"}
+_PROG = {"Web Development", "Mobile and Web Development", "Programming Languages", "Software Development",
+         "Software Engineering", "Algorithms", "Support and Operations"}
+_BIZ = {"Marketing", "Entrepreneurship", "Business Essentials", "Business Strategy", "Finance", "Economics",
+        "Leadership and Management"}
+
+
+@pytest.mark.parametrize("kind,code,topic", [
+    ("fields", "30.7099", _DATA), ("fields", "11.0299", _PROG), ("fields", "52.1402", _BIZ),
+    ("careers", "15-2051.00", _DATA), ("careers", "15-1254.00", _PROG), ("careers", "13-1199.06", _BIZ),
+])
+def test_suggested_choices_give_on_topic_recommendations(client, kind, code, topic):
+    """Chip "Suggested" của form hồ sơ (course_service.SUGGESTED_*): người dùng mới chỉ chọn mục đó → #1, #2 đúng chủ đề
+    và ≥ 4/5 khóa đầu đúng chủ đề (chống việc danh sách demo âm thầm xấu đi khi đổi dữ liệu / mô hình)."""
+    o = client.get("/api/meta/profile-options").json()
+    key = "popular_fields" if kind == "fields" else "popular_careers"
+    assert code in [x["code"] for x in o[key]] and len(o[key]) == 3
+    h = _register(client)
+    assert client.put("/api/me/profile", headers=h, json={kind: [{"code": code}]}).status_code == 200
+    items = client.get("/api/recommendations?k=10", headers=h).json()["items"]
+    hit = [bool(set((i["course"]["subdomain"] or "").split("; ")) & topic) for i in items[:5]]
+    assert hit[0] and hit[1] and sum(hit) >= 4, [i["course"]["title"] for i in items[:5]]
+
+_CROSS = [  # docs/DEMO.md Phần 1B: (ngành, nghề, học trong Top-10, khóa lĩnh vực khác, chữ phải có ở #1 và #2)
+    ("30.7099", "15-2051.00", ["Introduction to Data Analytics", "Data Analytics Course with Generative AI",
+                               "Foundations: Data, Data, Everywhere"], "The Strategy of Content Marketing", "Marketing"),
+    ("11.0299", "15-1254.00", ["Programming Foundations with JavaScript, HTML and CSS",
+                               "Python and Django Full Stack Web Developer Bootcamp"], "Business English: Networking", "English"),
+    ("52.1402", "13-1199.06", ["Foundations of Digital Marketing and E-commerce", "Supply Chain Logistics"],
+     "What is Data Science?", "Data Science"),
+]
+
+
+@pytest.mark.parametrize("field,career,learn,other,word", _CROSS)
+def test_cross_domain_scenarios_follow_the_new_course(client, field, career, learn, other, word):
+    """Kịch bản demo "học 2–3 khóa trong Top-10 rồi học 1 khóa lĩnh vực khác": #1 và #2 phải mang tên lĩnh vực mới.
+    Tài khoản thử bị xóa ngay trong test vì mỗi lượt Completed cộng thêm chuyển tiếp vào Markov."""
+    email = f"pytest_{uuid.uuid4().hex[:10]}@example.com"
+    r = client.post("/api/auth/register", json={"email": email, "password": "Pytest123", "full_name": "Py Test"})
+    assert r.status_code == 201, r.text
+    h, uid = {"Authorization": f"Bearer {r.json()['access_token']}"}, r.json()["user"]["id"]
+    try:
+        assert client.put("/api/me/profile", headers=h,
+                          json={"fields": [{"code": field}], "careers": [{"code": career}]}).status_code == 200
+        for title in learn + [other]:
+            found = client.get("/api/courses", params={"q": title, "page_size": 50}).json()["items"]
+            cid = next(x["id"] for x in found if x["title"] == title)
+            assert client.post("/api/me/courses", headers=h, json={"course_id": cid}).status_code == 201
+        top = [i["course"]["title"] for i in client.get("/api/recommendations?k=10", headers=h).json()["items"]]
+        assert word in top[0] and word in top[1], top[:3]
+    finally:
+        from sqlalchemy import delete
+        from app.db.session import SessionLocal
+        with SessionLocal() as db:
+            db.execute(delete(M.User).where(M.User.id == uid, M.User.email == email))   # CASCADE dọn interactions
+            db.commit()
+
+
+_AI = re.compile(r"\bAI\b|A\.I\.|Artificial Intelligence|ChatGPT|LangChain|Generative|GPT|LLM", re.I)
+
+
+def test_demo_flow_ai_courses_follow_the_machine_learning_interest(client):
+    """docs/DEMO.md Phần 1 bước 2 → 3 → 4: chỉ Ngành Data Science, Other, rồi + nghề Data Scientists → cả 10 khóa đều có
+    chữ "data" trong tên (không khóa lạc đề, không khóa AI thuần – khóa AI về dữ liệu được phép); thêm sở thích Machine
+    Learning → khóa AI thuần (tên có AI nhưng không có "data") quay lại Top-10. Cùng kiểm tra chip nghề chọn riêng."""
+    h = _register(client)
+    top = lambda: [i["course"]["title"] for i in client.get("/api/recommendations?k=10", headers=h).json()["items"]]  # noqa: E731
+    off = lambda ts: [t for t in ts if "data" not in t.lower()]  # noqa: E731
+    field, career = {"fields": [{"code": "30.7099"}]}, {"careers": [{"code": "15-2051.00"}]}
+    for prof in (field, career, {**field, **career}):
+        assert client.put("/api/me/profile", headers=h, json={"fields": [], "careers": [], **prof}).status_code == 200
+        t = top()
+        assert len(t) == 10 and not off(t), (prof, off(t))
+    assert client.put("/api/me/profile", headers=h, json={**field, **career, "interests": ["Machine Learning"]}).status_code == 200
+    t = top()
+    assert [x for x in off(t) if _AI.search(x)], t
+
+
+@pytest.mark.parametrize("q,title,fixed", [
+    ("marketing", "The Strategy of Content Marketing", None), ("marketting", "The Strategy of Content Marketing", "marketing"),
+    ("english", "Business English: Networking", None), ("engish", "Business English: Networking", "english"),
+    ("data", "What is Data Science?", None),
+])
+def test_course_search_ranks_title_word_matches_on_first_page(client, q, title, fixed):
+    """Trang Courses (12 khóa / trang): khóa có đúng từ khóa trong TÊN đứng trước khóa chỉ khớp mô tả / kỹ năng; gõ sai
+    chính tả mà không có kết quả → tìm lại với từ gần nhất trong tên khóa và trả corrected_q (docs/DEMO.md Phần 1B)."""
+    r = client.get("/api/courses", params={"q": q, "page_size": 12}).json()
+    assert title in [c["title"] for c in r["items"]] and r["corrected_q"] == fixed, [c["title"] for c in r["items"]]
+    z = client.get("/api/courses", params={"q": "asdfgh"}).json()
+    assert z["total"] == 0 and z["corrected_q"] is None
+
+
+def test_course_taxonomy_hierarchy_and_specialization_filter(client):
+    """Lĩnh vực › lĩnh vực con › chuyên ngành (trang Courses / chi tiết): mỗi lĩnh vực con có đúng một lĩnh vực cha nằm
+    trong lĩnh vực của chính khóa; lọc theo chuyên ngành chỉ trả khóa của chương trình đó."""
+    f = client.get("/api/courses/facets").json()
+    domains = {d["value"] for d in f["domains"]}
+    parent = {s["value"]: s["domain"] for s in f["subdomains"]}
+    assert parent and set(parent.values()) <= domains
+    for c in client.get("/api/courses?page_size=60").json()["items"]:
+        ds = (c["domain"] or "").split("; ")
+        assert all(parent[s] in ds for s in (c["subdomain"] or "").split("; ") if s)
+    sp = f["specializations"][0]
+    assert sp["domains"] and set(sp["domains"]) <= domains
+    r = client.get("/api/courses", params={"specialization": sp["value"], "page_size": 60}).json()
+    assert r["total"] == sp["count"] and {c["specialization"] for c in r["items"]} == {sp["value"]}
 
 
 def test_save_and_unsave(client):
@@ -328,12 +528,12 @@ def test_database_down_returns_503(client):
 
 
 def test_model_unavailable_returns_503(client, monkeypatch):
-    """bge-m3 lỗi → gợi ý gần nghĩa của ô chọn ngành vẫn trả ứng viên tra cứu (không 500); tắt hẳn: semantic_used = false."""
+    """bge-m3 lỗi → ô chọn ngành không phụ thuộc mô hình (chỉ khớp chữ) nên vẫn trả ứng viên tra cứu (không 500)."""
     def fail(_texts):
         raise ServiceUnavailable("Mô hình embedding không tải được", "model_unavailable")
     monkeypatch.setattr(runtime, "encode", fail)
     r = client.get("/api/meta/taxonomy/cip/search", params={"q": "MBA"})
-    assert r.status_code == 200 and r.json()["items"][0]["code"] == "52.0201" and not r.json()["semantic_used"]
+    assert r.status_code == 200 and r.json()["items"][0]["code"] == "52.0201"
 
 
 # ------------------------------------------------------------------ User Profile: Knowledge & Skills, trường đã bỏ
@@ -421,6 +621,31 @@ def test_not_learned_course_returns_to_candidates(client):
     # học lại -> trở về lịch sử
     client.post("/api/me/courses", headers=h, json={"course_id": cid, "status": "completed"})
     assert client.get("/api/recommendations?k=5", headers=h).json()["n_history"] == 1
+
+
+def test_not_learned_removes_transition_from_markov_and_popularity(client):
+    """Not Learned bỏ lượt học khỏi MỌI tính toán – kể cả bộ đếm Markov và độ phổ biến dùng chung cho mọi người
+    (không chỉ khỏi lịch sử của người đó). Mark completed khôi phục đúng như cũ vì bản ghi giữ nguyên ngày học."""
+    import numpy as np
+    from app.db.session import SessionLocal
+    from app.services.hybrid_service import hybrid_runtime
+    h = _register(client)
+    a, b = [c["id"] for c in client.get("/api/courses?page_size=2").json()["items"][:2]]
+
+    def state():
+        with SessionLocal() as db:
+            e = hybrid_runtime.engine(db)
+            va, vb = (db.get(M.Course, x).vector_index for x in (a, b))
+            return float(e.markov.M[va, vb]), int(round(float(np.expm1(e.pop[vb]))))
+
+    m0, p0 = state()
+    client.post("/api/me/courses", headers=h, json={"course_id": a, "status": "completed", "interaction_date": "2024-01-01"})
+    client.post("/api/me/courses", headers=h, json={"course_id": b, "status": "completed", "interaction_date": "2024-02-01"})
+    assert state() == (m0 + 1, p0 + 1)          # thêm 1 lượt chuyển a → b và 1 người học khóa b
+    assert client.patch(f"/api/me/courses/{b}", headers=h, json={"status": "not_learned"}).status_code == 200
+    assert state() == (m0, p0)                  # bỏ thật: Markov và độ phổ biến trở về như trước khi học
+    assert client.patch(f"/api/me/courses/{b}", headers=h, json={"status": "completed"}).json()["date"] == "2024-02-01"
+    assert state() == (m0 + 1, p0 + 1)          # khôi phục: cùng ngày học → cùng lượt chuyển
 
 
 def test_model_names_are_standard_english(client):

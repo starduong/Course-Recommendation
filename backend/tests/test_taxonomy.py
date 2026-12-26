@@ -9,7 +9,7 @@ import uuid
 import pytest
 from sqlalchemy import text as sql_text
 from fastapi.testclient import TestClient
-from sqlalchemy import inspect
+from sqlalchemy import func, inspect, select
 
 from app.db import models as M
 from app.db.session import SessionLocal, engine, ping
@@ -129,12 +129,12 @@ def test_alt_title_unique_only(ix):
 
 # ---------------------------------------------------------------- API tìm ứng viên
 def test_search_endpoints(client):
-    r = client.get("/api/meta/taxonomy/cip/search", params={"q": "MBA", "semantic": False}).json()
+    r = client.get("/api/meta/taxonomy/cip/search", params={"q": "MBA"}).json()
     assert r["items"][0]["code"] == "52.0201" and r["items"][0]["match"] == "rule"
     assert r["items"][0]["family_code"] == "52" and r["items"][0]["definition"]
-    r = client.get("/api/meta/taxonomy/cip/search", params={"q": "nursing", "semantic": False}).json()
+    r = client.get("/api/meta/taxonomy/cip/search", params={"q": "nursing"}).json()
     assert all(it["code"].startswith(("51", "60")) or "nurs" in (it["title"] + it["definition"]).lower() for it in r["items"])
-    r = client.get("/api/meta/taxonomy/onet/search", params={"q": "Software Developers", "semantic": False}).json()
+    r = client.get("/api/meta/taxonomy/onet/search", params={"q": "Software Developers"}).json()
     assert r["items"][0]["code"] == "15-1252.00" and r["items"][0]["match"] == "exact_title"
     assert "soc_majors" not in r                     # không còn lựa chọn "chỉ nhóm nghề"
     fams = client.get("/api/meta/taxonomy/cip/families").json()
@@ -144,26 +144,37 @@ def test_search_endpoints(client):
     assert len(client.get("/api/meta/taxonomy/soc-majors").json()) == 23
 
 
-def test_semantic_candidates(client):
-    r = client.get("/api/meta/taxonomy/cip/search", params={"q": "deep learning research"}).json()
-    if not r["semantic_used"]:
-        pytest.skip("encoder / vector chưa sẵn sàng")
-    assert any(it["match"] == "semantic" for it in r["items"])
-    r = client.get("/api/meta/taxonomy/onet/search", params={"q": "build mobile apps for a startup"}).json()
-    assert len([it for it in r["items"] if it["match"] == "semantic"]) >= 1
+@pytest.mark.parametrize("q", ["asdfgh", "qwerty zxcv", "xyzzy data", "lorem ipsum dolor"])
+def test_search_needs_real_word_match(client, q):
+    """Không gợi ý gần nghĩa (bge-m3): chữ gõ bừa → danh sách trống, không trả mục không liên quan."""
+    for path in ("/api/meta/taxonomy/cip/search", "/api/meta/taxonomy/onet/search"):
+        r = client.get(path, params={"q": q}).json()
+        assert r["items"] == [] and "semantic_used" not in r, (path, q, r["items"][:3])
+
+
+def test_search_items_contain_typed_words(client):
+    """Mọi ứng viên đều khớp chữ (mỗi từ gõ vào là đầu một từ trong tên / series / định nghĩa / chức danh)."""
+    r = client.get("/api/meta/taxonomy/cip/search", params={"q": "data sci"}).json()
+    assert r["items"] and all(it["match"] != "semantic" for it in r["items"])
+    for it in r["items"]:
+        words = set(T._tokens(" ".join([it["title"], it.get("series_title") or "", it.get("definition") or ""]).lower()))
+        assert all(any(w.startswith(t) for w in words) for t in ("data", "sci")), it["title"]
+    r = client.get("/api/meta/taxonomy/onet/search", params={"q": "software"}).json()
+    assert r["items"] and all(it["match"] != "semantic" for it in r["items"])
+    assert all("software" in (it["title"] + " " + (it["via"] or "")).lower() for it in r["items"])
 
 
 # ---------------------------------------------------------------- lưu hồ sơ có ràng buộc
 def test_profile_code_sets_canonical_text(client):
     h = _register(client)
     p = client.put("/api/me/profile", headers=h, json={
-        "field_cip_code": "14.0903", "field_input": "Software Engg", "field_match": "semantic",
+        "field_cip_code": "14.0903", "field_input": "Software Engg", "field_match": "lexical",
         "career_onet_code": "15-2051.00", "career_soc_major": "15-0000", "career_input": "data scientist"}).json()
     assert p["field_of_study"] == "Computer Software Engineering"
     assert p["career_goal"] == "Data Scientists"
     t = p["taxonomy"]
     assert t["field_cip"]["code"] == "14.0903" and t["field_cip"]["family_code"] == "14" and t["field_state"] == "ok"
-    assert t["field_input"] == "Software Engg" and t["field_match"] == "semantic"
+    assert t["field_input"] == "Software Engg" and t["field_match"] == "lexical"
     assert t["career_onet"]["code"] == "15-2051.00" and t["career_soc_major"]["code"] == "15-0000"
     assert "Field of study: Computer Software Engineering" in p["profile_text"]
 
@@ -332,3 +343,20 @@ def test_profile_multi_choice_validation(client):
     # API cũ (một ngành) thay cả danh sách bằng đúng một ngành
     p = client.put("/api/me/profile", headers=h, json={"field_cip_code": "27.0501"}).json()
     assert p["fields_of_study"] == ["Statistics, General"] and p["taxonomy"]["fields"][0]["field"]["code"] == "27.0501"
+
+
+def test_definition_endpoints_for_hover_cards(client):
+    """Thẻ ngành / nghề trên Profile hiện định nghĩa khi rê chuột: CIP kèm định nghĩa, O*NET kèm mô tả đầy đủ (không cắt
+    300 ký tự như danh sách); mã sai định dạng không lẫn với /search, /families; mã không có → 404."""
+    c = client.get("/api/meta/taxonomy/cip/30.7001").json()
+    assert c["title"] == "Data Science, General" and c["definition"].startswith("A program that")
+    o = client.get("/api/meta/taxonomy/onet/15-2051.00").json()
+    assert o["title"] == "Data Scientists" and o["soc_major_name"] and o["description"]
+    with SessionLocal() as db:
+        code, full = db.execute(select(M.OnetOccupation.code, M.OnetOccupation.description)
+                                .order_by(func.length(M.OnetOccupation.description).desc()).limit(1)).one()
+    assert len(full) > 300 and client.get(f"/api/meta/taxonomy/onet/{code}").json()["description"] == full
+    assert client.get("/api/meta/taxonomy/cip/99.9999").status_code == 404
+    assert client.get("/api/meta/taxonomy/onet/99-9999.99").status_code == 404
+    assert client.get("/api/meta/taxonomy/cip/families").status_code == 200
+    assert client.get("/api/meta/taxonomy/cip/abc").status_code == 422

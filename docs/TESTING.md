@@ -24,15 +24,15 @@ cd backend
 - Test tạo tài khoản có email `pytest_*@example.com`; `conftest.py` xóa các tài khoản này khi kết thúc phiên (các bảng con cascade theo).
 - Test của engine được đánh dấu `needs_db` và tự bỏ qua khi DB chưa có phiên bản mô hình đang hoạt động.
 
-**Kết quả lần chạy gần nhất (25/12/2026, nhánh `catalog-278`, phiên bản `hybrid-lambda-20261225-141451`, lược đồ 19 bảng): 119 passed.**
+**Kết quả lần chạy gần nhất (26/12/2026, nhánh `catalog-278`, phiên bản `hybrid-lambda-20261225-141451`, lược đồ 19 bảng): 146 passed.**
 
 ### 1.2 Các nhóm test
 
 | File | Số test | Nội dung |
 |---|---:|---|
 | `test_hybrid.py` | 47 | Công thức và engine: z-score (`zt`, `ztk`), λ_u có trần, gộp tổng / max, giá trị fill, BM25, Markov, chunk khóa / hồ sơ, tính toàn vẹn bundle (sha256), tổng đóng góp = điểm, SHAP cộng lại = đầu ra XGBoost, tài khoản trống xếp theo độ phổ biến, câu *Why this course*, luật chuỗi / kỹ năng, bằng chứng có nguồn, vector sai số chiều bị DB từ chối (`embedding vector(1024)`, trigger BM25 theo `vocab_size`), một phiên bản `is_active`, con số trên thẻ giảm dần ở cả 4 chế độ, z chuẩn hóa về (−1; 1) giữ nguyên thứ hạng, BM25 cho khóa mới khớp công thức của catalog, Markov + độ phổ biến dựng bằng truy vấn đơn + NumPy giống hệt cách dựng cũ bằng pandas, trigger `data_versions` chỉ tăng khi giao dịch commit (không đổi khi chưa commit hoặc rollback) |
-| `test_api.py` | 28 | Luồng API: đăng ký / đăng nhập / token, quyền admin, luồng người dùng mới đầy đủ (hồ sơ → gợi ý → học khóa → Markov có tác dụng), tài khoản demo và tab Compare khớp danh sách Hybrid, không xóa được lịch sử gốc, chế độ không hợp lệ, lọc và phân trang khóa học, lưu khóa, khóa ẩn biến mất khỏi mọi nơi, DB / mô hình lỗi trả 503, `not_learned` đưa khóa về danh sách ứng viên, Knowledge & Skills, lược đồ DB gọn và đủ ràng buộc, admin thêm người dùng, admin thêm khóa học (đánh chỉ mục, vào engine, được gợi ý, dọn sạch sau test), trang Performance (thời gian từng bước được lưu, `rank_ms` < `latency_ms`, benchmark chạy được) |
-| `test_taxonomy.py` | 41 | Danh mục CIP 2020 / O\*NET: kích thước, tra cứu khớp notebook, ứng viên gần nghĩa, hồ sơ chỉ nhận mã trong danh mục, chunk hồ sơ dùng văn bản mô tả |
+| `test_api.py` | 50 | Luồng API: đăng ký / đăng nhập / token, quyền admin, luồng người dùng mới đầy đủ (hồ sơ → gợi ý → học khóa → Markov có tác dụng), tài khoản demo và tab Compare khớp danh sách Hybrid, không xóa được lịch sử gốc, chế độ không hợp lệ, lọc và phân trang khóa học, lưu khóa, khóa ẩn biến mất khỏi mọi nơi, DB / mô hình lỗi trả 503, `not_learned` đưa khóa về danh sách ứng viên và loại lượt học khỏi bộ đếm Markov / độ phổ biến (Mark completed khôi phục đúng), 3 tài khoản demo: bỏ khóa cuối về đúng hạng trong DEMO.md và bỏ 2 khóa liền kề thì khóa gần nhất vào top 3, người học 2 đi đúng thứ tự chuỗi Google UX (học 1 → 5 thì #1 là khóa 6, học thêm khóa 6 thì #1 là khóa 7), Knowledge & Skills, lược đồ DB gọn và đủ ràng buộc, admin thêm người dùng, admin thêm khóa học (đánh chỉ mục, vào engine, được gợi ý, dọn sạch sau test), trang Performance (thời gian từng bước được lưu, `rank_ms` < `latency_ms`, benchmark chạy được) |
+| `test_taxonomy.py` | 46 | Danh mục CIP 2020 / O\*NET: kích thước, tra cứu khớp notebook, ô tìm chỉ khớp chữ (gõ bừa → danh sách trống, mọi ứng viên chứa từ đã gõ; không còn gợi ý gần nghĩa), hồ sơ chỉ nhận mã trong danh mục, chunk hồ sơ dùng văn bản mô tả |
 | `test_recsys.py` | 3 | Hàm tiện ích: tách danh sách, câu tóm tắt hồ sơ, chuẩn hóa kỹ năng; các module đã gỡ không còn |
 
 Một số test tiêu biểu:
@@ -44,6 +44,7 @@ Một số test tiêu biểu:
 | `test_z_normalized_to_open_unit_interval_keeps_order` | max\|z\| = 0,998 < 1, \|điểm\| < 1; z hiển thị = z gốc × `scale`; thứ tự top‑20 không đổi so với z gốc |
 | `test_pair_rows_equal_full_filled_matrix` | Tính theo hàng lịch sử (cách phục vụ catalog lớn của nhánh `main`) cho kết quả bằng ma trận đầy đủ |
 | `test_rerank_rules_hold` | Mọi khóa trong Top-10 đủ điều kiện chuỗi và kỹ năng; điểm giảm dần theo hạng |
+| `test_demo_ux_learner_follows_series_order` | Người học demo 2 học khóa 1 → 5 chuỗi Google UX theo ngày tăng dần; #1 là khóa 6, khóa 7 bị luật chuỗi giữ lại; bấm *Completed* khóa 6 thì #1 là khóa 7; xóa bản ghi web thì trở lại như cũ |
 | `test_not_learned_course_returns_to_candidates` | Đánh dấu *Not Learned* thì khóa trở lại danh sách ứng viên |
 | `test_hidden_course_excluded_everywhere` | Khóa bị admin ẩn không xuất hiện trong danh sách, chi tiết và gợi ý |
 | `test_schema_is_lean_and_constrained` | Đúng 19 bảng, trùng `models.py`; không còn 9 bảng đã gộp; một phiên bản mô hình; không có chỉ mục HNSW; đủ CHECK (kể cả `ck_course_tag_kind`, `ck_rec_model_vocab_size`, `ck_rec_model_embedding_dim`, `ck_course_chunk_bm25`) và JSONB; hai cột `embedding` là `vector(1024)` |

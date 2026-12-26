@@ -64,8 +64,8 @@ class LearnerProfile(Base):
     career_soc_major: Mapped[str | None] = mapped_column(ForeignKey("soc_major_groups.code"))
     field_input: Mapped[str | None] = mapped_column(String(255))     # chữ người học đã gõ trước khi chọn mã
     career_input: Mapped[str | None] = mapped_column(String(255))
-    field_match: Mapped[str | None] = mapped_column(String(20))      # cách ra mã: code | rule | exact_name | dataset_map | lexical | semantic | browse | user_pick
-    career_match: Mapped[str | None] = mapped_column(String(20))     # exact_title | alt_title | dataset_map | lexical | semantic | soc_major | user_pick
+    field_match: Mapped[str | None] = mapped_column(String(20))      # cách ra mã: code | rule | exact_name | dataset_map | lexical | browse | user_pick
+    career_match: Mapped[str | None] = mapped_column(String(20))     # exact_title | alt_title | dataset_map | lexical | soc_major | user_pick
     # Biểu diễn của mô hình nằm ở learner_profile_chunks (+ _embeddings); câu tóm tắt hồ sơ tính khi đọc
     # (recsys.components.profile_text). Các cột cũ (trình độ, kiến thức / mục tiêu tự mô tả, vector nguyên khối…) đã
     # bỏ ngày 17/12/2026 – scripts/migrate_db_optimize.py.

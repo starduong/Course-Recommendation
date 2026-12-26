@@ -169,7 +169,7 @@ Vì mỗi request đều đọc lại `users`, admin khóa một tài khoản th
 
 | Chức năng | Cách chạy |
 |---|---|
-| Danh sách demo | Trang đăng nhập gọi `GET /api/auth/demo-accounts`: 3 người học thật của bộ dữ liệu (Data Science, UX / Graphic Design, IT Support), kèm hồ sơ và số khóa đã học. Kịch bản: [DEMO.md](DEMO.md) |
+| Danh sách demo | Trang đăng nhập gọi `GET /api/auth/demo-accounts`: 3 người học thật của bộ dữ liệu (Data Science, UX / Graphic Design, Public Health), kèm hồ sơ và số khóa đã học. Kịch bản: [DEMO.md](DEMO.md) |
 | Đăng nhập nhanh | Nút của từng tài khoản gọi `POST /api/auth/demo-login {user_id}`. Chỉ chạy khi `ENV=development`, nếu không: `403 demo_disabled`. Tài khoản không phải người học của bộ dữ liệu: `404` |
 | Đăng xuất | `POST /api/auth/logout` ghi log `logout`. JWT không bị thu hồi ở máy chủ; FE xóa token và cache |
 | Đổi tên / mật khẩu | `PUT /api/auth/me`, `PUT /api/auth/me/password` (sai mật khẩu cũ: `400 bad_password`; mật khẩu mới yếu: `422 weak_password`) |
@@ -196,8 +196,7 @@ sequenceDiagram
     API->>TX: search_fields(q)
     Note over TX: (1) khớp tất định: mã, quy ước,<br/>bảng tra, trùng tên
     Note over TX: (2) khớp chữ trên tên, tên nhóm,<br/>định nghĩa
-    TX->>DB: (3) BGE-M3: cosine giữa câu gõ và cip_programs.vector
-    TX-->>FE: danh sách ứng viên {mã, tên, cách khớp, điểm}
+    TX-->>FE: danh sách ứng viên {mã, tên, cách khớp, điểm}<br/>(không khớp → danh sách trống)
     Note over FE: người học chọn một ứng viên (hoặc<br/>duyệt theo nhóm)
   end
 ```
@@ -206,10 +205,10 @@ sequenceDiagram
 |---|---|---|
 | 1. Khớp tất định | Gõ đúng mã (`30.7001`) → quy ước → bảng tra của bộ dữ liệu → trùng tên | Gõ đúng mã (`15-2051.00`) → bảng tra → trùng tên → chức danh thay thế (chỉ khi thuộc đúng một nghề) |
 | 2. Khớp chữ | So từ với tên ngành, tên nhóm, định nghĩa | So từ với tên nghề và 58.575 chức danh thay thế |
-| 3. Gần nghĩa | Mã hóa câu gõ bằng BGE-M3, lấy mã có cosine cao nhất | Như ngành, lấy max của cosine với mô tả nghề và với tên nghề |
+| Không khớp | Danh sách trống, hiện *No matching field* + *browse by category*. Không gợi ý gần nghĩa (BGE-M3 đã bỏ ở bước này từ 26/12/2026) | như bên trái (*No matching occupation*) |
 | Duyệt không gõ | `GET /api/meta/taxonomy/cip/families` → chọn nhóm → `GET /api/meta/taxonomy/cip?family=30` | `GET /api/meta/taxonomy/soc-majors` → chọn nhóm → `GET /api/meta/taxonomy/onet?major=15-0000` |
 
-Mỗi ứng viên mang nhãn *cách khớp* (mã, quy ước, trùng tên, chữ, gần nghĩa…) để người học biết vì sao mã đó được gợi ý.
+Mỗi ứng viên mang nhãn *cách khớp* (mã, quy ước, trùng tên, khớp chữ…) để người học biết vì sao mã đó được gợi ý.
 
 ### 2.2 Lưu hồ sơ
 
@@ -367,7 +366,7 @@ flowchart LR
 |---|---|---|---|---|
 | **Completed** | Nút trên trang chi tiết khóa (khi khóa chưa học) | `POST /api/me/courses {course_id}` | Chưa có dòng → INSERT `status = completed`, `source = web`, ngày = hôm nay. Đã có dòng (`not_learned`) → chỉ đổi `status`, **giữ ngày gốc** | `complete` |
 | **Chấm sao** | Trang chi tiết khóa (khi đã học) | `PATCH /api/me/courses/{id} {rating}` | Cập nhật `rating` 1–5 | Theo trạng thái hiện tại |
-| **Mark as Not Learned** | Menu trên `/history` và trên trang chi tiết khóa | `PATCH /api/me/courses/{id} {status: not_learned}` | Đổi `status`, giữ nguyên dòng | `mark_not_learned` |
+| **Mark as Not Learned** | Menu trên `/history` và trên trang chi tiết khóa | `PATCH /api/me/courses/{id} {status: not_learned}` | Đổi `status`, giữ nguyên dòng. Lượt học bị loại khỏi lịch sử, kỹ năng, **bộ đếm Markov và độ phổ biến** (dựng lại ở lần gợi ý kế tiếp): kết quả như xóa dòng | `mark_not_learned` |
 | **Mark completed** | Menu trên `/history` (dòng `not_learned`) | `PATCH /api/me/courses/{id} {status: completed}` | Đổi `status` | `complete` |
 | **Remove** | Menu trên `/history` và trên trang chi tiết khóa, **chỉ hiện với dòng `source = web`** (trang chi tiết biết nguồn qua trường `history_source`) | `DELETE /api/me/courses/{id}` | `source = web` → xóa dòng. `source = dataset` → `409 dataset_history` | `unenroll` |
 
@@ -585,7 +584,7 @@ Mỗi thẻ gợi ý có panel giải thích. Mọi câu được dựng từ co
 | Câu | Nội dung |
 |---|---|
 | Xếp hạng | Điểm Hybrid = 0.6507; cao nhất trong các khóa bạn đủ điều kiện học → xếp #1. |
-| Mục tiêu nghề | Mục tiêu nghề "Data Scientists" (mô tả nghề O\*NET): khá sát – … hơn 93% số khóa chưa học (hạng 18/275, cosine BGE-M3 0.70); từ khóa chung: analytics, visualization software, processing, data |
+| Mục tiêu nghề | Mục tiêu nghề "Data Scientists" (mô tả nghề O\*NET): khá sát – …; từ khóa chung: analytics, visualization software, processing, data |
 | Khóa đã học (nội dung) | Bạn đã học "Excel Skills for Business: Intermediate II": nội dung gần với khóa này (cosine 0.89); cùng kỹ năng: Microsoft Excel, Spreadsheet Software, Excel Formulas, Excel Macros |
 | Khóa đã học (Markov) | Sau "Excel Skills for Business: Intermediate II", 338/664 lượt học tiếp (51%) trên hệ thống đã chọn khóa này |
 | Chuỗi khóa học | Khóa thứ 4/4 của chuỗi "Excel Skills for Business". Khóa trước (thứ 3) là "Excel Skills for Business: Intermediate II" – bạn đã học, nên đủ điều kiện học khóa này |

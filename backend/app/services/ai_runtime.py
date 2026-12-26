@@ -1,6 +1,7 @@
 """Bộ mã hóa bge-m3 dùng cho tra cứu danh mục (một thể hiện trong tiến trình).
 
-Dùng cho gợi ý gần nghĩa khi chọn ngành CIP 2020 / nghề O*NET (taxonomy_service – mã hóa chữ người học gõ).
+Ô chọn ngành CIP 2020 / nghề O*NET không còn gợi ý gần nghĩa (26/12/2026: chỉ khớp tất định + khớp chữ, taxonomy_service);
+bộ này còn dùng cho scripts/migrate_taxonomy.py và health check. Mô hình SentenceTransformer dùng chung (recsys/encoder).
 Gợi ý khóa học dùng bộ mã hóa riêng của mô hình lai (recsys/hybrid/encoder.py, hybrid_service.py).
 Đã gỡ: Semantic Search (07/12/2026); artifact embedding toàn văn của khóa + bảng course_embeddings ("Similar courses",
 giao diện không hiển thị) – 17/12/2026, scripts/migrate_db_optimize.py.

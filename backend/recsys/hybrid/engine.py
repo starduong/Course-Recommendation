@@ -907,7 +907,7 @@ class HybridEngine:
                 or ctx.profile_chunks.get(k, "")[:60])
         kind_n = {"field": "ngành", "career": "mục tiêu nghề"}.get(h)
         among = f" – khớp nhất trong {len(ks)} {kind_n} bạn chọn" if kind_n and len(ks) > 1 else ""
-        what = {"field": f"Ngành học “{name}”{among}", "career": f"Mục tiêu nghề “{name}” (mô tả nghề O*NET){among}",
+        what = {"field": f"Ngành học “{name}” (định nghĩa CIP){among}", "career": f"Mục tiêu nghề “{name}” (mô tả nghề O*NET){among}",
                 "interests": f"Sở thích “{name}”"}[h]
         parts = []
         ev: dict = {"profile_chunk": h, "profile_variant": k, "name": name, "n_choices": len(ks)}
@@ -925,11 +925,12 @@ class HybridEngine:
             if best[i] > 0:
                 mask = ec["unseen"] & np.isfinite(best)
                 rank, n, beat = self._standing(best, i, mask)
-                parts.append(f"{self._strength(beat)} – {where} khớp từ khóa với {who} hơn {beat}% số khóa chưa học "
-                             f"(hạng {self._vn(rank)}/{self._vn(n)}, điểm BM25 {best[i]:.2f})")
-                ev.update({"bm25": round(float(best[i]), 3), "rank": rank, "n": n, "beat_percent": beat, "doc_chunk": b})
+                # câu chỉ nêu mức bằng chữ; con số (điểm BM25, so với khóa khớp nhất) nằm ở thanh dưới câu (evidence)
+                parts.append(f"{self._strength(beat)} – {where} khớp từ khóa với {who}")
+                ev.update({"bm25": round(float(best[i]), 3), "bm25_max": round(float(best[mask].max()), 3),
+                           "rank": rank, "n": n, "beat_percent": beat, "doc_chunk": b})
             else:
-                parts.append(f"không có từ khóa chung với {who} (điểm BM25 0)")
+                parts.append(f"không có từ khóa chung với {who}")
                 ev.update({"bm25": 0.0})
         if pb is not None and np.isfinite(pb[0][i]):
             best, arg = pb[0], pb[1]
@@ -937,8 +938,8 @@ class HybridEngine:
             rank, n, beat = self._standing(best, i, mask)
             b = C.COURSE_KEYS[int(arg[i])]
             where = "tên khóa" if b == "title" else f"{C.LABEL_VI[b]} của khóa"
-            parts.append(f"{self._strength(beat)} – {where} gần {who} hơn {beat}% số khóa chưa học "
-                         f"(hạng {self._vn(rank)}/{self._vn(n)}, cosine BGE-M3 {best[i]:.2f})")
+            # câu chỉ nêu mức bằng chữ; cosine BGE-M3 hiện ở thanh dưới câu (evidence.cosine)
+            parts.append(f"{self._strength(beat)} – {where} gần {who}")
             ev.update({"cosine": round(float(best[i]), 3), "rank": rank, "n": n, "beat_percent": beat, "doc_chunk": b})
         terms = self._profile_terms(k, i, ctx) if lex else []
         if terms:

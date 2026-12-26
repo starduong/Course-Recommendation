@@ -74,7 +74,7 @@ class FieldChoiceIn(BaseModel):
     code: str | None = Field(default=None, pattern=r"^\d{2}\.\d{4}$")
     text: str | None = Field(default=None, max_length=255)
     input: str | None = Field(default=None, max_length=255)      # chữ người học gõ trước khi chọn
-    match: str | None = Field(default=None, max_length=20)       # lexical | semantic | browse (gợi ý của client)
+    match: str | None = Field(default=None, max_length=20)       # lexical | browse (gợi ý của client)
 
 
 class CareerChoiceIn(BaseModel):
@@ -102,7 +102,7 @@ class ProfileIn(BaseModel):
     field_of_study: str | None = Field(default=None, max_length=255)
     field_cip_code: str | None = Field(default=None, pattern=r"^\d{2}\.\d{4}$")
     field_input: str | None = Field(default=None, max_length=255)        # chữ người học gõ trước khi chọn
-    field_match: str | None = Field(default=None, max_length=20)         # lexical | semantic | browse (gợi ý của client)
+    field_match: str | None = Field(default=None, max_length=20)         # lexical | browse (gợi ý của client)
     interests: list[str] = Field(default_factory=list, max_length=30)
     career_goal: str | None = Field(default=None, max_length=255)
     career_onet_code: str | None = Field(default=None, pattern=r"^\d{2}-\d{4}\.\d{2}$")
@@ -191,6 +191,7 @@ class Page(BaseModel):
     page: int
     page_size: int
     pages: int
+    corrected_q: str | None = None      # /api/courses: từ khóa đã sửa lỗi gõ khi từ gốc không ra kết quả
 
 
 # ---------------------------------------------------------------- interactions

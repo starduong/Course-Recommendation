@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Compass, Search, SlidersHorizontal, X } from 'lucide-react'
+import type { Facet, SubdomainFacet } from '@/types'
 import { domainTheme } from '@/components/visual'
 import { api } from '@/api/endpoints'
 import { CourseCard } from '@/components/CourseCard'
 import { Button, CardSkeletonGrid, EmptyState, ErrorState, LEVEL_LABEL, PageHeader, Pagination, clsx, inputCls, selectCls } from '@/components/ui'
 
 const SORTS = [['popular', 'Most popular'], ['rating', 'Top rated'], ['enrollment', 'Most enrolled'], ['duration_asc', 'Shortest'], ['title', 'Title A→Z']]
+// thứ tự = phân cấp: lĩnh vực › lĩnh vực con › chuyên ngành, rồi các bộ lọc khác (series: link cũ, vẫn lọc được)
+const FILTERS: [string, string][] = [['domain', 'Domain'], ['subdomain', 'Subdomain'], ['specialization', 'Specialization'], ['series', 'Series'], ['level', 'Level'], ['skill', 'Skill'], ['q', 'Search']]
 
 export default function Courses() {
   const [sp, setSp] = useSearchParams()
@@ -23,14 +26,27 @@ export default function Courses() {
   }
   const facets = useQuery({ queryKey: ['facets'], queryFn: api.facets, staleTime: 600_000 })
   const list = useQuery({ queryKey: ['courses', p], queryFn: () => api.courses({ ...p, page, page_size: 12 }), placeholderData: keepPreviousData })
-  const active = ['domain', 'subdomain', 'level', 'series', 'skill', 'q'].filter((k) => p[k])
+  const active = FILTERS.filter(([k]) => p[k])
+  const subs = facets.data?.subdomains ?? []
+  const specs = facets.data?.specializations ?? []
+  const parentOf = (s?: string) => subs.find((x) => x.value === s)?.domain ?? undefined
+  // đổi lĩnh vực → bỏ lĩnh vực con / chuyên ngành không thuộc lĩnh vực mới; bỏ lĩnh vực → bỏ luôn lĩnh vực con của nó
+  const pickDomain = (d?: string) => upd({
+    domain: d,
+    subdomain: d && parentOf(p.subdomain) === d ? p.subdomain : undefined,
+    specialization: !d || specs.find((x) => x.value === p.specialization)?.domains.includes(d) ? p.specialization : undefined,
+  })
+  // chọn lĩnh vực con → bật luôn lĩnh vực cha (mọi khóa của lĩnh vực con đều thuộc lĩnh vực cha nên kết quả không đổi)
+  const pickSub = (s?: string) => upd({ subdomain: s, domain: s ? parentOf(s) ?? p.domain : p.domain })
+  const subItems = p.domain ? subs.filter((x) => x.domain === p.domain) : subs
+  const specItems = p.domain ? specs.filter((x) => x.domains.includes(p.domain)) : specs
 
   return (
     <div>
       <PageHeader title="Explore courses" icon={<Compass />}>
         <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 scrollbar-none">
           {facets.data?.domains.map((d) => (
-            <button key={d.value} onClick={() => upd({ domain: p.domain === d.value ? undefined : d.value })} aria-pressed={p.domain === d.value}
+            <button key={d.value} onClick={() => pickDomain(p.domain === d.value ? undefined : d.value)} aria-pressed={p.domain === d.value}
               className={clsx("inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold transition-colors",
                 p.domain === d.value ? "bg-brand-600 text-white" : "bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-brand-50 hover:text-brand-700 hover:ring-brand-200")}>
               <DomainIcon domain={d.value} />{d.value}<span className="tnum opacity-60">{d.count}</span>
@@ -52,6 +68,11 @@ export default function Courses() {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input className={clsx(inputCls, 'pl-9')} placeholder="Title, skill, partner…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Filter by keyword" />
           </form>
+          <div className="space-y-4 rounded-lg bg-slate-50 p-3 ring-1 ring-slate-100">
+            <p className="text-2xs font-semibold uppercase tracking-wider text-slate-500">Classification</p>
+            <FacetSelect label="Subdomain" hint={p.domain ? `in ${p.domain}` : 'grouped by domain'} value={p.subdomain} items={subItems} groupBy={p.domain ? undefined : facets.data?.domains} onChange={pickSub} />
+            <FacetSelect label="Specialization" hint={p.domain ? `in ${p.domain}` : undefined} value={p.specialization} items={specItems} onChange={(v) => upd({ specialization: v })} />
+          </div>
           <div>
             <p className="mb-2 text-xs font-semibold text-slate-600">Level</p>
             <div className="flex flex-wrap gap-1.5">
@@ -64,8 +85,6 @@ export default function Courses() {
               ))}
             </div>
           </div>
-          <FacetSelect label="Subdomain" value={p.subdomain} items={facets.data?.subdomains} onChange={(v) => upd({ subdomain: v })} />
-          <FacetSelect label="Series" value={p.series} items={facets.data?.series} onChange={(v) => upd({ series: v })} />
           <FacetSelect label="Skills Acquired" value={p.skill} items={facets.data?.skills} onChange={(v) => upd({ skill: v })} />
           </div>
         </aside>
@@ -74,9 +93,11 @@ export default function Courses() {
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-card">
             <div className="flex min-h-8 flex-wrap items-center gap-1.5">
               <span className="mr-2 text-sm text-slate-600"><b className="font-bold tnum text-ink">{list.data ? list.data.total.toLocaleString() : '…'}</b> courses</span>
-              {active.map((k) => (
-                <button key={k} onClick={() => upd({ [k]: undefined })} className="inline-flex h-7 items-center gap-1 rounded-full bg-brand-50 pl-2.5 pr-1.5 text-xs font-semibold text-brand-700 transition-colors hover:bg-brand-100">
-                  {k === 'level' ? LEVEL_LABEL[p[k]] : p[k]}<X className="h-3 w-3 text-brand-400" />
+              {list.data?.corrected_q && <span className="mr-2 text-xs text-slate-500">Showing results for <b className="font-semibold text-ink">“{list.data.corrected_q}”</b></span>}
+              {active.map(([k, label]) => (
+                <button key={k} onClick={() => (k === 'domain' ? pickDomain(undefined) : upd({ [k]: undefined }))} title={`Remove ${label.toLowerCase()} filter`}
+                  className="inline-flex h-7 items-center gap-1 rounded-full bg-brand-50 pl-2.5 pr-1.5 text-xs font-semibold text-brand-700 transition-colors hover:bg-brand-100">
+                  <span className="font-medium text-brand-500">{label}:</span>{k === 'level' ? LEVEL_LABEL[p[k]] : p[k]}<X className="h-3 w-3 text-brand-400" />
                 </button>
               ))}
               {active.length > 1 && <button onClick={() => setSp({})} className="px-1.5 text-xs font-medium text-slate-500 hover:text-slate-900">Clear all</button>}
@@ -98,13 +119,20 @@ export default function Courses() {
   )
 }
 
-function FacetSelect({ label, value, items, onChange }: { label: string; value?: string; items?: { value: string; count: number }[]; onChange: (v?: string) => void }) {
+/** Ô chọn một giá trị lọc; `groupBy` = danh sách lĩnh vực → nhóm lĩnh vực con theo lĩnh vực cha (optgroup). */
+function FacetSelect({ label, hint, value, items, groupBy, onChange }: { label: string; hint?: string; value?: string; items?: Facet[]; groupBy?: Facet[]; onChange: (v?: string) => void }) {
+  const opt = (i: Facet) => <option key={i.value} value={i.value}>{i.value} ({i.count})</option>
   return (
     <label className="block">
-      <span className="mb-2 block text-xs font-semibold text-slate-600">{label}</span>
+      <span className="mb-2 flex items-baseline justify-between gap-2 text-xs font-semibold text-slate-600">{label}{hint && <span className="truncate text-2xs font-normal text-slate-400">{hint}</span>}</span>
       <select className={selectCls} value={value ?? ''} onChange={(e) => onChange(e.target.value || undefined)}>
         <option value="">All</option>
-        {items?.map((i) => <option key={i.value} value={i.value}>{i.value} ({i.count})</option>)}
+        {groupBy
+          ? groupBy.map((g) => {
+              const kids = (items as SubdomainFacet[] | undefined)?.filter((i) => i.domain === g.value) ?? []
+              return kids.length > 0 && <optgroup key={g.value} label={g.value}>{kids.map(opt)}</optgroup>
+            })
+          : items?.map(opt)}
       </select>
     </label>
   )

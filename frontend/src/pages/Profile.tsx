@@ -10,7 +10,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useToast } from '@/hooks/useToast'
 import { Button, Card, ErrorState, PageHeader, Field, InfoTip, Skeleton, clsx, fmt, inputCls } from '@/components/ui'
 import { TagInput } from '@/components/TagInput'
-import { CareerGoalPicker, FieldOfStudyPicker, type CareerValue, type FieldValue } from '@/components/TaxonomyPicker'
+import { CIP_HOME, CareerGoalPicker, FieldOfStudyPicker, type CareerValue, type FieldValue } from '@/components/TaxonomyPicker'
 import type { InteractionStatus, Knowledge, KnowledgeSkill, Profile as ProfileT, ProfileInput } from '@/types'
 
 const empty: ProfileInput = { interests: [] }
@@ -101,7 +101,7 @@ export default function Profile() {
               <Field label="Email"><input className={inputCls} value={user?.email ?? ''} disabled /></Field>
             </div>
             <div id="career" className="mt-5 grid scroll-mt-32 gap-x-5 gap-y-4 border-t border-slate-100 pt-5 md:grid-cols-2">
-              <TaxonomyField label="Field of Study" count={fieldSel.length} max={maxChoices} source={{ label: "CIP 2020 (Classification of Instructional Programs)", href: "https://en.wikipedia.org/wiki/Classification_of_Instructional_Programs" }}>
+              <TaxonomyField label="Field of Study" count={fieldSel.length} max={maxChoices} source={{ label: "CIP 2020 (Classification of Instructional Programs)", href: CIP_HOME }}>
                 <FieldOfStudyPicker value={fieldSel} popular={o?.popular_fields} max={maxChoices} onChange={setFieldSel} />
               </TaxonomyField>
               <TaxonomyField label="Career Goal" count={careerSel.length} max={maxChoices} source={{ label: "O*NET 2019 (Occupational Information Network)", href: "https://www.onetcenter.org/taxonomy/2019/list.html" }}>

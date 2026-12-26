@@ -55,7 +55,7 @@ def login(data: LoginIn, db: Session = Depends(get_db)):
 DEMO_ACCOUNTS = (
     ("learner217905228@dataset.local", "Data Science"),
     ("learner217905611@dataset.local", "UX / Graphic Design"),
-    ("learner217907663@dataset.local", "IT Support"),
+    ("learner217905947@dataset.local", "Public Health"),
 )
 
 

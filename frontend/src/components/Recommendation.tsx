@@ -228,9 +228,7 @@ export function WhyList({ lines }: { lines: WhyLine[] }) {
                 <span className={clsx("mr-1.5 font-semibold", warn ? "text-amber-800" : "text-slate-800")}>{l.label}:</span>
                 {l.text}
               </p>
-              {typeof l.evidence?.beat_percent === "number" && (
-                <StandingBar pct={l.evidence.beat_percent as number} rank={l.evidence.rank as number | undefined} n={l.evidence.n as number} />
-              )}
+              {typeof l.evidence?.beat_percent === "number" && <MetricBar ev={l.evidence} />}
             </div>
           </li>
         );
@@ -240,21 +238,29 @@ export function WhyList({ lines }: { lines: WhyLine[] }) {
 }
 
 /**
- * Vị trí của khóa so với mọi khóa chưa học: thanh = % khóa có giá trị thấp hơn (càng đầy càng tốt), kèm hạng / N.
- * Dùng cho câu hồ sơ (cosine với ngành / nghề / sở thích).
+ * Con số của câu hồ sơ (ngành / nghề / sở thích) – câu chỉ nêu mức bằng chữ, số nằm ở thanh này:
+ *   BGE-M3 (Hybrid, Semantic): thanh = cosine trên thang 0–1, kèm "cosine BGE-M3 0.54";
+ *   BM25 (Lexical): điểm BM25 không có trần → thanh = điểm / điểm của khóa khớp nhất, kèm "điểm BM25 53.09".
  */
-function StandingBar({ pct, rank, n }: { pct: number; rank?: number; n?: number }) {
+function MetricBar({ ev }: { ev: Record<string, unknown> }) {
+  const cos = typeof ev.cosine === "number" ? ev.cosine : null;
+  const bm = typeof ev.bm25 === "number" ? ev.bm25 : null;
+  const bmMax = typeof ev.bm25_max === "number" ? ev.bm25_max : null;
+  const m =
+    cos !== null
+      ? { frac: cos, label: "cosine BGE-M3", value: cos, tip: "Cosine BGE-M3 giữa hồ sơ của bạn và nội dung khóa (thang 0–1)" }
+      : bm !== null && bmMax
+        ? { frac: bm / bmMax, label: "điểm BM25", value: bm, tip: "Thanh = điểm BM25 của khóa này so với khóa khớp từ khóa nhất" }
+        : null;
+  if (!m) return null;
+  const pct = Math.max(0, Math.min(1, m.frac)) * 100;
   return (
-    <div
-      className="mt-1.5 flex items-center gap-2 text-[11px] text-slate-500"
-      title={rank && n ? `Hạng ${rank} trong ${n} khóa chưa học` : undefined}
-    >
+    <div className="mt-1.5 flex items-center gap-2 text-[11px] text-slate-500" title={m.tip}>
       <div className="relative h-1.5 w-36 overflow-hidden rounded-full bg-slate-200">
         <div className="absolute inset-y-0 left-0 rounded-full bg-brand-500" style={{ width: `${pct}%` }} />
       </div>
       <span>
-        hơn <b className="font-semibold tnum text-slate-700">{pct}%</b> khóa chưa học
-        {rank && n ? <span className="text-slate-400"> · hạng {rank.toLocaleString("vi-VN")}/{n.toLocaleString("vi-VN")}</span> : null}
+        {m.label} <b className="font-semibold tnum text-slate-700">{m.value.toFixed(2)}</b>
       </span>
     </div>
   );
